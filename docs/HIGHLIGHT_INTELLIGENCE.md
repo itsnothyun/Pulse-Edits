@@ -265,9 +265,10 @@ existing graph and fallback ladder are untouched:
    `[music] atrim,volume,fade → [0:a] sidechaincompress → amix → [aout]`,
    `-c:v copy`, then atomically replace the output and re-validate duration.
 3. Beat-synced highlight clips mark each internal cut with a one-frame white
-   flash (`drawbox` on the output clock). Crossfades are not applied because
-   overlapping pieces retimes captions and audio; the EDL keeps the hints for
-   a future renderer that can shift the time map.
+   flash and dissolve across the cut (`xfade`/`acrossfade`, default 120 ms,
+   `HIGHLIGHT_CROSSFADE_MS`). Both sides borrow frames from the removed gap,
+   so the edit clock, captions and duration are unchanged. A junction with no
+   removed time (or one shorter than a frame) stays a hard cut.
 
 Speed ramps reuse `video_speed.py` semantics per interval; caption timing is
 re-mapped on the output clock.
@@ -348,7 +349,7 @@ app data, and never required for the pipeline to run.
 | P1 | shot-type + aesthetics + zero-shot scoring, vlog rules, editor beat grid | no mid-move cuts; wide→tight→wide continuity passes A/B |
 | P2 | sports vision (detector/pose/OCR/trajectory), two-tier densify, replay detect | recall/IoU targets on labelled games |
 | P3 | learned action classifier, preference learning from edits | measurable lift over P2 |
-| P4 | cut flash (done); crossfades, SFX, LUTs, beat-emphasized captions | subjective quality + no A/V regressions |
+| P4 | cut flash + gap-borrowing crossfades (done); SFX, LUTs, beat-emphasized captions | subjective quality + no A/V regressions |
 
 ## 15. Integration map
 
@@ -393,7 +394,7 @@ pipeline is unchanged.
 | Library signal lanes | Done | Run metrics carry a sanitized `signal_summary`; Library details draw the event lane and chips |
 | Planner integration | Done | Signal timeline, signal rules, content type and edit style in prompts; planning works without a transcript |
 | Sports vision (Tier B) | Scaffold | ONNX Runtime loads a local model pack; Settings → Highlighting selects the pack and opts into vision/OCR; without one the pass reports `unavailable` |
-| Transitions | Partial | Beat-synced highlight clips flash each internal cut; crossfades/SFX/LUTs remain P4 because overlap retiming is not implemented |
+| Transitions | Done | Beat-synced highlight clips flash and dissolve each cut by borrowing removed frames; the output clock and captions do not shift. SFX/LUTs remain future work |
 
 Environment notes: caption burn-in needs an FFmpeg build with `ass`; the
 Homebrew build used during development does not ship libass. The desktop

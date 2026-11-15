@@ -102,6 +102,8 @@ class RenderRequest:
     caption_suppression_ranges_ms: list[tuple[int, int]] = field(default_factory=list)
     # Beat-synced highlight mode: a one-frame flash marks each internal cut.
     beat_flash: bool = False
+    # Dissolve length for kept-group junctions; 0 keeps hard cuts.
+    crossfade_ms: int = 0
     # Explicit editor placement overrides automatic per-layout caption anchors.
     caption_y: Optional[float] = None
 
@@ -564,7 +566,7 @@ class RenderingService:
         graph = build_layout_graph(
             plan, target_width, target_height, time_map.keeps, has_audio, landscape=is_landscape,
             fps=fps, loudness_filter=loudness_filter,
-            video_speed=request.video_speed,
+            video_speed=request.video_speed, crossfade_s=request.crossfade_ms / 1000,
         )
         out_plan = remap_plan(plan, time_map)
         caption_path = await self._generate_captions(

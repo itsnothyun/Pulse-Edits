@@ -526,15 +526,17 @@ START_FADE_S = 0.03
 END_FADE_S = 0.08
 
 
-def _audio_fades(duration_s: float, first: bool, last: bool) -> str:
-    fade_in = START_FADE_S if first else EDGE_FADE_S
-    fade_out = END_FADE_S if last else EDGE_FADE_S
+def _audio_fades(duration_s: float, first: bool, last: bool, fade_edges: bool = True) -> str:
+    fade_in = START_FADE_S if first else (EDGE_FADE_S if fade_edges else 0.0)
+    fade_out = END_FADE_S if last else (EDGE_FADE_S if fade_edges else 0.0)
+    if not fade_in and not fade_out:
+        return ""
     if duration_s <= fade_in + fade_out:
         return ""
-    return (
-        f",afade=t=in:st=0:d={fade_in}"
-        f",afade=t=out:st={duration_s - fade_out:.3f}:d={fade_out}"
-    )
+    fades = f",afade=t=in:st=0:d={fade_in}" if fade_in else ""
+    if fade_out:
+        fades += f",afade=t=out:st={duration_s - fade_out:.3f}:d={fade_out}"
+    return fades
 
 
 def video_frame_pieces(plan: ClipLayoutPlan, keeps: Optional[list[tuple[int, int]]], fps: str) -> list[tuple[int, int, int]]:
@@ -579,6 +581,42 @@ def video_frame_pieces(plan: ClipLayoutPlan, keeps: Optional[list[tuple[int, int
     return video_pieces
 
 
+def crossfade_frames(
+    pieces: list[tuple[int, int, int]], keeps: list[tuple[int, int]],
+    crossfade_s: float, rate: Fraction,
+) -> tuple[int, list[tuple[int, int, int]]]:
+    """Uniform per-side frame extension for every kept-group junction.
+
+    Every junction must sit in removed time (so borrowing frames can't drop
+    spoken content), and each group must stay longer than the extension.
+    Returns (frames, extended_pieces); frames is 0 for hard cuts.
+    """
+    if crossfade_s <= 0 or len(keeps) < 2:
+        return 0, list(pieces)
+    gaps = [keeps[i][0] - keeps[i - 1][1] for i in range(1, len(keeps))]
+    if any(gap <= 0 for gap in gaps):
+        return 0, list(pieces)
+    shortest_gap = min(gaps) / 1000
+    shortest_keep = min(end - start for start, end in keeps) / 1000
+    seconds = min(crossfade_s, shortest_gap / 2, shortest_keep / 2)
+    frames = int(seconds * rate)
+    if frames < 1:
+        return 0, list(pieces)
+    groups = 1
+    for j in range(len(pieces) - 1):
+        if pieces[j + 1][1] > pieces[j][1] + pieces[j][2]:
+            groups += 1
+    if groups != len(keeps):
+        return 0, list(pieces)
+    out = [list(piece) for piece in pieces]
+    for j in range(len(pieces) - 1):
+        if pieces[j + 1][1] > pieces[j][1] + pieces[j][2]:
+            out[j][2] += frames
+            out[j + 1][1] -= frames
+            out[j + 1][2] += frames
+    return frames, [tuple(piece) for piece in out]
+
+
 def build_layout_graph(
     plan: ClipLayoutPlan,
     out_w: int,
@@ -589,6 +627,7 @@ def build_layout_graph(
     fps: str = "30",
     loudness_filter: Optional[str] = None,
     video_speed: float = 1.0,
+    crossfade_s: float = 0.0,
 ) -> str:
     """Filter graph from [0:v] (and [0:a]) to [base] (and [aout]).
 
@@ -603,7 +642,11 @@ def build_layout_graph(
     validate_video_speed(video_speed)
     src_w, src_h = plan.source_width, plan.source_height
     window_end = plan.shots[-1].end_ms
-    video_pieces = video_frame_pieces(plan, keeps, fps)
+    base_pieces = video_frame_pieces(plan, keeps, fps)
+    rate = Fraction(fps)
+    audio_keeps = [(0, window_end)] if keeps is None else keeps
+    fade_frames, video_pieces = crossfade_frames(base_pieces, audio_keeps, crossfade_s, rate)
+    fade_s = fade_frames / float(rate) if fade_frames else 0.0
     n = len(video_pieces)
     # Fill delayed/sparse video using its timestamps, without speeding it up.
     # Tail padding is bounded by the requested window and trimmed per piece.
@@ -621,14 +664,31 @@ def build_layout_graph(
         parts.append(chain[: chain.rindex(f"[v{k}]")] + f"[c{k}]")
         parts.append(f"[c{k}]setpts=PTS-STARTPTS[v{k}]")
 
-    inputs = "".join(f"[v{k}]" for k in range(n))
     # Concat uses a microsecond time base; re-establish exact rational frame
     # timestamps instead of propagating its rounding across long edits.
-    parts.append(f"{inputs}concat=n={n}:v=1:a=0,settb=expr=1/({fps}),setpts=N,fps={fps}[base]")
+    if fade_frames:
+        current, clock = "v0", Fraction(base_pieces[0][2]) / rate
+        for k in range(1, n):
+            gap = base_pieces[k][1] > base_pieces[k - 1][1] + base_pieces[k - 1][2]
+            if gap:
+                duration = Fraction(2 * fade_frames) / rate
+                offset = clock - Fraction(fade_frames) / rate
+                parts.append(
+                    f"[{current}][v{k}]xfade=transition=fade:duration={float(duration):.6f}:"
+                    f"offset={float(offset):.6f}[x{k}]"
+                )
+            else:
+                parts.append(f"[{current}][v{k}]concat=n=2:v=1:a=0[x{k}]")
+            current = f"x{k}"
+            clock += Fraction(base_pieces[k][2]) / rate
+        parts.append(f"[{current}]settb=expr=1/({fps}),setpts=N,fps={fps}[base]")
+    else:
+        inputs = "".join(f"[v{k}]" for k in range(n))
+        parts.append(f"{inputs}concat=n={n}:v=1:a=0,settb=expr=1/({fps}),setpts=N,fps={fps}[base]")
 
     if with_audio:
-        audio_keeps = [(0, window_end)] if keeps is None else keeps
         audio_n = len(audio_keeps)
+        fade_s = [fade_s] * (audio_n - 1)
         # apad cannot produce samples when the selected window contains zero
         # audio packets. A finite silent bed also covers that valid case.
         parts.append(f"anullsrc=r=48000:cl=stereo:d={window_end / 1000:.3f}[silence]")
@@ -642,10 +702,14 @@ def build_layout_graph(
         else:
             parts.append(f"{source_audio},asplit={audio_n}" + "".join(f"[as{k}]" for k in range(audio_n)))
         for k, (start, end) in enumerate(audio_keeps):
-            fades = _audio_fades((end - start) / 1000, k == 0, k == audio_n - 1)
+            head = fade_s[k - 1] if k > 0 and fade_s[k - 1] > 0 else 0.0
+            tail = fade_s[k] if k < audio_n - 1 and fade_s[k] > 0 else 0.0
+            a_start = max(0.0, start / 1000 - head)
+            a_end = min(window_end / 1000, end / 1000 + tail)
+            fades = _audio_fades(a_end - a_start, k == 0, k == audio_n - 1, fade_edges=not fade_frames)
             parts.append(
-                f"[as{k}]atrim=start={start / 1000:.3f}:end={end / 1000:.3f},"
-                f"asetpts=PTS-{start / 1000:.3f}/TB{fades}[a{k}]"
+                f"[as{k}]atrim=start={a_start:.3f}:end={a_end:.3f},"
+                f"asetpts=PTS-{a_start:.3f}/TB{fades}[a{k}]"
             )
         inputs = "".join(f"[a{k}]" for k in range(audio_n))
         # The input resampler has already materialized source offsets/gaps,
@@ -655,8 +719,21 @@ def build_layout_graph(
         # then encodes that jump as an overlong packet, delaying the tail.
         # Resetting timestamps here preserves all content and source silence;
         # doing it before AUDIO_SYNC would erase legitimate source offsets.
+        if audio_n == 1:
+            audio_chain = "[a0]"
+        else:
+            for k in range(1, audio_n):
+                previous = "a0" if k == 1 else f"ax{k - 1}"
+                label = f"ax{k}"
+                if fade_frames:
+                    parts.append(
+                        f"[{previous}][a{k}]acrossfade=d={2 * fade_s[k - 1]:.6f}:c1=tri:c2=tri[{label}]"
+                    )
+                else:
+                    parts.append(f"[{previous}][a{k}]concat=n=2:v=0:a=1[{label}]")
+            audio_chain = f"[ax{audio_n - 1}]"
         parts.append(
-            f"{inputs}concat=n={audio_n}:v=0:a=1,{loudness_filter or LOUDNESS_FILTER},"
+            f"{audio_chain}{loudness_filter or LOUDNESS_FILTER},"
             f"{speed_audio_filter(video_speed, sum(end - start for start, end in audio_keeps))}"
             "asettb=1/48000,asetpts=N[aout]"
         )

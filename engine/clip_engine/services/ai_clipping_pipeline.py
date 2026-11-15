@@ -797,12 +797,21 @@ class AIClippingPipeline:
                         music_path=music_bed_path,
                         music_gain_db=float(getattr(self.settings, "background_music_gain_db", -18.0)),
                         music_duck_db=float(getattr(self.settings, "background_music_duck_db", -9.0)),
-                        # Beat-synced highlight cuts get a one-frame flash marker.
+                        # Beat-synced highlight cuts get a one-frame flash marker
+                        # and a short dissolve between kept groups.
                         beat_flash=(
                             highlight_enabled
                             and request.beat_sync
                             and request.edit_style == "highlight"
                             and selected_content_type != "talking"
+                        ),
+                        crossfade_ms=(
+                            int(getattr(self.settings, "highlight_crossfade_ms", 120))
+                            if highlight_enabled
+                            and request.beat_sync
+                            and request.edit_style == "highlight"
+                            and selected_content_type != "talking"
+                            else 0
                         ),
                     )
 

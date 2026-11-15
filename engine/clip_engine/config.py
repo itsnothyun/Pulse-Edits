@@ -690,6 +690,7 @@ class Settings(BaseSettings):
     sports_vision: bool = False
     scoreboard_ocr: bool = False
     sports_model_dir: Optional[str] = None
+    highlight_crossfade_ms: int = Field(default=120, ge=0, le=1000, allow_inf_nan=False)
     background_music_path: Optional[str] = None
     background_music_gain_db: float = Field(default=-18.0, ge=-60, le=0, allow_inf_nan=False)
     background_music_duck_db: float = Field(default=-9.0, ge=-40, le=0, allow_inf_nan=False)
