@@ -46,6 +46,9 @@ export interface ClipSettings extends JevThresholdSettings {
   outputDirectory: string
   pythonPath: string
   customVocabulary: string
+  sportsVision: string
+  scoreboardOcr: string
+  sportsModelDir: string
 }
 
 export type { ClipJobRequest, JobSnapshot } from '../shared/jobs'
@@ -163,6 +166,10 @@ export interface BridgeClipAPI {
     save: (settings: ClipSettings) => Promise<ClipSettings>
     replaceApiKey: (key: 'openrouterApiKey' | 'zernioApiKey', value: string) => Promise<ClipSettings>
     selectOutputDir: () => Promise<string | null>
+    /** Pick a local audio file for the highlight music bed, or null. */
+    selectMusicFile: () => Promise<string | null>
+    /** Pick the folder holding a local ONNX sports model pack, or null. */
+    selectSportsModelDir: () => Promise<string | null>
   }
   zernio: {
     checkStatus: () => Promise<ZernioStatusCheck>
@@ -348,7 +355,9 @@ const api: BridgeClipAPI = {
     storageUsage: (fresh) => ipcRenderer.invoke('settings:storageUsage', fresh === true),
     save: (settings) => ipcRenderer.invoke('settings:save', settings),
     replaceApiKey: (key, value) => ipcRenderer.invoke('settings:replaceApiKey', key, value),
-    selectOutputDir: () => ipcRenderer.invoke('settings:selectOutputDir')
+    selectOutputDir: () => ipcRenderer.invoke('settings:selectOutputDir'),
+    selectMusicFile: () => ipcRenderer.invoke('settings:selectMusicFile'),
+    selectSportsModelDir: () => ipcRenderer.invoke('settings:selectSportsModelDir')
   },
   zernio: {
     checkStatus: () => ipcRenderer.invoke('zernio:checkStatus'),

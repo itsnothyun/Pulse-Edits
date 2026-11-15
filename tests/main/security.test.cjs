@@ -263,6 +263,20 @@ test('job validation rejects malformed options and invalid trim intervals', () =
   assert.equal(validateJobConfig(job).includeTitle, true)
   assert.equal(validateJobConfig({ ...job, includeTitle: false }).includeTitle, false)
   assert.equal(validateJobConfig(job).clipRequest, undefined)
+  // Highlight intelligence is additive and defaults off; malformed options never reach the bridge.
+  const defaults = validateJobConfig(job)
+  assert.equal(defaults.highlightIntelligence, false)
+  assert.equal(defaults.contentType, 'talking')
+  assert.equal(defaults.editStyle, 'narrative')
+  assert.equal(defaults.beatSync, false)
+  assert.doesNotThrow(() => validateJobConfig({ ...job, highlightIntelligence: true, contentType: 'sports', editStyle: 'highlight', beatSync: true }))
+  assert.doesNotThrow(() => validateJobConfig({ ...job, musicPath: null }))
+  assert.throws(() => validateJobConfig({ ...job, musicPath: 'relative.mp3' }), /music path/)
+  assert.throws(() => validateJobConfig({ ...job, musicPath: 3 }), /music path/)
+  for (const highlightIntelligence of [null, 'yes', 1]) assert.throws(() => validateJobConfig({ ...job, highlightIntelligence }), /highlightIntelligence/)
+  for (const beatSync of [null, 'yes', 1]) assert.throws(() => validateJobConfig({ ...job, beatSync }), /beatSync/)
+  for (const contentType of ['gaming', '', null]) assert.throws(() => validateJobConfig({ ...job, contentType }), /content type/)
+  for (const editStyle of ['cinematic', '', null]) assert.throws(() => validateJobConfig({ ...job, editStyle }), /edit style/)
   assert.equal(validateJobConfig({ ...job, clipRequest: '  the pricing debate \n' }).clipRequest, 'the pricing debate')
   assert.equal(validateJobConfig({ ...job, clipRequest: '   ' }).clipRequest, undefined)
   assert.equal(validateJobConfig({ ...job, clipRequest: ` ${'x'.repeat(1000)} ` }).clipRequest, 'x'.repeat(1000))
@@ -862,7 +876,7 @@ test('Jev migration drops the separate TypeSafe key without decrypting it', () =
     assert.equal(loaded.jevEnabled, 'off')
     assert.equal(loaded.jevVisualContext, 'on')
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
-    assert.equal(saved.version, 12)
+    assert.equal(saved.version, 13)
     assert.equal(Object.hasOwn(saved, 'typesafeApiKey'), false)
     assert.equal(Object.hasOwn(saved, 'typesafeVisualContext'), false)
     assert.equal(Object.hasOwn(loaded, 'typesafeApiKey'), false)
@@ -886,7 +900,7 @@ test('Jev thresholds migrate, validate atomically, persist, and reach the worker
     const defaults = [.75, .70, .65, .70, .80, .50, .95]
     const initial = store.publicSettings(store.loadSettings())
     keys.forEach((key, i) => assert.equal(Number(initial[key]), defaults[i]))
-    assert.equal(JSON.parse(fs.readFileSync(file)).version, 12)
+    assert.equal(JSON.parse(fs.readFileSync(file)).version, 13)
     const values = ['0', '1', '0.61', '0.72', '0.83', '0.54', '0.96']
     const saved = store.savePublicSettings({ ...initial, ...Object.fromEntries(keys.map((key, i) => [key, values[i]])) })
     const worker = store.getSettingsForBridge(store.loadSettings())
@@ -939,7 +953,7 @@ test('Jev review and web research stay opt-in across upgrades, downgrades and mi
       assert.equal(loaded.openrouterApiKey, 'kept-openrouter')
       assert.equal(loaded.jevEnabled, 'off', `v${version} loads Jev off`)
       assert.equal(loaded.sourceContextWebResearch, 'off', `v${version} loads research off`)
-      assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).version, 12)
+      assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).version, 13)
     }
     // An explicit opt-in on the current version survives a reload.
     store.savePublicSettings({ ...store.publicSettings(store.loadSettings()), jevEnabled: 'on', sourceContextWebResearch: 'on' })
@@ -953,9 +967,35 @@ test('Jev review and web research stay opt-in across upgrades, downgrades and mi
     assert.equal(store.loadSettings().jevEnabled, 'off')
     assert.equal(store.loadSettings().sourceContextWebResearch, 'off')
     // A current file missing the fields also loads them off.
-    fs.writeFileSync(file, JSON.stringify({ version: 12, outputDirectory: root, openrouterApiKey: key }))
+    fs.writeFileSync(file, JSON.stringify({ version: 13, outputDirectory: root, openrouterApiKey: key }))
     assert.equal(store.loadSettings().jevEnabled, 'off')
     assert.equal(store.loadSettings().sourceContextWebResearch, 'off')
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
+
+test('highlight intelligence settings round-trip and reach the bridge environment', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bridgeclip-intelligence-'))
+  const { store, file } = betaSettingsStore(root)
+  try {
+    const fresh = store.loadSettings()
+    assert.equal(fresh.sportsVision, 'off')
+    assert.equal(fresh.scoreboardOcr, 'off')
+    assert.equal(fresh.sportsModelDir, '')
+
+    store.savePublicSettings({ ...store.publicSettings(fresh), sportsVision: 'on', scoreboardOcr: 'on', sportsModelDir: root })
+    const saved = store.loadSettings()
+    assert.equal(saved.sportsVision, 'on')
+    assert.equal(saved.scoreboardOcr, 'on')
+    assert.equal(saved.sportsModelDir, root)
+    const env = store.getSettingsForBridge(saved)
+    assert.equal(env.SPORTS_VISION, 'true')
+    assert.equal(env.SCOREBOARD_OCR, 'true')
+    assert.equal(env.SPORTS_MODEL_DIR, root)
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).version, 13)
+
+    assert.throws(() => store.savePublicSettings({ ...store.publicSettings(saved), sportsVision: 'maybe' }), /sports vision/)
+    assert.throws(() => store.savePublicSettings({ ...store.publicSettings(saved), scoreboardOcr: 'maybe' }), /scoreboard OCR/)
+    assert.throws(() => store.savePublicSettings({ ...store.publicSettings(saved), sportsModelDir: 'relative/models' }), /absolute path/)
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
 })
 
@@ -964,7 +1004,7 @@ test('one unreadable Jev field falls back to its default without hiding saved ke
   const { store, file } = betaSettingsStore(root)
   const key = { scheme: 'safeStorage', value: Buffer.from('kept-openrouter').toString('base64') }
   try {
-    fs.writeFileSync(file, JSON.stringify({ version: 12, outputDirectory: root, openrouterApiKey: key, zernioApiKey: '',
+    fs.writeFileSync(file, JSON.stringify({ version: 13, outputDirectory: root, openrouterApiKey: key, zernioApiKey: '',
       jevEnabled: 'maybe', jevVisualContext: 7, sourceContextWebResearch: 'on',
       jevThreshold: '1.5', jevSelfContainedThreshold: 'NaN', jevFaithfulToSourceThreshold: 0.6, jevTitleSupportedThreshold: 'x'.repeat(9000),
       jevSponsorThreshold: '0.9', jevEvidenceThreshold: '-1', jevCutThreshold: '0.97' }))
