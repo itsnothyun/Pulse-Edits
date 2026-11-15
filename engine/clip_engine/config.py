@@ -683,6 +683,18 @@ class Settings(BaseSettings):
     planner_output_price: Optional[float] = None
     transcription_diarize: bool = True
 
+    # Highlight intelligence (docs/HIGHLIGHT_INTELLIGENCE.md). All optional and
+    # local; off keeps the transcript-first pipeline byte-identical.
+    highlight_intelligence: bool = False
+    highlight_analysis_fps: float = Field(default=4.0, ge=1, le=10, allow_inf_nan=False)
+    sports_vision: bool = False
+    scoreboard_ocr: bool = False
+    sports_model_dir: Optional[str] = None
+    background_music_path: Optional[str] = None
+    background_music_gain_db: float = Field(default=-18.0, ge=-60, le=0, allow_inf_nan=False)
+    background_music_duck_db: float = Field(default=-9.0, ge=-40, le=0, allow_inf_nan=False)
+    beat_snap_tolerance_ms: int = Field(default=80, ge=0, le=500)
+
     @field_validator("planner_reasoning_effort", "layout_vision_reasoning_effort")
     @classmethod
     def _validate_reasoning_effort(cls, value: str, info) -> str:

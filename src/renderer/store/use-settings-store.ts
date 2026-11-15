@@ -29,6 +29,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   outputDirectory: '',
   pythonPath: 'python3',
   customVocabulary: '',
+  sportsVision: 'off',
+  scoreboardOcr: 'off',
+  sportsModelDir: '',
   loaded: false,
   saving: false,
   toolStatus: null,
@@ -102,7 +105,10 @@ function pickSettings(s: ClipSettings): ClipSettings {
     zernioConfigured: s.zernioConfigured,
     outputDirectory: s.outputDirectory,
     pythonPath: s.pythonPath,
-    customVocabulary: s.customVocabulary
+    customVocabulary: s.customVocabulary,
+    sportsVision: s.sportsVision ?? 'off',
+    scoreboardOcr: s.scoreboardOcr ?? 'off',
+    sportsModelDir: s.sportsModelDir ?? ''
   }
 }
 

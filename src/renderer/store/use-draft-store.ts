@@ -34,6 +34,13 @@ export interface ClipDraft {
   durations: string[]
   autoClipCount: boolean
   maxClips: number
+  /** Local signal analysis for sports/vlog highlights. Off by default. */
+  highlightIntelligence: boolean
+  contentType: 'talking' | 'sports' | 'vlog'
+  editStyle: 'narrative' | 'highlight'
+  beatSync: boolean
+  /** Optional local music bed for highlight-style clips. */
+  musicPath: string | null
   includeCaptions: boolean
   captionPreset: string
   /** Automatic clips: the title card at the top of each clip. */
@@ -70,6 +77,11 @@ export const useDraftStore = create<DraftState>((set) => ({
   durations: ['short'],
   autoClipCount: true,
   maxClips: 5,
+  highlightIntelligence: false,
+  contentType: 'talking',
+  editStyle: 'narrative',
+  beatSync: true,
+  musicPath: null,
   includeCaptions: true,
   captionPreset: 'pop',
   includeTitle: true,

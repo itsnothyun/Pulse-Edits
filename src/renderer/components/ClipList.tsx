@@ -14,6 +14,7 @@ import { EditorialWeights } from './EditorialWeights'
 import { defaultWeights, editorialScore } from '../../shared/editorial'
 import { youtubeSourceUrl } from '../../shared/video-source'
 import { RunStats } from './RunStats'
+import { HighlightSignals } from './HighlightSignals'
 import { AddToAutomationDialog } from './AddToAutomationDialog'
 import { PostDialog, type PostableClip } from './PostDialog'
 import { Page } from './ui/Page'
@@ -354,6 +355,8 @@ function GeneratedClipList({ output, outputDir: runDirectory, leading, onNewClip
       <div className="mt-4">
         <RunStats key={output.job_id} output={output} costs={costs} videoSpeed={typeof videoSpeed === 'number' && videoSpeed > 1 ? videoSpeed : null} />
       </div>
+
+      <HighlightSignals output={output} />
 
       <SavedStageTimings stages={output.metrics?.pipeline_stages} diagnostics={output.metrics?.diagnostics} />
       {framingNotice && (

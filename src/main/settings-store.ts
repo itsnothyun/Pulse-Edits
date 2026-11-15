@@ -23,10 +23,16 @@ export interface AppSettings extends JevThresholdSettings {
   pythonPath: string
   /** Names and jargon the speech-to-text should spell correctly, one per line. */
   customVocabulary: string
+  /** Opt-in Tier-B object detection for sports highlight runs. */
+  sportsVision: string
+  /** Opt-in scoreboard OCR for sports highlight runs. */
+  scoreboardOcr: string
+  /** Local ONNX model pack folder; empty uses the built-in default. */
+  sportsModelDir: string
 }
 
 export type ApiKeyName = 'openrouterApiKey' | 'zernioApiKey'
-export type PublicSettings = Pick<AppSettings, 'outputDirectory' | 'pythonPath' | 'customVocabulary' | 'jevEnabled' | 'jevVisualContext' | 'sourceContextWebResearch' | keyof JevThresholdSettings> & {
+export type PublicSettings = Pick<AppSettings, 'outputDirectory' | 'pythonPath' | 'customVocabulary' | 'jevEnabled' | 'jevVisualContext' | 'sourceContextWebResearch' | 'sportsVision' | 'scoreboardOcr' | 'sportsModelDir' | keyof JevThresholdSettings> & {
   openrouterConfigured: boolean
   zernioConfigured: boolean
 }
@@ -41,10 +47,13 @@ const DEFAULT_SETTINGS: AppSettings = {
   zernioApiKey: '',
   outputDirectory: join(app.getPath('home'), 'BridgeClip'),
   pythonPath: process.platform === 'win32' ? 'python' : 'python3',
-  customVocabulary: ''
+  customVocabulary: '',
+  sportsVision: 'off',
+  scoreboardOcr: 'off',
+  sportsModelDir: ''
 }
 
-const SETTINGS_VERSION = 12
+const SETTINGS_VERSION = 13
 /**
  * Versions 9-11 (pre-release builds of this feature) saved Jev review and web
  * research as on by default, and older versions drop the fields entirely, so a
@@ -65,6 +74,9 @@ interface PersistedSettings extends JevThresholdSettings {
   outputDirectory: string
   pythonPath: string
   customVocabulary?: string
+  sportsVision?: string
+  scoreboardOcr?: string
+  sportsModelDir?: string
 }
 
 function ensureDir(dir: string): string {
@@ -99,7 +111,10 @@ function normalizeSettings(settings: Partial<AppSettings>): AppSettings {
     sourceContextWebResearch: settings.sourceContextWebResearch ?? DEFAULT_SETTINGS.sourceContextWebResearch,
     outputDirectory: (settings.outputDirectory || DEFAULT_SETTINGS.outputDirectory).trim(),
     pythonPath: (settings.pythonPath || DEFAULT_SETTINGS.pythonPath).trim(),
-    customVocabulary: vocabularyTerms(settings.customVocabulary ?? DEFAULT_SETTINGS.customVocabulary).join('\n')
+    customVocabulary: vocabularyTerms(settings.customVocabulary ?? DEFAULT_SETTINGS.customVocabulary).join('\n'),
+    sportsVision: settings.sportsVision ?? DEFAULT_SETTINGS.sportsVision,
+    scoreboardOcr: settings.scoreboardOcr ?? DEFAULT_SETTINGS.scoreboardOcr,
+    sportsModelDir: (settings.sportsModelDir ?? DEFAULT_SETTINGS.sportsModelDir).trim()
   }
   for (const key of Object.keys(JEV_DEFAULTS) as (keyof JevThresholdSettings)[]) {
     const value = probability(normalized[key])
@@ -111,7 +126,10 @@ function normalizeSettings(settings: Partial<AppSettings>): AppSettings {
   if (!SWITCHES.includes(normalized.jevEnabled)) throw new Error('Invalid Jev review setting')
   if (!SWITCHES.includes(normalized.jevVisualContext)) throw new Error('Invalid visual context setting')
   if (!SWITCHES.includes(normalized.sourceContextWebResearch)) throw new Error('Invalid source research setting')
+  if (!SWITCHES.includes(normalized.sportsVision)) throw new Error('Invalid sports vision setting')
+  if (!SWITCHES.includes(normalized.scoreboardOcr)) throw new Error('Invalid scoreboard OCR setting')
   if (!isAbsolute(normalized.outputDirectory)) throw new Error('Settings folders must be absolute paths')
+  if (normalized.sportsModelDir && !isAbsolute(normalized.sportsModelDir)) throw new Error('Model pack folder must be an absolute path')
   return normalized
 }
 
@@ -206,7 +224,10 @@ export function loadSettings(): AppSettings {
       ...savedJevSettings(raw),
       outputDirectory: typeof raw.outputDirectory === 'string' ? raw.outputDirectory : DEFAULT_SETTINGS.outputDirectory,
       pythonPath: typeof raw.pythonPath === 'string' ? raw.pythonPath : DEFAULT_SETTINGS.pythonPath,
-      customVocabulary: typeof raw.customVocabulary === 'string' ? raw.customVocabulary : DEFAULT_SETTINGS.customVocabulary
+      customVocabulary: typeof raw.customVocabulary === 'string' ? raw.customVocabulary : DEFAULT_SETTINGS.customVocabulary,
+      sportsVision: typeof raw.sportsVision === 'string' ? raw.sportsVision : DEFAULT_SETTINGS.sportsVision,
+      scoreboardOcr: typeof raw.scoreboardOcr === 'string' ? raw.scoreboardOcr : DEFAULT_SETTINGS.scoreboardOcr,
+      sportsModelDir: typeof raw.sportsModelDir === 'string' ? raw.sportsModelDir : DEFAULT_SETTINGS.sportsModelDir
     })
 
     if (needsMigration && canEncrypt()) writeSettings(settings)
@@ -237,7 +258,10 @@ function writeSettings(settings: AppSettings): void {
     sourceContextWebResearch: settings.sourceContextWebResearch,
     outputDirectory: settings.outputDirectory,
     pythonPath: settings.pythonPath,
-    customVocabulary: settings.customVocabulary
+    customVocabulary: settings.customVocabulary,
+    sportsVision: settings.sportsVision,
+    scoreboardOcr: settings.scoreboardOcr,
+    sportsModelDir: settings.sportsModelDir
   }
 
   let fd: number | undefined
@@ -273,6 +297,9 @@ export function publicSettings(settings: AppSettings): PublicSettings {
     outputDirectory: settings.outputDirectory,
     pythonPath: settings.pythonPath,
     customVocabulary: settings.customVocabulary,
+    sportsVision: settings.sportsVision,
+    scoreboardOcr: settings.scoreboardOcr,
+    sportsModelDir: settings.sportsModelDir,
     openrouterConfigured: Boolean(settings.openrouterApiKey),
     zernioConfigured: Boolean(settings.zernioApiKey),
     jevEnabled: settings.jevEnabled,
@@ -281,7 +308,7 @@ export function publicSettings(settings: AppSettings): PublicSettings {
   }
 }
 
-export function savePublicSettings(update: Pick<PublicSettings, 'outputDirectory' | 'pythonPath' | 'customVocabulary' | 'jevEnabled' | 'jevVisualContext' | 'sourceContextWebResearch' | keyof JevThresholdSettings>): PublicSettings {
+export function savePublicSettings(update: Pick<PublicSettings, 'outputDirectory' | 'pythonPath' | 'customVocabulary' | 'jevEnabled' | 'jevVisualContext' | 'sourceContextWebResearch' | 'sportsVision' | 'scoreboardOcr' | 'sportsModelDir' | keyof JevThresholdSettings>): PublicSettings {
   const current = loadSettings()
   return publicSettings(saveSettings({
     ...current,
@@ -297,7 +324,10 @@ export function savePublicSettings(update: Pick<PublicSettings, 'outputDirectory
     customVocabulary: update.customVocabulary,
     jevEnabled: update.jevEnabled ?? current.jevEnabled,
     jevVisualContext: update.jevVisualContext ?? current.jevVisualContext,
-    sourceContextWebResearch: update.sourceContextWebResearch ?? current.sourceContextWebResearch
+    sourceContextWebResearch: update.sourceContextWebResearch ?? current.sourceContextWebResearch,
+    sportsVision: update.sportsVision ?? current.sportsVision,
+    scoreboardOcr: update.scoreboardOcr ?? current.scoreboardOcr,
+    sportsModelDir: update.sportsModelDir ?? current.sportsModelDir
   }))
 }
 
@@ -340,6 +370,9 @@ export function getSettingsForBridge(settings: AppSettings): Record<string, stri
     JEV_CUT_THRESHOLD: settings.jevCutThreshold,
     JEV_ENABLED: settings.jevEnabled === 'on' ? 'true' : 'false',
     JEV_VISUAL_CONTEXT: settings.jevVisualContext === 'on' ? 'true' : 'false',
+    SPORTS_VISION: settings.sportsVision === 'on' ? 'true' : 'false',
+    SCOREBOARD_OCR: settings.scoreboardOcr === 'on' ? 'true' : 'false',
+    SPORTS_MODEL_DIR: settings.sportsModelDir,
     LOCAL_MODE: 'true',
     LOCAL_OUTPUT_DIR: settings.outputDirectory
   }

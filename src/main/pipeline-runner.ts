@@ -458,6 +458,11 @@ export function startClipJob(
       planner_output_price: config.plannerCapabilities?.outputPrice ?? null
     } : {}),
     ...(config.clipRequest ? { clip_request: config.clipRequest } : {}),
+    highlight_intelligence: config.highlightIntelligence ?? false,
+    content_type: config.contentType ?? 'talking',
+    edit_style: config.editStyle ?? 'narrative',
+    beat_sync: config.beatSync ?? false,
+    ...(config.musicPath ? { music_path: config.musicPath } : {}),
     max_clips: config.maxClips,
     auto_clip_count: config.autoClipCount,
     duration_ranges: config.durationRanges,

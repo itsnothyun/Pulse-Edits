@@ -1,7 +1,8 @@
 import { normalizeVideoSource, twitchSourceError } from '../../shared/video-source'
 import { useEffect, useMemo, type ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, Clock3, ListVideo, Minus, Plus, Sparkles } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, Clock3, ListVideo, Minus, Music2, Plus, Sparkles } from 'lucide-react'
 import { cn, MOD_KEY, parseTimecode, sourceLabel } from '../lib/utils'
+import { getApi } from '../lib/ipc'
 import { useDraftStore, type ClipDraft, type WizardStep } from '../store/use-draft-store'
 import { useActiveJobs } from '../store/use-job-store'
 import type { ClipJobRequest } from '../../shared/jobs'
@@ -33,6 +34,17 @@ const LAYOUT_STYLES = [
   { id: 'auto', label: 'Smart', hint: 'Auto frames each shot' },
   { id: 'fill', label: 'Full frame', hint: 'Follows the speaker' },
   { id: 'fit', label: 'Classic', hint: 'Whole frame, blurred' }
+] as const
+
+const CONTENT_TYPES = [
+  { id: 'talking', label: 'Talking', hint: 'Podcasts, interviews, streams' },
+  { id: 'sports', label: 'Sports', hint: 'Plays, celebrations, crowd peaks' },
+  { id: 'vlog', label: 'Vlog', hint: 'Scenery, camera moves, b-roll' }
+] as const
+
+const EDIT_STYLES = [
+  { id: 'narrative', label: 'Narrative', hint: 'Complete ideas, commentary-led' },
+  { id: 'highlight', label: 'Highlight', hint: 'Short, beat-synced, music-forward' }
 ] as const
 
 const MAX_CLIPS = 100
@@ -75,6 +87,11 @@ export function buildJobRequest(draft: ClipDraft, trim: { start: number | null; 
     layoutVision: draft.clippingMode !== 'economy' && draft.aspectRatio === '9:16' && draft.layoutStyle === 'auto' && draft.layoutVision,
     pacing: draft.pacing,
     videoSpeed: draft.videoSpeed ?? 1,
+    highlightIntelligence: draft.highlightIntelligence,
+    contentType: draft.contentType,
+    editStyle: draft.editStyle,
+    beatSync: draft.highlightIntelligence && draft.beatSync,
+    ...(draft.highlightIntelligence && draft.editStyle === 'highlight' && draft.musicPath ? { musicPath: draft.musicPath } : {}),
     includeCaptions: draft.includeCaptions,
     captionPreset: draft.captionPreset,
     includeTitle: draft.includeTitle,
@@ -376,6 +393,87 @@ export function FormatStep({ draft, update }: { draft: ClipDraft; update: Update
         </Group>
       )}
 
+      <Group label="Highlight intelligence" aside="Local analysis">
+        <SettingRow
+          title="Understand motion, shots and beats"
+          description="Finds sports plays and cinematic shots with local analysis, then snaps cuts to the beat. No extra provider calls."
+          control={<Switch label="Enable highlight intelligence" checked={draft.highlightIntelligence} onChange={(on) => update({ highlightIntelligence: on })} />}
+        />
+        {draft.highlightIntelligence && (
+          <>
+            <div className="mt-3 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Content type">
+              {CONTENT_TYPES.map((type) => {
+                const selected = draft.contentType === type.id
+                return (
+                  <button
+                    key={type.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    tabIndex={selected ? 0 : -1}
+                    onKeyDown={onRadioKeyDown}
+                    onClick={() => update({ contentType: type.id })}
+                    className={cn('glass-tile glass-tile-hover rounded-xl px-3 py-2.5 text-left', selected ? 'glass-selected text-ink' : 'text-ink-muted hover:text-ink')}
+                  >
+                    <span className="block text-xs font-medium">{type.label}</span>
+                    <span className="block truncate text-2xs text-ink-subtle">{type.hint}</span>
+                  </button>
+                )
+              })}
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Edit style">
+              {EDIT_STYLES.map((style) => {
+                const selected = draft.editStyle === style.id
+                return (
+                  <button
+                    key={style.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    tabIndex={selected ? 0 : -1}
+                    onKeyDown={onRadioKeyDown}
+                    onClick={() => update({ editStyle: style.id })}
+                    className={cn('glass-tile glass-tile-hover rounded-xl px-3 py-2.5 text-left', selected ? 'glass-selected text-ink' : 'text-ink-muted hover:text-ink')}
+                  >
+                    <span className="block text-xs font-medium">{style.label}</span>
+                    <span className="block truncate text-2xs text-ink-subtle">{style.hint}</span>
+                  </button>
+                )
+              })}
+            </div>
+            <SettingRow
+              className="mt-3"
+              title="Cut on the beat"
+              description="Moves clip boundaries to the nearest detected beat (within 80 ms)."
+              control={<Switch label="Beat-synced cuts" checked={draft.beatSync} onChange={(beatSync) => update({ beatSync })} />}
+            />
+            <SettingRow
+              className="mt-3"
+              title="Background music"
+              description="Optional local track, mixed under the clip and ducked while people speak."
+              control={
+                <div className="flex items-center gap-2">
+                  {draft.musicPath && (
+                    <span className="max-w-[150px] truncate text-xs text-ink-muted" title={draft.musicPath}>
+                      {draft.musicPath.split(/[\\/]/).pop()}
+                    </span>
+                  )}
+                  <Button size="sm" variant="secondary" icon={<Music2 className="h-3.5 w-3.5" />} onClick={async () => {
+                    const path = await getApi().settings.selectMusicFile()
+                    if (path) update({ musicPath: path })
+                  }}>
+                    {draft.musicPath ? 'Change' : 'Choose'}
+                  </Button>
+                  {draft.musicPath && (
+                    <Button size="sm" variant="ghost" onClick={() => update({ musicPath: null })}>Remove</Button>
+                  )}
+                </div>
+              }
+            />
+          </>
+        )}
+      </Group>
+
       <Group label="Pacing">
         <SettingRow
           title="Cut dead air"
@@ -563,6 +661,13 @@ function ReviewStep({ draft, trim, onEdit }: {
     { step: 'format', label: 'Format', value: `${FORMATS.find((f) => f.id === draft.aspectRatio)?.label ?? draft.aspectRatio} ${draft.aspectRatio} · ${framing}` },
     { step: 'format', label: 'Pacing', value: draft.workflow === 'review' ? 'Manual · choose your own cuts in the editor' : draft.pacing === 'tight' ? 'Cut dead air' : 'Keep pauses' },
     { step: 'format', label: 'Speed', value: `${draft.videoSpeed ?? 1}×${(draft.videoSpeed ?? 1) === 1 ? ' · Normal' : ' · All exported clips'}` },
+    {
+      step: 'format',
+      label: 'Intelligence',
+      value: draft.highlightIntelligence
+        ? `${CONTENT_TYPES.find((t) => t.id === draft.contentType)?.label ?? 'Talking'} · ${EDIT_STYLES.find((s) => s.id === draft.editStyle)?.label ?? 'Narrative'}${draft.beatSync ? ' · Beat-synced' : ''}${draft.musicPath ? ' · Music bed' : ''}`
+        : 'Off · transcript only'
+    },
     { step: 'clips', label: 'Mode', value: draft.clippingMode === 'advanced' ? 'Advanced · custom models' : draft.clippingMode === 'economy' ? 'Economy · lower cost' : 'Quality · higher accuracy' },
     { step: 'clips', label: 'Clips', value: `${lengths}${(draft.videoSpeed ?? 1) > 1 && draft.durations.length > 0 ? ' of source footage' : ''} · ${draft.autoClipCount ? 'AI decides how many' : `Up to ${draft.maxClips}`}` },
     { step: 'clips', label: 'What to clip', value: draft.clipRequest?.trim() || 'The best moments' },
