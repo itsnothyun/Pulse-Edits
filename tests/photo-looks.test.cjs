@@ -1,5 +1,5 @@
 'use strict'
-// Quality gates for the Meitu-style "Looks" colour grades.
+// Quality gates for the Stills "Looks" colour grades.
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const path = require('node:path')
