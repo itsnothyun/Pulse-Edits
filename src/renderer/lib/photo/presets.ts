@@ -23,13 +23,13 @@ export interface PhotoPresetDefinition {
 }
 
 export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
-  // ─── Flash Category ───────────────────────────────────────────────────────
+  // ─── Spotlight Category ───────────────────────────────────────────────────
   {
     id: 'ai-flash',
-    name: 'AI Flash',
-    subtitle: 'Subject Relight',
+    name: 'Spotlight',
+    subtitle: 'Subject relight',
     category: 'flash',
-    description: 'Balanced frontal flash relighting at the 70% sweet spot with preserved dim ambient background.',
+    description: 'Balanced frontal relighting at the 70% sweet spot with preserved dim ambient background.',
     lutId: 'ai-flash',
     lutIntensity: 68,
     flash: {
@@ -58,8 +58,8 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
   },
   {
     id: 'flash-pro',
-    name: 'Flash Pro',
-    subtitle: 'Studio Contour',
+    name: 'Key Light',
+    subtitle: 'Sculpted contour',
     category: 'flash',
     description: 'Stronger 3D-inspired facial relief, specular oil control, and crisp studio clarity.',
     lutId: 'flash-pro',
@@ -90,8 +90,8 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
   },
   {
     id: 'cool-white-flash',
-    name: 'Cool White Flash',
-    subtitle: 'Porcelain Cool',
+    name: 'Clear Light',
+    subtitle: 'Cool, clean skin',
     category: 'flash',
     description: 'Neutralizes muddy yellow-green casts for clean luminous cool-porcelain skin and crisp highlights.',
     lutId: 'cool-white-flash',
@@ -124,8 +124,8 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
   },
   {
     id: 'canon-flash',
-    name: 'Rosy Direct Flash',
-    subtitle: 'Warm Bloom',
+    name: 'Pocket Flash',
+    subtitle: 'Warm compact flash',
     category: 'flash',
     description: 'Translucent rosy warmth, balanced saturation, and nostalgic Y2K digital-camera direct flash bloom.',
     lutId: 'canon-flash',
@@ -158,7 +158,7 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
   {
     id: 'ricoh-flash',
     name: 'Street Flash',
-    subtitle: 'High Contrast',
+    subtitle: 'Hard flash, deep blacks',
     category: 'flash',
     description: 'High tonal contrast, deep nocturnal blacks, crisp micro-contrast, and fine street-flash grain.',
     lutId: 'ricoh-flash',

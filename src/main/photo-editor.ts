@@ -409,7 +409,7 @@ export function registerPhotoEditorIpc(getMainWindow: () => BrowserWindow | null
 
     const safeName = sanitizeFileName(req.defaultFileName)
     const result = await dialog.showSaveDialog(window, {
-      title: 'Export Full-Resolution Photo',
+      title: 'Export still',
       defaultPath: `${safeName}.${filter.extensions[0]}`,
       filters: [filter]
     })

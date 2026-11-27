@@ -1089,7 +1089,7 @@ void main() {
     color = clamp(color + bloom * vec3(1.06, 0.99, 0.94) * uHalation * 0.85, 0.0, 1.0);
   }
 
-  // 3. Fine Luminance Grain (midtone-weighted like Ricoh GR / film)
+  // 3. Fine Luminance Grain (midtone-weighted film grain)
   if (uGrain > 0.001) {
     vec2 px = vUv / max(uTexelSize, vec2(1e-5));
     float n = (hash12(floor(px)) + hash12(floor(px) + 17.3) - 1.0);
@@ -1174,10 +1174,10 @@ function createTexture(gl: WebGL2RenderingContext, filter: number = gl.LINEAR): 
 }
 
 /**
- * 4-Pass WebGL2 FBO Photo Engine for BridgeClip's Photo & Flash Studio.
+ * 4-Pass WebGL2 FBO Photo Engine for BridgeClip Stills.
  * Runs at 60fps for interactive editing and renders at full native image resolution for exports.
  */
-export class PhotoWebGLEngine {
+export class StillsEngine {
   private readonly canvas: HTMLCanvasElement
   private readonly gl: WebGL2RenderingContext
   private readonly vao: WebGLVertexArrayObject
@@ -1753,5 +1753,3 @@ export class PhotoWebGLEngine {
     gl.uniform1i(gl.getUniformLocation(program, name), unit)
   }
 }
-
-export { PhotoWebGLEngine as MeituWebGLEngine }

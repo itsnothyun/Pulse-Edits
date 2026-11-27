@@ -17,7 +17,7 @@ export const NAV_ITEMS: { id: Page; label: string; icon: LucideIcon; shortcut: s
   { id: 'clip', label: 'Create', icon: WandSparkles, shortcut: '1', group: 'studio' },
   { id: 'library', label: 'Library', icon: Film, shortcut: '2', group: 'studio' },
   { id: 'jobs', label: 'Jobs', icon: Layers, shortcut: '3', group: 'studio' },
-  { id: 'photo', label: 'Photo', icon: Aperture, shortcut: '8', group: 'studio' },
+  { id: 'photo', label: 'Stills', icon: Aperture, shortcut: '8', group: 'studio' },
   { id: 'assistant', label: 'Chat', icon: MessagesSquare, shortcut: '7', group: 'studio' },
   { id: 'accounts', label: 'Accounts', icon: UsersRound, shortcut: '4', group: 'app' },
   { id: 'posts', label: 'Posts', icon: Send, shortcut: '5', group: 'app' },
