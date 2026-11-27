@@ -5,7 +5,7 @@ const path = require('node:path')
 const { buildSync } = require('esbuild')
 
 const code = buildSync({
-  stdin: { contents: "export { buildFaceAwareSubject } from './src/renderer/lib/photo/face-analysis'", resolveDir: path.resolve(__dirname, '..'), loader: 'ts' },
+  stdin: { contents: "export { buildFaceAwareSubject, withoutSkin } from './src/renderer/lib/photo/face-analysis'", resolveDir: path.resolve(__dirname, '..'), loader: 'ts' },
   bundle: true, platform: 'node', format: 'cjs', write: false, logLevel: 'silent'
 }).outputFiles[0].text
 const mod = { exports: {} }
@@ -51,4 +51,14 @@ test('flash anchor sits on the faces, weighted by size, with a bounded radius', 
   const one = buildFaceAwareSubject({ faces: [face(0.45, 0.2, 0.1, 0.12)], width: 100, height: 100 }, pixels(4, 4, () => true))
   assert.equal(one.focusX, 0.5)
   assert.ok(Math.abs(one.focusRadius - 0.12 * 1.7) < 1e-9)
+})
+
+test('photos without faces drop the skin channel but keep the subject estimate', () => {
+  const { withoutSkin } = mod.exports
+  const subject = { focusX: 0.5, focusY: 0.4, focusRadius: 0.4, bgMeanR: 0, bgMeanG: 0, bgMeanB: 0, skinCoverage: 0.3, maskWidth: 2, maskHeight: 1,
+    maskRgba: Uint8Array.from([200, 150, 0, 255, 10, 90, 0, 255]) }
+  const out = withoutSkin(subject)
+  assert.deepEqual([...out.maskRgba], [200, 0, 0, 255, 10, 0, 0, 255])
+  assert.equal(out.skinCoverage, 0)
+  assert.equal(subject.maskRgba[1], 150, 'input untouched')
 })

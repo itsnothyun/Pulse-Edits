@@ -151,7 +151,8 @@ def test_large_images_are_downscaled_and_bad_files_rejected(tmp_path):
     big = np.full((3000, 2000, 3), 128, np.uint8)
     path = tmp_path / 'big.jpg'
     cv2.imwrite(str(path), big)
-    assert max(pa.load_image(str(path)).shape[:2]) == pa.MAX_SIDE
+    h, w = pa.load_image(str(path)).shape[:2]
+    assert abs(h * w - pa.ANALYSIS_PIXELS) < 0.01 * pa.ANALYSIS_PIXELS and abs(h / w - 1.5) < 0.01
     junk = tmp_path / 'junk.png'
     junk.write_bytes(b'not an image')
     with pytest.raises(pa.PhotoAnalysisError) as error:
@@ -235,3 +236,11 @@ def test_yaw_from_landmarks_and_profile_torso_sits_behind_the_face():
     # No certain chest is claimed for a profile; a frontal face gets one.
     assert not (seeds[FACE[1] + int(1.6 * FACE[3]):, :] == cv2.GC_FGD).any()
     assert (frontal_seeds[FACE[1] + int(1.6 * FACE[3]):, :] == cv2.GC_FGD).any()
+
+
+def test_panoramas_are_scaled_by_pixel_count_so_faces_stay_detectable():
+    assert pa.analysis_scale(12000, 800) > 0.3          # not 1024/12000
+    w, h = round(12000 * pa.analysis_scale(12000, 800)), round(800 * pa.analysis_scale(12000, 800))
+    assert w <= pa.MAX_SIDE and h >= 250
+    assert pa.analysis_scale(640, 480) == 1.0           # small photos untouched
+    assert pa.analysis_scale(100000, 10) == pa.MAX_SIDE / 100000

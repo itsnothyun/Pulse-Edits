@@ -13,7 +13,8 @@ one-off analysis, then an instant intensity slider.
 - Subject: GrabCut seeded from head and torso templates around each face, then
   a guided filter so hair and shoulders get soft edges instead of a cut-out.
 
-Masks are 8-bit images at the analysis size (longest side <= MAX_SIDE); the
+Masks are 8-bit images at the analysis size (about ANALYSIS_PIXELS, longest side
+<= MAX_SIDE, so panoramas keep usable face sizes); the
 renderer scales them to the image with linear filtering.
 """
 
@@ -30,7 +31,8 @@ try:
 except ImportError:  # pragma: no cover - the bridge reports engine_unavailable
     cv2 = None
 
-MAX_SIDE = 1024
+MAX_SIDE = 4096
+ANALYSIS_PIXELS = 1_100_000
 GRABCUT_SIDE = 420
 MAX_PIXELS = 60_000_000
 FACE_SCORE_THRESHOLD = 0.6
@@ -38,7 +40,7 @@ FACE_SCORE_THRESHOLD = 0.6
 STRONG_FACE_SCORE = 0.90
 COMPETING_FACE_SCORE = 0.85
 MIN_FACE_FRACTION = 0.025
-MAX_FACES = 8
+MAX_FACES = 16
 MIN_SKIN_SAMPLES = 60
 
 LANDMARK_NAMES = ("right_eye", "left_eye", "nose", "mouth_right", "mouth_left")
@@ -86,6 +88,11 @@ def _model_path() -> str:
     ))
 
 
+def analysis_scale(width: int, height: int) -> float:
+    """Downscale by pixel count, not longest side: a 12000x800 panorama keeps its faces."""
+    return min(1.0, math.sqrt(ANALYSIS_PIXELS / max(1, width * height)), MAX_SIDE / max(width, height))
+
+
 def load_image(path: str) -> np.ndarray:
     """Decode to BGR at the analysis size. Orientation follows EXIF."""
     if cv2 is None:
@@ -97,7 +104,7 @@ def load_image(path: str) -> np.ndarray:
     h, w = image.shape[:2]
     if h * w > MAX_PIXELS:
         raise PhotoAnalysisError("image_too_large", "The image is too large to analyze")
-    scale = min(1.0, MAX_SIDE / max(h, w))
+    scale = analysis_scale(w, h)
     if scale < 1.0:
         image = cv2.resize(image, (max(1, round(w * scale)), max(1, round(h * scale))), interpolation=cv2.INTER_AREA)
     return image

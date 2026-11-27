@@ -1,5 +1,5 @@
 import type { PhotoAnalysis, PhotoAnalysisResult } from '../../../shared/photo-analysis'
-import { PHOTO_ANALYSIS_SUGGESTED_SIDE } from '../../../shared/photo-analysis'
+import { photoAnalysisSize } from '../../../shared/photo-analysis'
 import type { SubjectAnalysisResult } from './types'
 import { clamp } from './types'
 
@@ -69,6 +69,17 @@ export function buildFaceAwareSubject(analysis: Pick<PhotoAnalysis, 'faces' | 'w
   }
 }
 
+/**
+ * No faces found: keep the colour estimate of the subject (Flash still lights the
+ * main object) but clear its skin channel, so warm food, wood or sand is not
+ * "protected" from the grade as if it were skin.
+ */
+export function withoutSkin(subject: SubjectAnalysisResult): SubjectAnalysisResult {
+  const maskRgba = new Uint8Array(subject.maskRgba)
+  for (let i = 1; i < maskRgba.length; i += 4) maskRgba[i] = 0
+  return { ...subject, maskRgba, skinCoverage: 0 }
+}
+
 async function decodeGrey(png: Uint8Array, width: number, height: number): Promise<Uint8ClampedArray> {
   const bitmap = await createImageBitmap(new Blob([png as BlobPart], { type: 'image/png' }))
   try {
@@ -92,10 +103,10 @@ function drawPixels(source: CanvasImageSource, width: number, height: number): U
 }
 
 function encodeForAnalysis(image: CanvasImageSource, width: number, height: number): Promise<Uint8Array> {
-  const scale = Math.min(1, PHOTO_ANALYSIS_SUGGESTED_SIDE / Math.max(width, height))
+  const size = photoAnalysisSize(width, height)
   const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(width * scale))
-  canvas.height = Math.max(1, Math.round(height * scale))
+  canvas.width = size.width
+  canvas.height = size.height
   const ctx = canvas.getContext('2d')
   if (!ctx) return Promise.reject(new Error('Canvas 2D unavailable'))
   ctx.imageSmoothingQuality = 'high'

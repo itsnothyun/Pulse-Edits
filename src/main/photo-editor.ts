@@ -2,6 +2,7 @@ import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { writeFile } from 'fs/promises'
 import { assertTrustedSender, authorizeMedia, isWebUrl } from './security'
 import { logger } from './logger'
+import { imageExtension } from '../shared/photo-analysis'
 import type {
   PhotoRelightRequest,
   PhotoRelightResponse,
@@ -9,7 +10,12 @@ import type {
   PhotoSaveExportResponse
 } from '../shared/photo-editor'
 
-const MAX_EXPORT_BYTES = 45 * 1024 * 1024
+const MAX_EXPORT_DATA_URL_BYTES = 45 * 1024 * 1024
+// A full-resolution 48 MP PNG is ~60-120 MB; raw bytes travel without base64.
+const MAX_EXPORT_BYTES = 256 * 1024 * 1024
+const EXPORT_SIGNATURES: Record<PhotoSaveExportRequest['format'], 'png' | 'jpg' | 'webp'> = {
+  'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp'
+}
 const MAX_RELIGHT_PAYLOAD_BYTES = 20 * 1024 * 1024
 const RELIGHT_TIMEOUT_MS = 45_000
 
@@ -160,13 +166,20 @@ export function registerPhotoEditorIpc(getMainWindow: () => BrowserWindow | null
     if (!raw || typeof raw !== 'object') return { saved: false, error: 'Invalid export payload' }
     const req = raw as PhotoSaveExportRequest
     const filter = FORMAT_FILTERS[req.format]
-    if (!filter || typeof req.dataUrl !== 'string' || typeof req.defaultFileName !== 'string') {
+    if (!filter || (typeof req.dataUrl !== 'string' && !(req.bytes instanceof Uint8Array)) || typeof req.defaultFileName !== 'string') {
       return { saved: false, error: 'Unsupported export format' }
     }
 
     let bytes: Buffer
     try {
-      bytes = decodeImageDataUrl(req.dataUrl, MAX_EXPORT_BYTES)
+      if (req.bytes instanceof Uint8Array) {
+        if (req.bytes.byteLength === 0 || req.bytes.byteLength > MAX_EXPORT_BYTES) throw new Error('Exported image exceeds the supported size limit')
+        bytes = Buffer.from(req.bytes.buffer, req.bytes.byteOffset, req.bytes.byteLength)
+      } else {
+        bytes = decodeImageDataUrl(req.dataUrl as string, MAX_EXPORT_DATA_URL_BYTES)
+      }
+      // The file must be what its extension says.
+      if (imageExtension(bytes) !== EXPORT_SIGNATURES[req.format]) throw new Error('Exported image does not match the chosen format')
     } catch (error) {
       return { saved: false, error: error instanceof Error ? error.message : 'Invalid image data' }
     }
