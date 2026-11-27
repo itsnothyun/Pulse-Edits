@@ -1,0 +1,404 @@
+const assert = require('node:assert/strict')
+const { test } = require('node:test')
+const path = require('node:path')
+const fs = require('node:fs')
+const vm = require('node:vm')
+const ts = require('typescript')
+const { buildSync } = require('esbuild')
+
+const bundled = buildSync({
+  stdin: {
+    contents: `
+      export * from './src/renderer/lib/photo/types';
+      export * from './src/renderer/lib/photo/color-science';
+      export * from './src/renderer/lib/photo/lut';
+      export * from './src/renderer/lib/photo/presets';
+      export { usePhotoEditorStore } from './src/renderer/store/use-photo-editor-store';
+    `,
+    resolveDir: path.resolve(__dirname, '..'),
+    loader: 'ts'
+  },
+  bundle: true,
+  platform: 'node',
+  format: 'cjs',
+  packages: 'external',
+  write: false
+}).outputFiles[0].text
+
+function loadPhotoModules() {
+  const storage = new Map()
+  const localStorage = {
+    getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+    setItem: (k, v) => { storage.set(k, String(v)) },
+    removeItem: (k) => { storage.delete(k) }
+  }
+  const mod = { exports: {} }
+  vm.runInNewContext(bundled, {
+    module: mod,
+    exports: mod.exports,
+    require,
+    localStorage,
+    window: { bridgeclip: {} }
+  })
+  return mod.exports
+}
+
+function loadMainPhotoModule(fetchImpl) {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/photo-editor.ts'), 'utf8')
+  const js = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+  }).outputText
+  const securitySrc = fs.readFileSync(path.join(__dirname, '../src/main/security.ts'), 'utf8')
+  const securityJs = ts.transpileModule(securitySrc, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+  }).outputText
+  const brandSrc = fs.readFileSync(path.join(__dirname, '../src/shared/brand.ts'), 'utf8')
+  const brandJs = ts.transpileModule(brandSrc, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+  }).outputText
+  const jevSrc = fs.readFileSync(path.join(__dirname, '../src/shared/jev-settings.ts'), 'utf8')
+  const jevJs = ts.transpileModule(jevSrc, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+  }).outputText
+
+  const brandMod = { exports: {} }
+  vm.runInNewContext(brandJs, { module: brandMod, exports: brandMod.exports, require })
+  const jevMod = { exports: {} }
+  vm.runInNewContext(jevJs, { module: jevMod, exports: jevMod.exports, require })
+  const securityMod = { exports: {} }
+  vm.runInNewContext(securityJs, {
+    module: securityMod,
+    exports: securityMod.exports,
+    require: (id) => {
+      if (id === 'electron') return {}
+      if (id === '../shared/brand') return brandMod.exports
+      if (id === '../shared/jev-settings') return jevMod.exports
+      return require(id)
+    },
+    URL,
+    Set,
+    Map
+  })
+
+  const mod = { exports: {} }
+  vm.runInNewContext(js, {
+    module: mod,
+    exports: mod.exports,
+    require: (id) => {
+      if (id === 'electron') return { BrowserWindow: {}, dialog: {}, ipcMain: { handle() {} } }
+      if (id === './security') return securityMod.exports
+      if (id === './logger') return { logger: { info() {}, warn() {}, error() {} } }
+      return require(id)
+    },
+    URL,
+    Buffer,
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    fetch: fetchImpl
+  })
+  return mod.exports
+}
+
+test('3D LUT identity table and trilinear interpolation stay accurate without banding', () => {
+  const { getBuiltinLut, sample3DLut, buildProceduralLut } = loadPhotoModules()
+  const idLut = getBuiltinLut('none', 32)
+  assert.equal(idLut.size, 32)
+  assert.equal(idLut.data.length, idLut.width * idLut.height * 4)
+
+  const samples = [
+    [0, 0, 0],
+    [1, 1, 1],
+    [0.5, 0.5, 0.5],
+    [0.78, 0.58, 0.44],
+    [0.13, 0.67, 0.91]
+  ]
+  for (const [r, g, b] of samples) {
+    const [or, og, ob] = sample3DLut(idLut, r, g, b)
+    assert.ok(Math.abs(or - r) < 0.008, `red mismatch for ${r}: ${or}`)
+    assert.ok(Math.abs(og - g) < 0.008, `green mismatch for ${g}: ${og}`)
+    assert.ok(Math.abs(ob - b) < 0.008, `blue mismatch for ${b}: ${ob}`)
+  }
+
+  // Verify true trilinear interpolation at an interior midpoint on a tiny 2^3 cube
+  const linearCube = buildProceduralLut('linear-2', (r, g, b) => [r, g * 0.5, 1 - b], 2)
+  const [mr, mg, mb] = sample3DLut(linearCube, 0.25, 0.5, 0.75)
+  assert.ok(Math.abs(mr - 0.25) < 0.01)
+  assert.ok(Math.abs(mg - 0.25) < 0.01)
+  assert.ok(Math.abs(mb - 0.25) < 0.01)
+})
+
+test('.cube 3D LUT parser parses valid cubes and rejects malformed or 1D files', () => {
+  const { parseCubeLut, sample3DLut } = loadPhotoModules()
+  const cubeText = [
+    '# Sample 2x2x2 cube inverting red',
+    'TITLE "Test Invert Red"',
+    'LUT_3D_SIZE 2',
+    'DOMAIN_MIN 0.0 0.0 0.0',
+    'DOMAIN_MAX 1.0 1.0 1.0',
+    // b=0, g=0, r=0..1
+    '1.0 0.0 0.0',
+    '0.0 0.0 0.0',
+    // b=0, g=1, r=0..1
+    '1.0 1.0 0.0',
+    '0.0 1.0 0.0',
+    // b=1, g=0, r=0..1
+    '1.0 0.0 1.0',
+    '0.0 0.0 1.0',
+    // b=1, g=1, r=0..1
+    '1.0 1.0 1.0',
+    '0.0 1.0 1.0'
+  ].join('\n')
+
+  const parsed = parseCubeLut(cubeText)
+  assert.equal(parsed.title, 'Test Invert Red')
+  assert.equal(parsed.size, 2)
+  const [r, g, b] = sample3DLut(parsed, 0.2, 0.6, 0.8)
+  assert.ok(Math.abs(r - 0.8) < 0.01)
+  assert.ok(Math.abs(g - 0.6) < 0.01)
+  assert.ok(Math.abs(b - 0.8) < 0.01)
+
+  assert.throws(() => parseCubeLut('LUT_1D_SIZE 256\n0 0 0'), /1D .cube/)
+  assert.throws(() => parseCubeLut('TITLE "Missing size"\n0 0 0'), /Missing LUT_3D_SIZE/)
+  assert.throws(() => parseCubeLut('LUT_3D_SIZE 4\n0 0 0\n1 1 1'), /Incomplete .cube/)
+})
+
+test('signature Flash 3D LUTs exhibit expected color science characteristics', () => {
+  const { getBuiltinLut, sample3DLut } = loadPhotoModules()
+  const coolWhite = getBuiltinLut('cool-white-flash', 16)
+  const canon = getBuiltinLut('canon-flash', 16)
+  const ricoh = getBuiltinLut('ricoh-flash', 16)
+
+  // Warm yellowish skin sample
+  const [cwR, cwG, cwB] = sample3DLut(coolWhite, 0.78, 0.66, 0.44)
+  // Cool white flash lifts blue channel relative to yellow/green to clean up indoor cast
+  assert.ok(cwB > 0.44 + 0.05, `expected Cool White Flash to lift blue on yellow skin, got ${cwB}`)
+  assert.ok(cwR >= cwG, 'skin remains natural rather than cyan-shifted')
+
+  // Canon flash retains warm rosy blood-tone (R > B strongly)
+  const [caR, , caB] = sample3DLut(canon, 0.72, 0.56, 0.46)
+  assert.ok(caR > 0.72, `expected Canon Flash to enrich warm rosy skin, got ${caR}`)
+  assert.ok(caR - caB > 0.24)
+
+  // Ricoh flash deepens shadows & increases high-to-low tonal contrast
+  const [rLow] = sample3DLut(ricoh, 0.2, 0.2, 0.2)
+  const [rHigh] = sample3DLut(ricoh, 0.8, 0.8, 0.8)
+  assert.ok(rHigh - rLow > 0.68, `expected Ricoh Flash high contrast spread > 0.68, got ${rHigh - rLow}`)
+})
+
+test('skin probability, anti-yellowing, highlight roll-off, and skin gamut protection math', () => {
+  const {
+    computeSkinProbability,
+    applyDeYellow,
+    applyHighlightRollOff,
+    applySkinGamutProtection,
+    rgbLuma
+  } = loadPhotoModules()
+
+  // Natural skin tones across fair, medium, and deep complexions score high
+  const fairSkin = computeSkinProbability(0.86, 0.69, 0.58)
+  const mediumSkin = computeSkinProbability(0.75, 0.54, 0.40)
+  const deepSkin = computeSkinProbability(0.45, 0.30, 0.22)
+  assert.ok(fairSkin > 0.55, `fair skin score too low: ${fairSkin}`)
+  assert.ok(mediumSkin > 0.65, `medium skin score too low: ${mediumSkin}`)
+  assert.ok(deepSkin > 0.45, `deep skin score too low: ${deepSkin}`)
+
+  // Non-skin colors (blue sky, neon green foliage, dark background) score near zero
+  assert.ok(computeSkinProbability(0.15, 0.45, 0.88) < 0.05)
+  assert.ok(computeSkinProbability(0.12, 0.78, 0.22) < 0.05)
+  assert.ok(computeSkinProbability(0.04, 0.04, 0.06) < 0.05)
+
+  // Anti-yellowing neutralizes yellow-green cast on skin midtones, leaves non-skin untouched
+  const yellowSkin = { r: 0.76, g: 0.66, b: 0.42 }
+  const cleaned = applyDeYellow(yellowSkin.r, yellowSkin.g, yellowSkin.b, 0.9, 0.8, 0.4)
+  assert.ok(cleaned.b > yellowSkin.b + 0.04, 'de-yellow raises blue to neutralize yellow cast')
+  assert.ok(cleaned.g < yellowSkin.g + 0.01, 'de-yellow trims excess yellow-green')
+  const untouched = applyDeYellow(yellowSkin.r, yellowSkin.g, yellowSkin.b, 0, 0.8, 0.4)
+  assert.deepEqual({ ...untouched }, yellowSkin)
+
+  // Highlight roll-off compresses bright oily specular highlights cleanly without altering midtones
+  const midtone = applyHighlightRollOff(0.42, 0.33, 0.26, 0.9, 0.8)
+  assert.deepEqual({ ...midtone }, { r: 0.42, g: 0.33, b: 0.26 })
+  const specular = { r: 0.98, g: 0.94, b: 0.88 }
+  const rolled = applyHighlightRollOff(specular.r, specular.g, specular.b, 0.95, 0.85)
+  assert.ok(rgbLuma(rolled.r, rolled.g, rolled.b) < rgbLuma(specular.r, specular.g, specular.b) - 0.04)
+  assert.ok(rolled.r <= 1 && rolled.g <= 1 && rolled.b <= 1)
+
+  // Skin gamut protection pulls an overly green-tinted LUT result back toward clean skin chroma
+  const cleanSkin = { r: 0.78, g: 0.58, b: 0.46 }
+  const greenCastLut = { r: 0.55, g: 0.74, b: 0.42 }
+  const guarded = applySkinGamutProtection(
+    cleanSkin.r, cleanSkin.g, cleanSkin.b,
+    greenCastLut.r, greenCastLut.g, greenCastLut.b,
+    0.95, 0.9
+  )
+  assert.ok(guarded.r > guarded.g, `skin protection should restore natural R > G, got R=${guarded.r}, G=${guarded.g}`)
+  const nonSkin = applySkinGamutProtection(
+    cleanSkin.r, cleanSkin.g, cleanSkin.b,
+    greenCastLut.r, greenCastLut.g, greenCastLut.b,
+    0, 0.9
+  )
+  assert.deepEqual({ ...nonSkin }, greenCastLut)
+})
+
+test('subject analyzer localizes an off-center portrait over a dim background', () => {
+  const { analyzeImageSubject } = loadPhotoModules()
+  const w = 64
+  const h = 64
+  const rgba = new Uint8Array(w * h * 4)
+
+  // Fill with dim cool-dark night background
+  for (let i = 0; i < w * h; i++) {
+    rgba[i * 4] = 16
+    rgba[i * 4 + 1] = 18
+    rgba[i * 4 + 2] = 28
+    rgba[i * 4 + 3] = 255
+  }
+
+  // Paint a warm skin-toned face circle centered around (0.35, 0.36)
+  const cx = Math.round(w * 0.35)
+  const cy = Math.round(h * 0.36)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if ((x - cx) ** 2 + (y - cy) ** 2 <= 9 * 9) {
+        const p = (y * w + x) * 4
+        rgba[p] = 204
+        rgba[p + 1] = 152
+        rgba[p + 2] = 114
+      }
+    }
+  }
+
+  const analysis = analyzeImageSubject(rgba, w, h)
+  assert.ok(Math.abs(analysis.focusX - 0.35) < 0.08, `focusX expected ~0.35, got ${analysis.focusX}`)
+  assert.ok(Math.abs(analysis.focusY - 0.36) < 0.08, `focusY expected ~0.36, got ${analysis.focusY}`)
+  const faceMask = analysis.maskRgba[(cy * w + cx) * 4]
+  const cornerMask = analysis.maskRgba[0]
+  assert.ok(faceMask > cornerMask + 100, `subject mask should separate face (${faceMask}) from corner (${cornerMask})`)
+})
+
+test('curated preset library covers all Flash and Editorial presets with valid defaults', () => {
+  const { PHOTO_PRESETS, BUILTIN_LUT_TRANSFORMS, getPresetById, buildStateFromPreset } = loadPhotoModules()
+  const expectedIds = [
+    'ai-flash', 'flash-pro', 'cool-white-flash', 'canon-flash', 'ricoh-flash', 'night-fill',
+    'untouched-clean', 'porcelain-dew', 'soft-studio', 'warm-night', 'ccd-2004', 'film-glow', 'cinema-cool'
+  ]
+  for (const id of expectedIds) {
+    const preset = getPresetById(id)
+    assert.ok(preset, `missing preset ${id}`)
+    assert.ok(BUILTIN_LUT_TRANSFORMS[preset.lutId], `preset ${id} references unknown LUT ${preset.lutId}`)
+    assert.ok(preset.name.length > 0 && preset.subtitle.length > 0 && preset.description.length > 0)
+  }
+
+  const aiFlash = getPresetById('ai-flash')
+  assert.equal(aiFlash.flash.enabled, true)
+  assert.equal(aiFlash.flash.intensity, 70, 'AI Flash defaults to the 60-80% sweet spot (70%)')
+
+  const materialized = buildStateFromPreset(aiFlash, { focusX: 0.33, focusY: 0.28, focusRadius: 0.42 })
+  assert.equal(materialized.flash.focusX, 0.33)
+  assert.equal(materialized.flash.focusY, 0.28)
+  assert.equal(materialized.flash.focusRadius, 0.42)
+  assert.equal(materialized.flash.intensity, 70)
+  assert.equal(PHOTO_PRESETS.length, expectedIds.length)
+})
+
+test('photo editor store supports non-destructive undo/redo, section resets, custom presets, and frame handoff', () => {
+  const { usePhotoEditorStore, getPresetById } = loadPhotoModules()
+  const store = usePhotoEditorStore.getState()
+
+  // Initial clean state
+  assert.equal(store.editState.flash.enabled, false)
+  assert.equal(store.canUndo(), false)
+  assert.equal(store.canRedo(), false)
+
+  // Apply Cool White Flash preset
+  store.applyPreset(getPresetById('cool-white-flash'))
+  assert.equal(usePhotoEditorStore.getState().editState.flash.enabled, true)
+  assert.equal(usePhotoEditorStore.getState().editState.skin.deYellow, 64)
+  assert.equal(usePhotoEditorStore.getState().canUndo(), true)
+
+  // Tweak adjustment with history snapshot
+  usePhotoEditorStore.getState().pushHistorySnapshot()
+  usePhotoEditorStore.getState().updateAdjustments({ contrast: 32 })
+  assert.equal(usePhotoEditorStore.getState().editState.adjustments.contrast, 32)
+
+  // Undo restores preset's contrast; Redo brings 32 back
+  usePhotoEditorStore.getState().undo()
+  assert.equal(usePhotoEditorStore.getState().editState.adjustments.contrast, 10)
+  assert.equal(usePhotoEditorStore.getState().canRedo(), true)
+  usePhotoEditorStore.getState().redo()
+  assert.equal(usePhotoEditorStore.getState().editState.adjustments.contrast, 32)
+
+  // Section reset clears only skin without resetting flash or adjustments
+  usePhotoEditorStore.getState().resetSection('skin')
+  assert.equal(usePhotoEditorStore.getState().editState.skin.deYellow, 0)
+  assert.equal(usePhotoEditorStore.getState().editState.flash.enabled, true)
+  assert.equal(usePhotoEditorStore.getState().editState.adjustments.contrast, 32)
+
+  // Custom preset save, resetAll (preserving focus), and re-apply
+  usePhotoEditorStore.getState().updateFlash({ focusX: 0.41, focusY: 0.37 })
+  const saved = usePhotoEditorStore.getState().saveCustomPreset('My Street Flash')
+  usePhotoEditorStore.getState().resetAll(true)
+  assert.equal(usePhotoEditorStore.getState().editState.flash.enabled, false)
+  assert.equal(usePhotoEditorStore.getState().editState.flash.focusX, 0.41)
+
+  usePhotoEditorStore.getState().applyCustomPreset(saved)
+  assert.equal(usePhotoEditorStore.getState().editState.adjustments.contrast, 32)
+  usePhotoEditorStore.getState().deleteCustomPreset(saved.id)
+  assert.equal(usePhotoEditorStore.getState().customPresets.length, 0)
+
+  // Video-to-photo frame import queue
+  usePhotoEditorStore.getState().queuePhotoImport({ dataUrl: 'data:image/png;base64,AAAA', name: 'clip-frame.png' })
+  const consumed = usePhotoEditorStore.getState().consumePendingImport()
+  assert.deepEqual({ ...consumed }, { dataUrl: 'data:image/png;base64,AAAA', name: 'clip-frame.png' })
+  assert.equal(usePhotoEditorStore.getState().consumePendingImport(), null)
+})
+
+test('external neural relight bridge validates URLs/payloads and returns sanitized fallback errors', async () => {
+  let receivedHeaders = null
+  const mockFetch = async (_url, init) => {
+    receivedHeaders = init.headers
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ image: 'data:image/png;base64,iVBORw0KGgo=' })
+    }
+  }
+  const { callExternalRelightEndpoint } = loadMainPhotoModule(mockFetch)
+
+  // Reject unsafe schemes
+  const badScheme = await callExternalRelightEndpoint({
+    endpointUrl: 'file:///etc/passwd',
+    model: 'cft',
+    imageDataUrl: 'data:image/png;base64,AAAA',
+    strength: 0.7,
+    preserveBackground: 0.8
+  })
+  assert.equal(badScheme.ok, false)
+  assert.match(badScheme.error, /HTTP or HTTPS/)
+
+  // Valid request succeeds and passes Bearer token cleanly
+  const ok = await callExternalRelightEndpoint({
+    endpointUrl: 'http://127.0.0.1:8189/relight',
+    apiKey: 'secret-token',
+    model: 'cft',
+    imageDataUrl: 'data:image/png;base64,AAAA',
+    strength: 0.7,
+    preserveBackground: 0.78
+  })
+  assert.equal(ok.ok, true)
+  assert.equal(ok.relitImageDataUrl, 'data:image/png;base64,iVBORw0KGgo=')
+  assert.equal(receivedHeaders.Authorization, 'Bearer secret-token')
+
+  // HTTP 500 returns clean sanitized error for automatic local GPU fallback
+  const failing = loadMainPhotoModule(async () => ({ ok: false, status: 500, json: async () => ({}) }))
+  const errRes = await failing.callExternalRelightEndpoint({
+    endpointUrl: 'http://127.0.0.1:8189/relight',
+    model: 'ic-light',
+    imageDataUrl: 'data:image/png;base64,AAAA',
+    strength: 0.7,
+    preserveBackground: 0.78
+  })
+  assert.equal(errRes.ok, false)
+  assert.match(errRes.error, /HTTP 500/)
+})

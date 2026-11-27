@@ -1,0 +1,748 @@
+import { useState } from 'react'
+import {
+  BookmarkPlus,
+  Crosshair,
+  Eraser,
+  FileUp,
+  Paintbrush,
+  RotateCcw,
+  Server,
+  Sparkles,
+  Trash2,
+  Zap
+} from 'lucide-react'
+import { cn } from '../../lib/utils'
+import { PHOTO_PRESETS, type PhotoPresetDefinition } from '../../lib/photo/presets'
+import type { PhotoPresetCategory } from '../../lib/photo/types'
+import { usePhotoEditorStore } from '../../store/use-photo-editor-store'
+import { Button } from '../ui/Button'
+import { Segmented } from '../ui/Segmented'
+import { Switch } from '../ui/Switch'
+import { Badge } from '../ui/Badge'
+import { TextInput } from '../ui/Field'
+import { PhotoSlider } from './PhotoSlider'
+
+export type PhotoInspectorTab = 'presets' | 'flash' | 'clean' | 'adjust'
+
+interface PhotoInspectorProps {
+  tab: PhotoInspectorTab
+  onTabChange: (tab: PhotoInspectorTab) => void
+  hasImage: boolean
+  thumbnails: Record<string, string>
+  analyzingFlash: boolean
+  relightStatus: string | null
+  pickingFocus: boolean
+  onTogglePickFocus: () => void
+  onResetFocus: () => void
+  onRunFlashAnalysis: () => void
+  onClearMask: () => void
+  onImportCube: () => void
+}
+
+export function PhotoInspector({
+  tab,
+  onTabChange,
+  hasImage,
+  thumbnails,
+  analyzingFlash,
+  relightStatus,
+  pickingFocus,
+  onTogglePickFocus,
+  onResetFocus,
+  onRunFlashAnalysis,
+  onClearMask,
+  onImportCube
+}: PhotoInspectorProps): React.JSX.Element {
+  const [presetCategory, setPresetCategory] = useState<PhotoPresetCategory>('flash')
+  const [savingPreset, setSavingPreset] = useState(false)
+  const [presetName, setPresetName] = useState('')
+  const [showProviderPanel, setShowProviderPanel] = useState(false)
+
+  const editState = usePhotoEditorStore((s) => s.editState)
+  const activePresetId = usePhotoEditorStore((s) => s.activePresetId)
+  const maskBrush = usePhotoEditorStore((s) => s.maskBrush)
+  const customPresets = usePhotoEditorStore((s) => s.customPresets)
+  const relightConfig = usePhotoEditorStore((s) => s.relightConfig)
+
+  const updateFlash = usePhotoEditorStore((s) => s.updateFlash)
+  const updateSkin = usePhotoEditorStore((s) => s.updateSkin)
+  const updateAdjustments = usePhotoEditorStore((s) => s.updateAdjustments)
+  const updateLut = usePhotoEditorStore((s) => s.updateLut)
+  const updateMaskBrush = usePhotoEditorStore((s) => s.updateMaskBrush)
+  const pushHistorySnapshot = usePhotoEditorStore((s) => s.pushHistorySnapshot)
+  const applyPreset = usePhotoEditorStore((s) => s.applyPreset)
+  const applyCustomPreset = usePhotoEditorStore((s) => s.applyCustomPreset)
+  const saveCustomPreset = usePhotoEditorStore((s) => s.saveCustomPreset)
+  const deleteCustomPreset = usePhotoEditorStore((s) => s.deleteCustomPreset)
+  const resetSection = usePhotoEditorStore((s) => s.resetSection)
+  const setRelightConfig = usePhotoEditorStore((s) => s.setRelightConfig)
+
+  const beginDrag = (): void => {
+    pushHistorySnapshot()
+  }
+
+  const visiblePresets: readonly PhotoPresetDefinition[] =
+    presetCategory === 'custom'
+      ? []
+      : PHOTO_PRESETS.filter((p) => p.category === presetCategory)
+
+  const handleSaveCustom = (): void => {
+    if (!presetName.trim()) return
+    saveCustomPreset(presetName)
+    setPresetName('')
+    setSavingPreset(false)
+    setPresetCategory('custom')
+  }
+
+  return (
+    <aside className="photo-editor-inspector" aria-label="Photo editor controls">
+      <div className="photo-inspector-tabs" role="tablist" aria-label="Inspector sections">
+        {(
+          [
+            ['presets', 'Presets'],
+            ['flash', 'Flash'],
+            ['clean', 'Clean'],
+            ['adjust', 'Adjust']
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            className={cn(tab === id && 'selected')}
+            onClick={() => onTabChange(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <div className="photo-inspector-body space-y-4">
+        {/* ─── TAB 1: PRESETS & 3D LUTS ─────────────────────────────────── */}
+        {tab === 'presets' && (
+          <>
+            <div className="flex items-center justify-between gap-2">
+              <Segmented<PhotoPresetCategory>
+                label="Preset category"
+                size="sm"
+                value={presetCategory}
+                onChange={setPresetCategory}
+                options={[
+                  { value: 'flash', label: 'Flash' },
+                  { value: 'editorial', label: 'Editorial' },
+                  { value: 'custom', label: `Saved${customPresets.length ? ` (${customPresets.length})` : ''}` }
+                ]}
+              />
+              <Button
+                size="sm"
+                variant="ghost"
+                iconOnly
+                aria-label="Reset filter"
+                tooltip="Reset 3D LUT filter"
+                disabled={!hasImage}
+                onClick={() => resetSection('lut')}
+                icon={<RotateCcw className="h-3.5 w-3.5" />}
+              />
+            </div>
+
+            {editState.lut.customCubeName && (
+              <div className="glass-tile flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs">
+                <div className="min-w-0">
+                  <p className="truncate font-medium text-ink">{editState.lut.customCubeName}</p>
+                  <p className="text-2xs text-ink-subtle">Imported 3D .cube LUT</p>
+                </div>
+                <Badge tone="accent">Active</Badge>
+              </div>
+            )}
+
+            <PhotoSlider
+              label="Filter Intensity"
+              value={editState.lut.intensity}
+              min={0}
+              max={100}
+              defaultValue={75}
+              unit="%"
+              disabled={!hasImage || editState.lut.presetId === 'none'}
+              onChangeStart={beginDrag}
+              onChange={(intensity) => updateLut({ intensity })}
+            />
+
+            {presetCategory !== 'custom' ? (
+              <div className="photo-preset-grid">
+                <button
+                  type="button"
+                  disabled={!hasImage}
+                  onClick={() => resetSection('lut')}
+                  className={cn(
+                    'glass-tile glass-tile-hover group flex flex-col overflow-hidden rounded-xl p-1.5 text-left',
+                    activePresetId === 'none' && 'glass-selected'
+                  )}
+                >
+                  <div className="flex aspect-[4/3] w-full items-center justify-center rounded-lg bg-black/40 text-2xs text-ink-subtle">
+                    Original
+                  </div>
+                  <div className="mt-1.5 px-1">
+                    <p className="truncate text-xs font-medium text-ink">Original</p>
+                    <p className="truncate text-2xs text-ink-subtle">No 3D LUT</p>
+                  </div>
+                </button>
+
+                {visiblePresets.map((preset) => {
+                  const selected = activePresetId === preset.id
+                  const thumb = thumbnails[preset.id]
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={!hasImage}
+                      onClick={() => applyPreset(preset)}
+                      title={preset.description}
+                      className={cn(
+                        'glass-tile glass-tile-hover group flex flex-col overflow-hidden rounded-xl p-1.5 text-left',
+                        selected && 'glass-selected'
+                      )}
+                    >
+                      <div className="relative aspect-[4/3] w-full overflow-hidden rounded-lg bg-black/50">
+                        {thumb ? (
+                          <img
+                            src={thumb}
+                            alt=""
+                            draggable={false}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-2xs text-ink-faint">
+                            {preset.category === 'flash' ? <Zap className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
+                          </div>
+                        )}
+                      </div>
+                      <div className="mt-1.5 px-1">
+                        <p className="truncate text-xs font-medium text-ink">{preset.name}</p>
+                        <p className="truncate text-2xs text-ink-subtle">{preset.subtitle}</p>
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {customPresets.length === 0 ? (
+                  <div className="glass-tile rounded-xl p-4 text-center">
+                    <p className="text-xs font-medium text-ink">No saved presets yet</p>
+                    <p className="mt-1 text-2xs text-ink-subtle">
+                      Dial in a Flash, Clean Skin, and LUT recipe, then save it here for reuse.
+                    </p>
+                  </div>
+                ) : (
+                  customPresets.map((preset) => (
+                    <div
+                      key={preset.id}
+                      className={cn(
+                        'glass-tile glass-tile-hover flex items-center justify-between gap-2 rounded-xl px-3 py-2',
+                        activePresetId === preset.id && 'glass-selected'
+                      )}
+                    >
+                      <button
+                        type="button"
+                        disabled={!hasImage}
+                        onClick={() => applyCustomPreset(preset)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <p className="truncate text-xs font-medium text-ink">{preset.name}</p>
+                        <p className="truncate text-2xs text-ink-subtle">
+                          {preset.state.flash.enabled ? `Flash ${preset.state.flash.intensity}% · ` : ''}
+                          LUT {preset.state.lut.presetId}
+                        </p>
+                      </button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        iconOnly
+                        aria-label={`Delete ${preset.name}`}
+                        onClick={() => deleteCustomPreset(preset.id)}
+                        icon={<Trash2 className="h-3.5 w-3.5" />}
+                      />
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {/* Import .cube & Save Custom Preset actions */}
+            <div className="space-y-2 border-t border-white/[0.07] pt-3">
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  className="flex-1"
+                  disabled={!hasImage}
+                  icon={<FileUp className="h-3.5 w-3.5" />}
+                  onClick={onImportCube}
+                >
+                  Import .cube LUT
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!hasImage}
+                  icon={<BookmarkPlus className="h-3.5 w-3.5" />}
+                  onClick={() => setSavingPreset((v) => !v)}
+                >
+                  Save look
+                </Button>
+              </div>
+              {savingPreset && (
+                <div className="flex items-center gap-1.5">
+                  <TextInput
+                    inputSize="sm"
+                    placeholder="Preset name…"
+                    value={presetName}
+                    onChange={(e) => setPresetName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleSaveCustom()
+                    }}
+                  />
+                  <Button size="sm" variant="primary" disabled={!presetName.trim()} onClick={handleSaveCustom}>
+                    Save
+                  </Button>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        {/* ─── TAB 2: AI FLASH & MASK BRUSH ─────────────────────────────── */}
+        {tab === 'flash' && (
+          <>
+            <div className="glass-tile rounded-xl p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-ink">AI Flash Relighting</p>
+                  <p className="text-2xs text-ink-subtle">
+                    Subject-separated frontal light with 3D contour relief
+                  </p>
+                </div>
+                <Switch
+                  checked={editState.flash.enabled}
+                  disabled={!hasImage}
+                  label="Enable AI Flash"
+                  onChange={(enabled) => updateFlash({ enabled }, true)}
+                />
+              </div>
+              <div className="mt-2.5 flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  className="flex-1"
+                  loading={analyzingFlash}
+                  disabled={!hasImage}
+                  icon={<Zap className="h-3.5 w-3.5" />}
+                  onClick={onRunFlashAnalysis}
+                >
+                  {analyzingFlash ? 'Analyzing subject…' : editState.flash.enabled ? 'Re-run Flash Pass' : 'Run AI Flash'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  iconOnly
+                  aria-label="Reset Flash"
+                  tooltip="Reset Flash settings"
+                  disabled={!hasImage}
+                  onClick={() => resetSection('flash')}
+                  icon={<RotateCcw className="h-3.5 w-3.5" />}
+                />
+              </div>
+              {relightStatus && (
+                <p className="mt-2 text-2xs leading-relaxed text-ink-muted">{relightStatus}</p>
+              )}
+            </div>
+
+            <div className="space-y-3">
+              <PhotoSlider
+                label="Flash Intensity"
+                hint="60–80% preserves natural shadow depth (70% default)"
+                value={editState.flash.intensity}
+                min={0}
+                max={100}
+                defaultValue={70}
+                unit="%"
+                sweetSpot={[60, 80]}
+                disabled={!hasImage || !editState.flash.enabled}
+                onChangeStart={beginDrag}
+                onChange={(intensity) => updateFlash({ intensity })}
+              />
+              <PhotoSlider
+                label="3D Contour Pop"
+                hint="Normal-aware frontal lighting relief across face & shoulders"
+                value={editState.flash.contourDepth}
+                min={0}
+                max={100}
+                defaultValue={55}
+                unit="%"
+                disabled={!hasImage || !editState.flash.enabled}
+                onChangeStart={beginDrag}
+                onChange={(contourDepth) => updateFlash({ contourDepth })}
+              />
+              <PhotoSlider
+                label="Background Retention"
+                hint="Keeps dim nightlife / indoor ambiance dark and moody"
+                value={editState.flash.ambientRetention}
+                min={0}
+                max={100}
+                defaultValue={78}
+                unit="%"
+                disabled={!hasImage || !editState.flash.enabled}
+                onChangeStart={beginDrag}
+                onChange={(ambientRetention) => updateFlash({ ambientRetention })}
+              />
+              <PhotoSlider
+                label="Edge Harmonization"
+                hint="Softens foreground silhouette wrap to avoid cutout halos"
+                value={editState.flash.edgeHarmonize}
+                min={0}
+                max={100}
+                defaultValue={65}
+                unit="%"
+                disabled={!hasImage || !editState.flash.enabled}
+                onChangeStart={beginDrag}
+                onChange={(edgeHarmonize) => updateFlash({ edgeHarmonize })}
+              />
+              <PhotoSlider
+                label="Flash Warmth"
+                hint="Cool xenon (-50) to warm bounce (+50)"
+                value={editState.flash.warmth}
+                min={-50}
+                max={50}
+                defaultValue={0}
+                disabled={!hasImage || !editState.flash.enabled}
+                onChangeStart={beginDrag}
+                onChange={(warmth) => updateFlash({ warmth })}
+              />
+              <PhotoSlider
+                label="Flash Beam Spread"
+                value={Math.round(editState.flash.focusRadius * 100)}
+                min={18}
+                max={90}
+                defaultValue={48}
+                unit="%"
+                disabled={!hasImage || !editState.flash.enabled}
+                onChangeStart={beginDrag}
+                onChange={(val) => updateFlash({ focusRadius: val / 100 })}
+              />
+            </div>
+
+            {/* Interactive Face Focus Point */}
+            <div className="glass-tile space-y-2 rounded-xl p-3">
+              <div className="flex items-center justify-between">
+                <span className="eyebrow">Flash Focus Point</span>
+                <span className="font-mono text-2xs tabular text-ink-subtle">
+                  {Math.round(editState.flash.focusX * 100)}%, {Math.round(editState.flash.focusY * 100)}%
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant={pickingFocus ? 'primary' : 'secondary'}
+                  className="flex-1"
+                  disabled={!hasImage}
+                  icon={<Crosshair className="h-3.5 w-3.5" />}
+                  onClick={onTogglePickFocus}
+                >
+                  {pickingFocus ? 'Click subject on canvas…' : 'Set focus point'}
+                </Button>
+                <Button size="sm" variant="ghost" disabled={!hasImage} onClick={onResetFocus}>
+                  Auto
+                </Button>
+              </div>
+            </div>
+
+            {/* Selective Mask Brush / Eraser */}
+            <div className="glass-tile space-y-3 rounded-xl p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-ink">Mask Brush &amp; Eraser</p>
+                  <p className="text-2xs text-ink-subtle">Erase flash off clothes or restore subject</p>
+                </div>
+                <Switch
+                  checked={maskBrush.active}
+                  disabled={!hasImage}
+                  label="Toggle mask brush"
+                  onChange={(active) => updateMaskBrush({ active })}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <Segmented<'erase' | 'restore'>
+                  label="Mask brush mode"
+                  size="sm"
+                  value={maskBrush.mode}
+                  onChange={(mode) => updateMaskBrush({ mode, active: true })}
+                  options={[
+                    {
+                      value: 'erase',
+                      label: (
+                        <span className="inline-flex items-center gap-1">
+                          <Eraser className="h-3 w-3" />
+                          Erase
+                        </span>
+                      )
+                    },
+                    {
+                      value: 'restore',
+                      label: (
+                        <span className="inline-flex items-center gap-1">
+                          <Paintbrush className="h-3 w-3" />
+                          Restore
+                        </span>
+                      )
+                    }
+                  ]}
+                />
+                <Button size="sm" variant="ghost" disabled={!hasImage} onClick={onClearMask}>
+                  Clear
+                </Button>
+              </div>
+
+              <PhotoSlider
+                label="Brush Size"
+                value={maskBrush.size}
+                min={2}
+                max={24}
+                defaultValue={8}
+                unit="%"
+                disabled={!hasImage}
+                onChange={(size) => updateMaskBrush({ size })}
+              />
+              <PhotoSlider
+                label="Feather Softness"
+                value={maskBrush.softness}
+                min={0}
+                max={100}
+                defaultValue={65}
+                unit="%"
+                disabled={!hasImage}
+                onChange={(softness) => updateMaskBrush({ softness })}
+              />
+
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-ink-muted">Show subject mask overlay</span>
+                <Switch
+                  checked={maskBrush.showOverlay}
+                  disabled={!hasImage}
+                  label="Show mask overlay"
+                  onChange={(showOverlay) => updateMaskBrush({ showOverlay })}
+                />
+              </div>
+            </div>
+
+            {/* Pluggable Neural Relighting Provider */}
+            <div className="glass-tile rounded-xl p-3">
+              <button
+                type="button"
+                onClick={() => setShowProviderPanel((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 text-left"
+              >
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink">
+                  <Server className="h-3.5 w-3.5 text-ink-subtle" />
+                  Relighting Engine
+                </span>
+                <Badge tone={relightConfig.mode === 'external-api' ? 'accent' : 'neutral'}>
+                  {relightConfig.mode === 'external-api' ? relightConfig.model.toUpperCase() : 'Local GPU'}
+                </Badge>
+              </button>
+
+              {showProviderPanel && (
+                <div className="mt-3 space-y-2.5 border-t border-white/[0.07] pt-3">
+                  <Segmented<'local-gpu' | 'external-api'>
+                    label="Relighting engine mode"
+                    size="sm"
+                    value={relightConfig.mode}
+                    onChange={(mode) => setRelightConfig({ mode })}
+                    options={[
+                      { value: 'local-gpu', label: 'Local GPU' },
+                      { value: 'external-api', label: 'Neural API' }
+                    ]}
+                  />
+                  {relightConfig.mode === 'external-api' ? (
+                    <>
+                      <Segmented<'cft' | 'ic-light' | 'custom'>
+                        label="Neural relighting model"
+                        size="sm"
+                        value={relightConfig.model}
+                        onChange={(model) => setRelightConfig({ model })}
+                        options={[
+                          { value: 'cft', label: 'MT Lab CFT' },
+                          { value: 'ic-light', label: 'IC-Light' },
+                          { value: 'custom', label: 'Custom' }
+                        ]}
+                      />
+                      <TextInput
+                        inputSize="sm"
+                        mono
+                        aria-label="Neural relighting endpoint URL"
+                        placeholder="http://127.0.0.1:8189/relight"
+                        value={relightConfig.endpointUrl}
+                        onChange={(e) => setRelightConfig({ endpointUrl: e.target.value })}
+                      />
+                      <TextInput
+                        inputSize="sm"
+                        type="password"
+                        aria-label="Optional bearer token"
+                        placeholder="Optional API token"
+                        value={relightConfig.apiKey}
+                        onChange={(e) => setRelightConfig({ apiKey: e.target.value })}
+                      />
+                      <p className="text-2xs leading-relaxed text-ink-subtle">
+                        Calls your GPU server via Electron main-process IPC and falls back automatically to Local GPU if offline.
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-2xs leading-relaxed text-ink-subtle">
+                      Zero-config 4-pass WebGL2 subject &amp; contour relighting runs locally at 60fps.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        {/* ─── TAB 3: CLEAN SKIN ENGINE (MEITU CLEAN LOOK) ──────────────── */}
+        {tab === 'clean' && (
+          <>
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs font-semibold text-ink">Clean Skin &amp; Tone Engine</p>
+                <p className="text-2xs text-ink-subtle">De-yellowing, specular oil control &amp; skin gamut guard</p>
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                iconOnly
+                aria-label="Reset Clean Skin"
+                tooltip="Reset Clean Skin controls"
+                disabled={!hasImage}
+                onClick={() => resetSection('skin')}
+                icon={<RotateCcw className="h-3.5 w-3.5" />}
+              />
+            </div>
+
+            <div className="space-y-3.5">
+              <PhotoSlider
+                label="Anti-Yellowing (去黄)"
+                hint="Neutralizes muddy yellow-green indoor casts in skin midtones"
+                value={editState.skin.deYellow}
+                min={0}
+                max={100}
+                defaultValue={0}
+                unit="%"
+                disabled={!hasImage}
+                onChangeStart={beginDrag}
+                onChange={(deYellow) => updateSkin({ deYellow })}
+              />
+              <PhotoSlider
+                label="Rosy ↔ Porcelain Tone"
+                hint="Negative = Canon rosy warmth · Positive = Cool White porcelain clarity"
+                value={editState.skin.porcelainTone}
+                min={-50}
+                max={50}
+                defaultValue={0}
+                disabled={!hasImage}
+                onChangeStart={beginDrag}
+                onChange={(porcelainTone) => updateSkin({ porcelainTone })}
+              />
+              <PhotoSlider
+                label="Highlight Roll-Off / Oil Control"
+                hint="Soft-knee HDR compression on bright facial specular hotspots"
+                value={editState.skin.highlightRollOff}
+                min={0}
+                max={100}
+                defaultValue={0}
+                unit="%"
+                disabled={!hasImage}
+                onChangeStart={beginDrag}
+                onChange={(highlightRollOff) => updateSkin({ highlightRollOff })}
+              />
+              <PhotoSlider
+                label="Skin-Tone Protection (肤色保护)"
+                hint="Keeps skin inside a natural gamut under aggressive stylized 3D LUTs"
+                value={editState.skin.skinProtection}
+                min={0}
+                max={100}
+                defaultValue={75}
+                unit="%"
+                disabled={!hasImage}
+                onChangeStart={beginDrag}
+                onChange={(skinProtection) => updateSkin({ skinProtection })}
+              />
+              <PhotoSlider
+                label="Skin Luminous Clarity"
+                hint="Gentle midtone lift localized strictly to detected skin regions"
+                value={editState.skin.skinClarity}
+                min={0}
+                max={100}
+                defaultValue={0}
+                unit="%"
+                disabled={!hasImage}
+                onChangeStart={beginDrag}
+                onChange={(skinClarity) => updateSkin({ skinClarity })}
+              />
+            </div>
+
+            <div className="glass-tile rounded-xl p-3 text-2xs leading-relaxed text-ink-subtle">
+              Clean Skin runs in <span className="text-ink-muted">Pass 3</span> before stylized 3D LUT grading, while{' '}
+              <span className="text-ink-muted">Skin-Tone Protection</span> guards skin chrominance in{' '}
+              <span className="text-ink-muted">Pass 4</span> so stylized presets stay crisp and natural.
+            </div>
+          </>
+        )}
+
+        {/* ─── TAB 4: PRO ADJUSTMENTS ───────────────────────────────────── */}
+        {tab === 'adjust' && (
+          <>
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-ink">Pro Adjustments</p>
+              <Button
+                size="sm"
+                variant="ghost"
+                iconOnly
+                aria-label="Reset adjustments"
+                tooltip="Reset all pro adjustments"
+                disabled={!hasImage}
+                onClick={() => resetSection('adjustments')}
+                icon={<RotateCcw className="h-3.5 w-3.5" />}
+              />
+            </div>
+
+            <section className="space-y-2.5">
+              <p className="eyebrow">Light</p>
+              <PhotoSlider label="Exposure" value={editState.adjustments.exposure} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(exposure) => updateAdjustments({ exposure })} />
+              <PhotoSlider label="Contrast" value={editState.adjustments.contrast} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(contrast) => updateAdjustments({ contrast })} />
+              <PhotoSlider label="Highlights" value={editState.adjustments.highlights} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(highlights) => updateAdjustments({ highlights })} />
+              <PhotoSlider label="Shadows" value={editState.adjustments.shadows} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(shadows) => updateAdjustments({ shadows })} />
+              <PhotoSlider label="Whites" value={editState.adjustments.whites} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(whites) => updateAdjustments({ whites })} />
+              <PhotoSlider label="Blacks" value={editState.adjustments.blacks} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(blacks) => updateAdjustments({ blacks })} />
+            </section>
+
+            <section className="space-y-2.5 border-t border-white/[0.07] pt-3">
+              <p className="eyebrow">Color</p>
+              <PhotoSlider label="Temperature" value={editState.adjustments.temperature} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(temperature) => updateAdjustments({ temperature })} />
+              <PhotoSlider label="Tint" value={editState.adjustments.tint} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(tint) => updateAdjustments({ tint })} />
+              <PhotoSlider label="Vibrance" value={editState.adjustments.vibrance} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(vibrance) => updateAdjustments({ vibrance })} />
+              <PhotoSlider label="Saturation" value={editState.adjustments.saturation} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(saturation) => updateAdjustments({ saturation })} />
+            </section>
+
+            <section className="space-y-2.5 border-t border-white/[0.07] pt-3">
+              <p className="eyebrow">Detail &amp; Finish</p>
+              <PhotoSlider label="Clarity" value={editState.adjustments.clarity} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(clarity) => updateAdjustments({ clarity })} />
+              <PhotoSlider label="Sharpness" value={editState.adjustments.sharpness} min={0} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(sharpness) => updateAdjustments({ sharpness })} />
+              <PhotoSlider label="Flash Halation / Glow" value={editState.adjustments.halation} min={0} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(halation) => updateAdjustments({ halation })} />
+              <PhotoSlider label="Fine Grain" value={editState.adjustments.grain} min={0} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(grain) => updateAdjustments({ grain })} />
+              <PhotoSlider label="Vignette" value={editState.adjustments.vignette} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(vignette) => updateAdjustments({ vignette })} />
+            </section>
+          </>
+        )}
+      </div>
+    </aside>
+  )
+}

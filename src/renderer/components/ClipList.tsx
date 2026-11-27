@@ -27,6 +27,7 @@ import { Callout } from './ui/Callout'
 import { Segmented } from './ui/Segmented'
 import { usePostsStore } from '../store/use-posts-store'
 import { useSettingsStore } from '../store/use-settings-store'
+import { usePhotoEditorStore } from '../store/use-photo-editor-store'
 import type { LibraryClipPostingStatus } from '../../shared/library-posting'
 import type { Page as AppPage } from './Sidebar'
 
@@ -79,7 +80,7 @@ function ClipRun(props: ClipListProps): React.JSX.Element {
   // Choose the landing view once per run, without interrupting active edits.
   }, [hasEditor, props.outputDir])
   if (opening) return <Page width="wide">{props.leading}<p className="mt-4 text-sm text-ink-muted" role="status">Opening clips…</p></Page>
-  if (editing && props.outputDir) return <ClipEditor outputDir={props.outputDir} leading={props.leading} onExports={async () => {
+  if (editing && props.outputDir) return <ClipEditor outputDir={props.outputDir} leading={props.leading} onNavigate={props.onNavigate} onExports={async () => {
     const [raw, session] = await Promise.all([getApi().history.getJob(props.outputDir!), getApi().editor.open(props.outputDir!)])
     const fresh = parseJobOutput(raw)
     if (!fresh) throw new Error('Could not load the exported clips. Reopen this Library item to retry.')
@@ -296,6 +297,10 @@ function GeneratedClipList({ output, outputDir: runDirectory, leading, onNewClip
               onAspect={aspect == null ? setAspect : undefined}
               onPost={() => setPosting([asPostable(clip)])}
               onAddToAutomation={outputDir ? () => setBankClips([clip.clip_index]) : undefined}
+              onEditStill={onNavigate ? (dataUrl, name) => {
+                usePhotoEditorStore.getState().queuePhotoImport({ dataUrl, name })
+                onNavigate('photo')
+              } : undefined}
               onDelete={outputDir ? () => confirmDelete([clip.clip_index]) : undefined}
               actionsDisabled={deleting || exporting}
               onSetPosted={outputDir ? async (posted) => {

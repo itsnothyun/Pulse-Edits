@@ -1,0 +1,951 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  Check,
+  Columns2,
+  Download,
+  Eye,
+  FolderOpen,
+  ImagePlus,
+  Loader2,
+  Maximize2,
+  Paintbrush,
+  Redo2,
+  RotateCcw,
+  Sparkles,
+  Undo2,
+  ZoomIn,
+  ZoomOut
+} from 'lucide-react'
+import { cn, errorMessage, localFileUrl } from '../lib/utils'
+import { getApi } from '../lib/ipc'
+import { analyzeImageSubject } from '../lib/photo/color-science'
+import { parseCubeLut } from '../lib/photo/lut'
+import { PHOTO_PRESETS } from '../lib/photo/presets'
+import { runRelightPass } from '../lib/photo/relight-provider'
+import { createSampleNightPortrait } from '../lib/photo/sample-portrait'
+import { clamp, type ExportOptions, type SubjectAnalysisResult } from '../lib/photo/types'
+import { MeituWebGLEngine } from '../lib/photo/webgl-engine'
+import { usePhotoEditorStore } from '../store/use-photo-editor-store'
+import { Button } from '../components/ui/Button'
+import { Badge } from '../components/ui/Badge'
+import { Callout } from '../components/ui/Callout'
+import { PhotoInspector, type PhotoInspectorTab } from '../components/photo/PhotoInspector'
+import { PhotoExportDialog } from '../components/photo/PhotoExportDialog'
+import '../components/photo/photo-editor.css'
+
+interface LoadedPhotoMeta {
+  name: string
+  width: number
+  height: number
+}
+
+const PREVIEW_MAX_DIM = 1920
+
+function loadHtmlImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.decoding = 'async'
+    img.onload = () => resolve(img)
+    img.onerror = () => reject(new Error('Could not decode this image file.'))
+    img.src = src
+  })
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result)
+      else reject(new Error('Could not read file contents.'))
+    }
+    reader.onerror = () => reject(new Error('Could not read selected file.'))
+    reader.readAsDataURL(file)
+  })
+}
+
+export function PhotoEditorPage(): React.JSX.Element {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const cubeInputRef = useRef<HTMLInputElement>(null)
+
+  const engineRef = useRef<MeituWebGLEngine | null>(null)
+  const sourceImgRef = useRef<HTMLImageElement | null>(null)
+  const maskCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const autoAnalysisRef = useRef<SubjectAnalysisResult | null>(null)
+
+  const [tab, setTab] = useState<PhotoInspectorTab>('presets')
+  const [photo, setPhoto] = useState<LoadedPhotoMeta | null>(null)
+  const [thumbnails, setThumbnails] = useState<Record<string, string>>({})
+  const [engineError, setEngineError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [draggingFile, setDraggingFile] = useState(false)
+
+  // Interactive viewport state
+  const [zoom, setZoom] = useState(1)
+  const [pan, setPan] = useState({ x: 0, y: 0 })
+  const [splitPos, setSplitPos] = useState<number | null>(null)
+  const [holdingOriginal, setHoldingOriginal] = useState(false)
+  const [pickingFocus, setPickingFocus] = useState(false)
+  const [brushCursor, setBrushCursor] = useState<{ x: number; y: number; radiusPx: number } | null>(null)
+
+  // Async flash analysis & export state
+  const [analyzingFlash, setAnalyzingFlash] = useState(false)
+  const [relightStatus, setRelightStatus] = useState<string | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState<string | null>(null)
+
+  const panStateRef = useRef<{ active: boolean; startX: number; startY: number; origX: number; origY: number }>({
+    active: false,
+    startX: 0,
+    startY: 0,
+    origX: 0,
+    origY: 0
+  })
+  const paintingRef = useRef(false)
+  const splitDragRef = useRef(false)
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const editState = usePhotoEditorStore((s) => s.editState)
+  const past = usePhotoEditorStore((s) => s.past)
+  const future = usePhotoEditorStore((s) => s.future)
+  const maskBrush = usePhotoEditorStore((s) => s.maskBrush)
+  const relightConfig = usePhotoEditorStore((s) => s.relightConfig)
+  const pendingImport = usePhotoEditorStore((s) => s.pendingImport)
+
+  const updateFlash = usePhotoEditorStore((s) => s.updateFlash)
+  const updateLut = usePhotoEditorStore((s) => s.updateLut)
+  const updateMaskBrush = usePhotoEditorStore((s) => s.updateMaskBrush)
+  const undo = usePhotoEditorStore((s) => s.undo)
+  const redo = usePhotoEditorStore((s) => s.redo)
+  const resetAll = usePhotoEditorStore((s) => s.resetAll)
+  const consumePendingImport = usePhotoEditorStore((s) => s.consumePendingImport)
+
+  const showToast = useCallback((msg: string): void => {
+    setNotice(msg)
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
+    noticeTimerRef.current = setTimeout(() => setNotice(null), 3500)
+  }, [])
+
+  // Initialize WebGL2 FBO engine once when canvas mounts
+  const ensureEngine = useCallback((): MeituWebGLEngine | null => {
+    if (engineRef.current) return engineRef.current
+    const canvas = canvasRef.current
+    if (!canvas) return null
+    try {
+      const engine = new MeituWebGLEngine(canvas)
+      engineRef.current = engine
+      setEngineError(null)
+      return engine
+    } catch (error) {
+      setEngineError(errorMessage(error, 'WebGL2 is unavailable on this system.'))
+      return null
+    }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
+      engineRef.current?.dispose()
+      engineRef.current = null
+    }
+  }, [])
+
+  const initNeutralMaskCanvas = useCallback((width: number, height: number): HTMLCanvasElement => {
+    const maskCanvas = maskCanvasRef.current ?? document.createElement('canvas')
+    // Mask painted at crisp 512px max dimension for buttery 60fps brush strokes & soft feathering
+    const scale = Math.min(1, 512 / Math.max(1, width, height))
+    maskCanvas.width = Math.max(64, Math.round(width * scale))
+    maskCanvas.height = Math.max(64, Math.round(height * scale))
+    const ctx = maskCanvas.getContext('2d')
+    if (ctx) {
+      ctx.fillStyle = 'rgb(128, 128, 128)'
+      ctx.fillRect(0, 0, maskCanvas.width, maskCanvas.height)
+    }
+    maskCanvasRef.current = maskCanvas
+    return maskCanvas
+  }, [])
+
+  const renderFrame = useCallback(() => {
+    const engine = engineRef.current
+    if (!engine || !photo) return
+    const scale = Math.min(1, PREVIEW_MAX_DIM / Math.max(1, photo.width, photo.height))
+    const targetW = Math.max(1, Math.round(photo.width * scale))
+    const targetH = Math.max(1, Math.round(photo.height * scale))
+    engine.render(
+      editState,
+      {
+        splitPosition: splitPos,
+        showOriginal: holdingOriginal,
+        showMaskOverlay: maskBrush.showOverlay
+      },
+      targetW,
+      targetH
+    )
+  }, [editState, holdingOriginal, maskBrush.showOverlay, photo, splitPos])
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(renderFrame)
+    return () => cancelAnimationFrame(raf)
+  }, [renderFrame])
+
+  const loadPhotoFromSrc = useCallback(
+    async (src: string, name: string): Promise<void> => {
+      setEngineError(null)
+      setRelightStatus(null)
+      try {
+        const img = await loadHtmlImage(src)
+        const engine = ensureEngine()
+        if (!engine) return
+
+        sourceImgRef.current = img
+        const dims = engine.setSourceImage(img, img.naturalWidth, img.naturalHeight)
+
+        // Downsample into 128px analysis buffer for fast subject & skin centroid estimation
+        const analyzeCanvas = document.createElement('canvas')
+        const aScale = Math.min(1, 128 / Math.max(1, img.naturalWidth, img.naturalHeight))
+        analyzeCanvas.width = Math.max(32, Math.round(img.naturalWidth * aScale))
+        analyzeCanvas.height = Math.max(32, Math.round(img.naturalHeight * aScale))
+        const aCtx = analyzeCanvas.getContext('2d', { willReadFrequently: true })
+        if (aCtx) {
+          aCtx.drawImage(img, 0, 0, analyzeCanvas.width, analyzeCanvas.height)
+          const imgData = aCtx.getImageData(0, 0, analyzeCanvas.width, analyzeCanvas.height)
+          const analysis = analyzeImageSubject(imgData.data, analyzeCanvas.width, analyzeCanvas.height)
+          autoAnalysisRef.current = analysis
+          engine.setSubjectAnalysis(analysis)
+          updateFlash({
+            focusX: analysis.focusX,
+            focusY: analysis.focusY,
+            focusRadius: analysis.focusRadius
+          })
+        }
+
+        const maskCanvas = initNeutralMaskCanvas(dims.width, dims.height)
+        engine.setUserMaskCanvas(maskCanvas)
+
+        const focus = autoAnalysisRef.current
+          ? {
+              focusX: autoAnalysisRef.current.focusX,
+              focusY: autoAnalysisRef.current.focusY,
+              focusRadius: autoAnalysisRef.current.focusRadius
+            }
+          : { focusX: 0.5, focusY: 0.42, focusRadius: 0.48 }
+
+        // Render live preset thumbnail previews from this exact photo
+        const thumbs = engine.renderPresetThumbnails(PHOTO_PRESETS, focus, 136)
+        setThumbnails(thumbs)
+        setPhoto({ name, width: dims.width, height: dims.height })
+        setZoom(1)
+        setPan({ x: 0, y: 0 })
+        setSplitPos(null)
+        setPickingFocus(false)
+      } catch (error) {
+        setEngineError(errorMessage(error, 'Could not load photo into the editor.'))
+      }
+    },
+    [ensureEngine, initNeutralMaskCanvas, updateFlash]
+  )
+
+  // Pick up any still frame sent from BridgeClip's Library or Clip Editor
+  useEffect(() => {
+    if (!pendingImport) return
+    const item = consumePendingImport()
+    if (item) {
+      void loadPhotoFromSrc(item.dataUrl, item.name)
+    }
+  }, [pendingImport, consumePendingImport, loadPhotoFromSrc])
+
+  // Keyboard shortcuts: Undo/Redo, Hold-to-Compare (\), Fit (0)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      const target = e.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        if (e.shiftKey) redo()
+        else undo()
+      } else if (e.key === '\\' && !e.metaKey && !e.ctrlKey && photo) {
+        setHoldingOriginal(true)
+      } else if (e.key === '0' && (e.metaKey || e.ctrlKey) && photo) {
+        e.preventDefault()
+        setZoom(1)
+        setPan({ x: 0, y: 0 })
+      }
+    }
+    const onKeyUp = (e: KeyboardEvent): void => {
+      if (e.key === '\\') setHoldingOriginal(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+    }
+  }, [photo, redo, undo])
+
+  const openPhotoPicker = async (): Promise<void> => {
+    const api = getApi()
+    if (api?.photo?.selectImage) {
+      const filePath = await api.photo.selectImage()
+      if (!filePath) return
+      const name = filePath.split(/[\\/]/).pop() ?? 'Photo'
+      await loadPhotoFromSrc(localFileUrl(filePath), name)
+      return
+    }
+    fileInputRef.current?.click()
+  }
+
+  const handleFileSelected = async (file: File): Promise<void> => {
+    if (file.name.toLowerCase().endsWith('.cube')) {
+      try {
+        const text = await file.text()
+        const lut = parseCubeLut(text, file.name.replace(/\.cube$/i, ''))
+        engineRef.current?.setCustomLut(lut)
+        updateLut({ presetId: 'custom', customCubeName: lut.title, intensity: 85 }, true)
+        showToast(`Loaded 3D LUT “${lut.title}” (${lut.size}³)`)
+      } catch (error) {
+        setEngineError(errorMessage(error, 'Could not parse .cube LUT file.'))
+      }
+      return
+    }
+    if (!file.type.startsWith('image/')) {
+      setEngineError('Unsupported file type. Drop an image (PNG, JPEG, WebP) or a .cube 3D LUT.')
+      return
+    }
+    const dataUrl = await readFileAsDataUrl(file)
+    await loadPhotoFromSrc(dataUrl, file.name)
+  }
+
+  const handleLoadSamplePortrait = (): void => {
+    const sampleDataUrl = createSampleNightPortrait(960, 1200)
+    void loadPhotoFromSrc(sampleDataUrl, 'Night-Portrait-Sample.jpg')
+  }
+
+  const handleRunFlashAnalysis = async (): Promise<void> => {
+    const img = sourceImgRef.current
+    const engine = engineRef.current
+    if (!img || !engine) return
+
+    setAnalyzingFlash(true)
+    setRelightStatus('Analyzing foreground subject & 3D contour relief…')
+
+    try {
+      // Prepare compact base64 payload for optional external CFT / IC-Light worker
+      let payloadUrl = ''
+      if (relightConfig.mode === 'external-api' && relightConfig.endpointUrl.trim()) {
+        const tmp = document.createElement('canvas')
+        const scale = Math.min(1, 1024 / Math.max(1, img.naturalWidth, img.naturalHeight))
+        tmp.width = Math.max(64, Math.round(img.naturalWidth * scale))
+        tmp.height = Math.max(64, Math.round(img.naturalHeight * scale))
+        const ctx = tmp.getContext('2d')
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, tmp.width, tmp.height)
+          payloadUrl = tmp.toDataURL('image/png')
+        }
+      }
+
+      const result = await runRelightPass({
+        imageDataUrl: payloadUrl,
+        strength: editState.flash.intensity / 100,
+        ambientRetention: editState.flash.ambientRetention / 100,
+        warmth: editState.flash.warmth / 50,
+        config: relightConfig
+      })
+
+      if (result.relitImageDataUrl) {
+        const relitImg = await loadHtmlImage(result.relitImageDataUrl)
+        engine.setNeuralRelitImage(relitImg)
+      } else {
+        engine.setNeuralRelitImage(null)
+      }
+
+      updateFlash(
+        {
+          enabled: true,
+          intensity: editState.flash.enabled ? editState.flash.intensity : 70
+        },
+        true
+      )
+      setRelightStatus(result.message)
+      renderFrame()
+    } catch (error) {
+      setRelightStatus(errorMessage(error, 'Flash analysis failed; local GPU flash remains active.'))
+    } finally {
+      setAnalyzingFlash(false)
+    }
+  }
+
+  const handleClearMask = (): void => {
+    if (!photo || !engineRef.current) return
+    const maskCanvas = initNeutralMaskCanvas(photo.width, photo.height)
+    engineRef.current.setUserMaskCanvas(maskCanvas)
+    renderFrame()
+    showToast('Cleared custom mask brush strokes')
+  }
+
+  const paintMaskAtClientPoint = (clientX: number, clientY: number): void => {
+    const canvas = canvasRef.current
+    const maskCanvas = maskCanvasRef.current
+    const engine = engineRef.current
+    if (!canvas || !maskCanvas || !engine) return
+
+    const rect = canvas.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return
+
+    const nx = clamp((clientX - rect.left) / rect.width, 0, 1)
+    const ny = clamp((clientY - rect.top) / rect.height, 0, 1)
+
+    const ctx = maskCanvas.getContext('2d')
+    if (!ctx) return
+
+    const px = nx * maskCanvas.width
+    const py = ny * maskCanvas.height
+    const radius = Math.max(4, (maskBrush.size / 100) * Math.min(maskCanvas.width, maskCanvas.height))
+    const innerStop = clamp(1 - maskBrush.softness / 100, 0.05, 0.95)
+    const targetVal = maskBrush.mode === 'erase' ? 0 : 255
+
+    const grad = ctx.createRadialGradient(px, py, radius * innerStop * 0.4, px, py, radius)
+    grad.addColorStop(0, `rgba(${targetVal}, ${targetVal}, ${targetVal}, 0.65)`)
+    grad.addColorStop(1, `rgba(${targetVal}, ${targetVal}, ${targetVal}, 0)`)
+
+    ctx.fillStyle = grad
+    ctx.beginPath()
+    ctx.arc(px, py, radius, 0, Math.PI * 2)
+    ctx.fill()
+
+    engine.setUserMaskCanvas(maskCanvas)
+    renderFrame()
+  }
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (!photo) return
+    const canvas = canvasRef.current
+    if (!canvas) return
+
+    if (pickingFocus) {
+      const rect = canvas.getBoundingClientRect()
+      const focusX = clamp((e.clientX - rect.left) / rect.width, 0.05, 0.95)
+      const focusY = clamp((e.clientY - rect.top) / rect.height, 0.05, 0.95)
+      updateFlash({ focusX, focusY, enabled: true }, true)
+      setPickingFocus(false)
+      showToast(`Flash focus pinned at ${Math.round(focusX * 100)}%, ${Math.round(focusY * 100)}%`)
+      return
+    }
+
+    if (maskBrush.active && e.button === 0) {
+      e.currentTarget.setPointerCapture(e.pointerId)
+      paintingRef.current = true
+      paintMaskAtClientPoint(e.clientX, e.clientY)
+      return
+    }
+
+    if (e.button === 0) {
+      e.currentTarget.setPointerCapture(e.pointerId)
+      panStateRef.current = {
+        active: true,
+        startX: e.clientX,
+        startY: e.clientY,
+        origX: pan.x,
+        origY: pan.y
+      }
+    }
+  }
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
+    const canvas = canvasRef.current
+    if (maskBrush.active && canvas) {
+      const rect = canvas.getBoundingClientRect()
+      const radiusPx = Math.max(6, (maskBrush.size / 100) * Math.min(rect.width, rect.height))
+      setBrushCursor({ x: e.clientX, y: e.clientY, radiusPx })
+    } else if (brushCursor) {
+      setBrushCursor(null)
+    }
+
+    if (paintingRef.current) {
+      paintMaskAtClientPoint(e.clientX, e.clientY)
+      return
+    }
+
+    if (splitDragRef.current && canvas) {
+      const rect = canvas.getBoundingClientRect()
+      setSplitPos(clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0.02, 0.98))
+      return
+    }
+
+    if (panStateRef.current.active) {
+      setPan({
+        x: panStateRef.current.origX + (e.clientX - panStateRef.current.startX),
+        y: panStateRef.current.origY + (e.clientY - panStateRef.current.startY)
+      })
+    }
+  }
+
+  const handleCanvasPointerUp = (): void => {
+    paintingRef.current = false
+    splitDragRef.current = false
+    panStateRef.current.active = false
+  }
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>): void => {
+    if (!photo) return
+    e.preventDefault()
+    const factor = e.deltaY < 0 ? 1.12 : 0.89
+    setZoom((z) => clamp(Number((z * factor).toFixed(3)), 0.25, 6))
+  }
+
+  const handleExport = async (options: ExportOptions): Promise<void> => {
+    const engine = engineRef.current
+    if (!engine || !photo) return
+    setExporting(true)
+    setExportError(null)
+    try {
+      const { dataUrl, width, height } = engine.exportFullResolution(editState, options)
+      // Re-render interactive viewport after full-res export pass
+      renderFrame()
+
+      const api = getApi()
+      if (api?.photo?.saveExport) {
+        const result = await api.photo.saveExport({
+          dataUrl,
+          defaultFileName: options.fileName,
+          format: options.format
+        })
+        if (result.canceled) return
+        if (!result.saved) {
+          setExportError(result.error ?? 'Could not save the exported photo.')
+          return
+        }
+        setExportOpen(false)
+        showToast(`Exported ${width} × ${height} photo`)
+        return
+      }
+
+      // Browser preview fallback download
+      const ext = options.format === 'image/png' ? 'png' : options.format === 'image/webp' ? 'webp' : 'jpg'
+      const link = document.createElement('a')
+      link.href = dataUrl
+      link.download = `${options.fileName}.${ext}`
+      link.click()
+      setExportOpen(false)
+      showToast(`Downloaded ${width} × ${height} photo`)
+    } catch (error) {
+      setExportError(errorMessage(error, 'Failed to export photo.'))
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const defaultExportName = photo ? `${photo.name.replace(/\.[^.]+$/, '')}-flash` : 'bridgeclip-photo'
+
+  return (
+    <div className="photo-editor">
+      {/* Hidden native inputs for drag/file fallback and .cube LUT import */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/avif,.png,.jpg,.jpeg,.webp"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          e.target.value = ''
+          if (f) void handleFileSelected(f)
+        }}
+      />
+      <input
+        ref={cubeInputRef}
+        type="file"
+        accept=".cube,text/plain"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          e.target.value = ''
+          if (f) void handleFileSelected(f)
+        }}
+      />
+
+      {/* ─── TOP STUDIO TOOLBAR ─────────────────────────────────────────── */}
+      <header className="photo-editor-header">
+        <div className="flex min-w-0 items-center gap-2">
+          <Button
+            size="sm"
+            icon={<FolderOpen className="h-3.5 w-3.5" />}
+            onClick={() => void openPhotoPicker()}
+          >
+            Open Photo
+          </Button>
+          {!photo && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Sparkles className="h-3.5 w-3.5" />}
+              onClick={handleLoadSamplePortrait}
+            >
+              Sample Portrait
+            </Button>
+          )}
+          {photo && (
+            <div className="flex min-w-0 items-center gap-2 pl-1">
+              <span className="max-w-[180px] truncate text-xs font-medium text-ink">{photo.name}</span>
+              <span className="font-mono text-2xs tabular text-ink-subtle">
+                {photo.width}×{photo.height}
+              </span>
+            </div>
+          )}
+          {notice && (
+            <Badge tone="success" icon={<Check className="h-3 w-3" />}>
+              {notice}
+            </Badge>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="ghost"
+            iconOnly
+            aria-label="Zoom out"
+            tooltip="Zoom out"
+            disabled={!photo}
+            onClick={() => setZoom((z) => clamp(Number((z / 1.25).toFixed(2)), 0.25, 6))}
+            icon={<ZoomOut className="h-3.5 w-3.5" />}
+          />
+          <button
+            type="button"
+            disabled={!photo}
+            onClick={() => {
+              setZoom(1)
+              setPan({ x: 0, y: 0 })
+            }}
+            title="Reset zoom to fit"
+            className="min-w-[48px] rounded-full px-2 py-1 font-mono text-2xs tabular text-ink-muted hover:bg-white/[0.06] hover:text-ink disabled:opacity-40"
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+          <Button
+            size="sm"
+            variant="ghost"
+            iconOnly
+            aria-label="Zoom in"
+            tooltip="Zoom in"
+            disabled={!photo}
+            onClick={() => setZoom((z) => clamp(Number((z * 1.25).toFixed(2)), 0.25, 6))}
+            icon={<ZoomIn className="h-3.5 w-3.5" />}
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            iconOnly
+            aria-label="Fit to screen"
+            tooltip="Fit to screen (⌘0)"
+            disabled={!photo}
+            onClick={() => {
+              setZoom(1)
+              setPan({ x: 0, y: 0 })
+            }}
+            icon={<Maximize2 className="h-3.5 w-3.5" />}
+          />
+
+          <span aria-hidden className="mx-1 h-4 w-px bg-white/10" />
+
+          <Button
+            size="sm"
+            variant={splitPos !== null ? 'primary' : 'ghost'}
+            aria-pressed={splitPos !== null}
+            tooltip="Toggle Before / After split compare"
+            disabled={!photo}
+            icon={<Columns2 className="h-3.5 w-3.5" />}
+            onClick={() => setSplitPos((p) => (p === null ? 0.5 : null))}
+          >
+            Split
+          </Button>
+          <Button
+            size="sm"
+            variant={holdingOriginal ? 'primary' : 'ghost'}
+            tooltip="Hold to compare Original (or hold \\)"
+            disabled={!photo}
+            icon={<Eye className="h-3.5 w-3.5" />}
+            onPointerDown={() => setHoldingOriginal(true)}
+            onPointerUp={() => setHoldingOriginal(false)}
+            onPointerLeave={() => setHoldingOriginal(false)}
+          >
+            Original
+          </Button>
+          <Button
+            size="sm"
+            variant={maskBrush.active ? 'primary' : 'ghost'}
+            aria-pressed={maskBrush.active}
+            tooltip="Toggle selective Flash mask brush / eraser"
+            disabled={!photo}
+            icon={<Paintbrush className="h-3.5 w-3.5" />}
+            onClick={() => {
+              const next = !maskBrush.active
+              updateMaskBrush({ active: next, showOverlay: next ? true : maskBrush.showOverlay })
+              if (next) setTab('flash')
+            }}
+          >
+            Mask
+          </Button>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="ghost"
+            iconOnly
+            aria-label="Undo"
+            tooltip="Undo (⌘Z)"
+            disabled={!photo || past.length === 0}
+            onClick={undo}
+            icon={<Undo2 className="h-3.5 w-3.5" />}
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            iconOnly
+            aria-label="Redo"
+            tooltip="Redo (⇧⌘Z)"
+            disabled={!photo || future.length === 0}
+            onClick={redo}
+            icon={<Redo2 className="h-3.5 w-3.5" />}
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            tooltip="Reset all photo edits"
+            disabled={!photo}
+            icon={<RotateCcw className="h-3.5 w-3.5" />}
+            onClick={() => {
+              resetAll(true)
+              handleClearMask()
+              engineRef.current?.setNeuralRelitImage(null)
+              setRelightStatus(null)
+            }}
+          >
+            Reset
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={!photo}
+            icon={<Download className="h-3.5 w-3.5" />}
+            onClick={() => {
+              setExportError(null)
+              setExportOpen(true)
+            }}
+          >
+            Export
+          </Button>
+        </div>
+      </header>
+
+      {engineError && (
+        <div className="border-b border-white/[0.08] bg-canvas px-4 py-2">
+          <Callout tone="danger" onDismiss={() => setEngineError(null)}>
+            {engineError}
+          </Callout>
+        </div>
+      )}
+
+      {/* ─── MAIN WORKSPACE: INTERACTIVE STAGE + RIGHT INSPECTOR ────────── */}
+      <div className="photo-editor-workspace">
+        <div
+          ref={stageRef}
+          className={cn(
+            'photo-editor-stage',
+            pickingFocus ? 'cursor-crosshair' : maskBrush.active ? 'cursor-none' : photo ? 'cursor-grab active:cursor-grabbing' : ''
+          )}
+          onWheel={handleWheel}
+          onPointerDown={handleCanvasPointerDown}
+          onPointerMove={handleCanvasPointerMove}
+          onPointerUp={handleCanvasPointerUp}
+          onPointerLeave={() => {
+            setBrushCursor(null)
+            handleCanvasPointerUp()
+          }}
+          onDoubleClick={() => {
+            if (!maskBrush.active && !pickingFocus && photo) {
+              setZoom(1)
+              setPan({ x: 0, y: 0 })
+            }
+          }}
+          onDragOver={(e) => {
+            e.preventDefault()
+            setDraggingFile(true)
+          }}
+          onDragLeave={() => setDraggingFile(false)}
+          onDrop={(e) => {
+            e.preventDefault()
+            setDraggingFile(false)
+            const dropped = e.dataTransfer.files?.[0]
+            if (dropped) void handleFileSelected(dropped)
+          }}
+        >
+          {/* WebGL2 Canvas stays mounted so context is ready immediately upon load */}
+          <div
+            className={cn('photo-editor-canvas-wrap', !photo && 'pointer-events-none absolute opacity-0')}
+            style={{
+              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+              maxWidth: 'calc(100% - 48px)',
+              maxHeight: 'calc(100% - 48px)'
+            }}
+          >
+            <canvas
+              ref={canvasRef}
+              aria-label="Photo editor GPU preview canvas"
+              style={{
+                maxWidth: 'calc(100vw - 440px)',
+                maxHeight: 'calc(100vh - 140px)',
+                width: 'auto',
+                height: 'auto'
+              }}
+            />
+
+            {/* Draggable Before/After Split Divider */}
+            {photo && splitPos !== null && !holdingOriginal && (
+              <>
+                <div className="photo-split-line" style={{ left: `${splitPos * 100}%` }} />
+                <button
+                  type="button"
+                  aria-label="Drag Before and After split divider"
+                  className="photo-split-handle"
+                  style={{ left: `${splitPos * 100}%` }}
+                  onPointerDown={(e) => {
+                    e.stopPropagation()
+                    splitDragRef.current = true
+                    stageRef.current?.setPointerCapture(e.pointerId)
+                  }}
+                >
+                  <Columns2 className="h-3.5 w-3.5" />
+                </button>
+              </>
+            )}
+
+            {/* Flash Focus Anchor Indicator when picking focus */}
+            {photo && pickingFocus && (
+              <div
+                aria-hidden
+                className="pointer-events-none absolute h-6 w-6 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-accent bg-accent/20"
+                style={{
+                  left: `${editState.flash.focusX * 100}%`,
+                  top: `${editState.flash.focusY * 100}%`
+                }}
+              />
+            )}
+          </div>
+
+          {/* Floating status chips over canvas */}
+          {photo && (holdingOriginal || splitPos !== null) && (
+            <div className="pointer-events-none absolute left-4 top-4 z-20 flex items-center gap-2">
+              {holdingOriginal ? (
+                <span className="glass-chip rounded-full px-2.5 py-1 text-2xs font-medium text-ink">Original</span>
+              ) : (
+                <>
+                  <span className="glass-chip rounded-full px-2.5 py-1 text-2xs font-medium text-ink">Before</span>
+                  <span className="glass-chip rounded-full px-2.5 py-1 text-2xs font-medium text-ink">After</span>
+                </>
+              )}
+            </div>
+          )}
+
+          {analyzingFlash && (
+            <div className="glass-thick absolute bottom-5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-2 text-xs text-ink">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+              <span>Running AI Flash subject &amp; contour pass…</span>
+            </div>
+          )}
+
+          {/* Empty state when no photo is loaded yet */}
+          {!photo && (
+            <div
+              className={cn(
+                'glass mx-6 max-w-md rounded-3xl p-7 text-center transition-transform duration-200',
+                draggingFile && 'scale-[1.01] shadow-accent-ring'
+              )}
+            >
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-accent/15 text-accent">
+                <ImagePlus className="h-6 w-6" />
+              </div>
+              <h1 className="mt-4 text-lg font-semibold text-ink">Meitu-Style Photo &amp; Flash Studio</h1>
+              <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">
+                Drop a portrait or photo here to edit with 4-pass GPU AI Flash relighting, anti-yellowing,
+                specular oil control, and 3D LUT presets — or load our built-in night portrait sample.
+              </p>
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                <Button variant="primary" icon={<FolderOpen className="h-4 w-4" />} onClick={() => void openPhotoPicker()}>
+                  Open Photo
+                </Button>
+                <Button icon={<Sparkles className="h-4 w-4" />} onClick={handleLoadSamplePortrait}>
+                  Try Sample Night Portrait
+                </Button>
+              </div>
+              <p className="mt-4 text-2xs text-ink-subtle">
+                Supports PNG, JPEG, WebP, and custom 3D <span className="font-mono">.cube</span> LUTs · Full native resolution export
+              </p>
+            </div>
+          )}
+
+          {/* Drag-over highlight when a photo is already open */}
+          {photo && draggingFile && (
+            <div className="pointer-events-none absolute inset-4 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-accent bg-canvas/80">
+              <p className="text-sm font-medium text-ink">Drop image or .cube 3D LUT to load</p>
+            </div>
+          )}
+        </div>
+
+        {/* Live Brush Cursor Ring */}
+        {brushCursor && maskBrush.active && (
+          <div
+            aria-hidden
+            className="photo-brush-cursor"
+            style={{
+              left: brushCursor.x,
+              top: brushCursor.y,
+              width: brushCursor.radiusPx * 2,
+              height: brushCursor.radiusPx * 2
+            }}
+          />
+        )}
+
+        {/* Right Inspector */}
+        <PhotoInspector
+          tab={tab}
+          onTabChange={setTab}
+          hasImage={Boolean(photo)}
+          thumbnails={thumbnails}
+          analyzingFlash={analyzingFlash}
+          relightStatus={relightStatus}
+          pickingFocus={pickingFocus}
+          onTogglePickFocus={() => setPickingFocus((v) => !v)}
+          onResetFocus={() => {
+            const analysis = autoAnalysisRef.current
+            updateFlash(
+              {
+                focusX: analysis?.focusX ?? 0.5,
+                focusY: analysis?.focusY ?? 0.42,
+                focusRadius: analysis?.focusRadius ?? 0.48
+              },
+              true
+            )
+            setPickingFocus(false)
+          }}
+          onRunFlashAnalysis={() => void handleRunFlashAnalysis()}
+          onClearMask={handleClearMask}
+          onImportCube={() => cubeInputRef.current?.click()}
+        />
+      </div>
+
+      {exportOpen && photo && (
+        <PhotoExportDialog
+          defaultName={defaultExportName}
+          width={photo.width}
+          height={photo.height}
+          exporting={exporting}
+          error={exportError}
+          onExport={handleExport}
+          onClose={() => setExportOpen(false)}
+        />
+      )}
+    </div>
+  )
+}
