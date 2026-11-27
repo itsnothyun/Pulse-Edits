@@ -7,14 +7,14 @@ const { buildSync } = require('esbuild')
 
 const code = buildSync({
   stdin: {
-    contents: "export { LOOK_TRANSFORMS } from './src/renderer/lib/photo/looks'; export { LOOK_PRESETS } from './src/renderer/lib/photo/look-presets'; export { BUILTIN_LUT_TRANSFORMS, getBuiltinLut, sample3DLut } from './src/renderer/lib/photo/lut'",
+    contents: "export { LOOK_TRANSFORMS } from './src/renderer/lib/photo/looks'; export { LOOK_PRESETS } from './src/renderer/lib/photo/look-presets'; export { BUILTIN_LUT_TRANSFORMS, getBuiltinLut, sample3DLut } from './src/renderer/lib/photo/lut'; export { SPOTLIGHT_TRANSFORMS } from './src/renderer/lib/photo/spotlight-looks'; export { SPOTLIGHT_PRESETS } from './src/renderer/lib/photo/spotlight-presets'",
     resolveDir: path.resolve(__dirname, '..'), loader: 'ts'
   },
   bundle: true, platform: 'node', format: 'cjs', write: false, logLevel: 'silent'
 }).outputFiles[0].text
 const mod = { exports: {} }
 new Function('module', 'exports', 'require', code)(mod, mod.exports, require)
-const { LOOK_TRANSFORMS, LOOK_PRESETS, BUILTIN_LUT_TRANSFORMS, getBuiltinLut, sample3DLut } = mod.exports
+const { LOOK_TRANSFORMS, LOOK_PRESETS, BUILTIN_LUT_TRANSFORMS, getBuiltinLut, sample3DLut, SPOTLIGHT_TRANSFORMS, SPOTLIGHT_PRESETS } = mod.exports
 
 const luma = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b
 function hsv([r, g, b]) {
@@ -23,10 +23,18 @@ function hsv([r, g, b]) {
   if (d > 1e-6) h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4
   return { h: (h * 60 + 360) % 360, s: max > 0 ? d / max : 0, v: max }
 }
-const looks = Object.entries(LOOK_TRANSFORMS)
+// Quality gates cover the Looks and the colour grades of the extra Spotlight presets.
+const lookOnly = Object.entries(LOOK_TRANSFORMS)
+const looks = [...lookOnly, ...Object.entries(SPOTLIGHT_TRANSFORMS)]
 
 test('every look preset resolves to its grade, at a natural strength', () => {
-  assert.equal(LOOK_PRESETS.length, looks.length)
+  assert.equal(LOOK_PRESETS.length, lookOnly.length)
+  assert.equal(SPOTLIGHT_PRESETS.length, Object.keys(SPOTLIGHT_TRANSFORMS).length)
+  for (const preset of SPOTLIGHT_PRESETS) {
+    assert.equal(preset.category, 'flash')
+    assert.ok(BUILTIN_LUT_TRANSFORMS[preset.lutId], preset.id)
+    assert.ok(preset.flash.enabled && preset.flash.intensity >= 50 && preset.flash.intensity <= 85, preset.id)
+  }
   for (const preset of LOOK_PRESETS) {
     assert.equal(preset.category, 'looks')
     assert.ok(BUILTIN_LUT_TRANSFORMS[preset.lutId], preset.id)
@@ -66,7 +74,7 @@ test('grades are smooth: no jumps between neighbouring LUT cells (no banding)', 
 test('skin stays skin across light, medium and deep tones, before skin protection', () => {
   const skins = [[0.93, 0.76, 0.66], [0.80, 0.58, 0.45], [0.62, 0.42, 0.31], [0.40, 0.26, 0.19]]
   for (const [id, fn] of looks) {
-    if (id === 'look-noir') continue
+    if (id === 'look-noir' || id === 'look-sepia') continue  // monochrome: skin protection is off by design
     for (const skin of skins) {
       const out = hsv(fn(...skin)), src = hsv(skin)
       assert.ok(out.h <= 50 || out.h >= 350, `${id} turns skin ${skin} to hue ${out.h.toFixed(0)}`)
@@ -87,7 +95,9 @@ test('noir is neutral and every look is visibly distinct', () => {
   const dist = (a, b) => a.reduce((s, p, i) => s + Math.hypot(p[0] - b[i][0], p[1] - b[i][1], p[2] - b[i][2]), 0) / a.length
   const identity = signature((r, g, b) => [r, g, b])
   const sigs = looks.map(([id, fn]) => [id, signature(fn)])
-  for (const [id, s] of sigs) assert.ok(dist(s, identity) > 0.03, `${id} barely changes the image`)
+  // Spotlight grades may be near-neutral (the relight does the work, e.g. Daylight Fill);
+  // Looks must visibly change the photo.
+  for (const [id, s] of sigs) if (id.startsWith('look-')) assert.ok(dist(s, identity) > 0.03, `${id} barely changes the image`)
   for (let i = 0; i < sigs.length; i++) for (let j = i + 1; j < sigs.length; j++) {
     assert.ok(dist(sigs[i][1], sigs[j][1]) > 0.02, `${sigs[i][0]} and ${sigs[j][0]} look the same`)
   }

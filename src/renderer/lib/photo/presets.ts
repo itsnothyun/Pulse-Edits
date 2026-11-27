@@ -7,6 +7,7 @@ import {
   type ToneAdjustments
 } from './types'
 import { LOOK_PRESETS } from './look-presets'
+import { SPOTLIGHT_PRESETS } from './spotlight-presets'
 
 export interface PhotoPresetDefinition {
   id: string
@@ -388,6 +389,7 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
       vignette: 18
     }
   },
+  ...SPOTLIGHT_PRESETS,
   ...LOOK_PRESETS
 ] as const
 
