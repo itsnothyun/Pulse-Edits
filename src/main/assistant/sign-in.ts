@@ -1,5 +1,5 @@
 import { shell } from 'electron'
-import type { AssistantCliProviderId, AssistantSignInState } from '../../shared/assistant'
+import { ASSISTANT_PROVIDER_INFO, type AssistantCliProviderId, type AssistantSignInState } from '../../shared/assistant'
 import { cliEnvironment, resolveCli, spawnCli, type CliRun } from './cli-process'
 
 // Sign-in runs the provider's own command, which opens the browser and stores
@@ -11,7 +11,8 @@ const OUTPUT_LIMIT = 32 * 1024
 
 const SIGN_IN_HOSTS: Record<AssistantCliProviderId, readonly string[]> = {
   claude: ['claude.com', 'claude.ai', 'platform.claude.com', 'console.anthropic.com'],
-  codex: ['auth.openai.com', 'chatgpt.com']
+  codex: ['auth.openai.com', 'chatgpt.com'],
+  antigravity: ['accounts.google.com', 'antigravity.google']
 }
 
 /** The first https link on an allowed sign-in host, so a stray URL in CLI output is never opened. */
@@ -53,10 +54,10 @@ export class SignInManager {
     if (this.active.has(provider)) return this.state(provider)
     const cli = await resolveCli(provider)
     if (!cli) {
-      this.update(provider, { status: 'failed', url: null, acceptsCode: false, message: `${provider === 'claude' ? 'Claude Code' : 'Codex'} isn’t installed.` })
+      this.update(provider, { status: 'failed', url: null, acceptsCode: false, message: `${ASSISTANT_PROVIDER_INFO[provider].name} isn’t installed.` })
       return this.state(provider)
     }
-    const args = provider === 'claude' ? ['auth', 'login', '--claudeai'] : ['login']
+    const args = provider === 'claude' ? ['auth', 'login', '--claudeai'] : provider === 'codex' ? ['login'] : ['acp', '--login']
     const run = spawnCli(cli, args, { cwd: process.env.HOME || process.cwd(), env: cliEnvironment(cli.pathValue) })
     let output = ''
     const timer = setTimeout(() => {

@@ -268,7 +268,7 @@ export function ModelMenu({ provider, models, statuses, onChoose, onConnect }: {
             const next = event.relatedTarget as Node | null
             if (next && !popover.current?.contains(next) && !trigger.current?.contains(next)) close()
           }}
-          className={cn(MENU_SURFACE, 'fixed inset-auto z-[120] m-0 w-[340px] max-w-[calc(100vw-16px)] border-0 p-0 animate-menu-in')}
+          className={cn(MENU_SURFACE, 'fixed inset-auto z-[120] m-0 w-[400px] max-w-[calc(100vw-16px)] border-0 p-0 animate-menu-in')}
           style={{ top: -9999, left: -9999 }}
         >
           <div role="tablist" aria-label="Provider" className="flex gap-1 border-b border-white/[0.07] p-1.5">
@@ -373,7 +373,7 @@ export function ModelMenu({ provider, models, statuses, onChoose, onConnect }: {
             </div>
             {tab === 'openrouter' && (
               <p className="border-t border-white/[0.06] px-2.5 pb-1 pt-2 text-2xs text-ink-subtle">
-                Models that can use BridgeClip’s tools. Prices per million tokens, in / out, billed by OpenRouter.
+                Models that can use Pulse Edit’s tools. Prices per million tokens, in / out, billed by OpenRouter.
               </p>
             )}
           </div>

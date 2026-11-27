@@ -47,6 +47,16 @@
   font-display: swap;
 }
 
+/* Schibsted Grotesk is vendored from Pulse Explorer (SIL OFL 1.1, see
+   assets/fonts/SchibstedGrotesk-OFL.txt): brand face for the wordmark and headings. */
+@font-face {
+  font-family: 'Schibsted Grotesk';
+  src: url('./assets/fonts/SchibstedGrotesk-Variable.woff2') format('woff2');
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* Geist is vendored (SIL OFL 1.1, see assets/fonts/Geist-OFL.txt) so the app
    renders identically offline. */
 @font-face {
@@ -71,20 +81,20 @@
    and status. */
 @layer base {
   :root {
-    --canvas: 7 8 12;          /* backdrop base under the ambient light */
-    --surface: 14 15 21;
-    --raised: 22 24 31;
-    --overlay: 26 28 36;
+    --canvas: 9 9 9;          /* opaque base */
+    --surface: 14 14 14;
+    --raised: 24 24 23;
+    --overlay: 28 28 27;
 
-    --ink: 247 248 252;
-    --ink-muted: 170 174 188;
-    --ink-subtle: 124 129 144;
-    --ink-faint: 84 89 103;
+    --ink: 242 242 237;
+    --ink-muted: 179 179 173;
+    --ink-subtle: 140 140 136;
+    --ink-faint: 95 95 92;
 
-    --accent: 26 95 223;        /* Primary blue: #1A5FDF */
-    --accent-button-hover: 40 107 229;
-    --accent-ink: 255 255 255;
-    --accent-cyan: 56 204 255;  /* BridgeMind mark */
+    --accent: 242 242 237;        /* Pulse phosphor #F2F2ED */
+    --accent-button-hover: 255 255 255;
+    --accent-ink: 9 9 9;
+    --accent-cyan: 179 179 173;  /* secondary label */
 
     --success: 74 222 128;
     --danger: 255 107 110;
@@ -202,48 +212,63 @@
 
   /* ─── Backdrop ───────────────────────────────────────────────────────── */
 
-  /* Window background: one solid colour shared by the sidebar and the page. */
-  .app-backdrop {
-    background: rgb(var(--canvas));
-  }
+  /* One sheet, as in Pulse Explorer: this is the only wash in the window. The
+     title bar and sidebar paint nothing over it; the page is the one card. */
+  .app-backdrop { background: rgb(16 16 16); }
+  html.vibrant .app-backdrop { background: rgb(24 24 24 / 0.38); }
 
-  /* Title bar: content scrolls under a solid strip in the backdrop colour. */
-  .scroll-edge {
-    background: rgb(var(--canvas));
+  .content-card {
+    background: rgb(var(--surface));
+    border: 1px solid rgb(255 255 255 / 0.08);
+    border-radius: 8px;
+  }
+  html.vibrant .content-card { background: rgb(14 14 14 / 0.62); }
+
+  /* Over native glass: Pulse Explorer's own washes, so the glass shows. */
+  html.glass-native .app-backdrop { background: rgb(32 32 32 / 0.18); }
+  html.glass-native .content-card { background: rgb(20 20 20 / 0.36); }
+  html.glass-native .side-lens { display: none; }
+
+  /* Floating action bar: a thick-glass capsule instead of a solid strip. */
+  .glass-dock {
+    background: rgb(28 28 27 / 0.72);
+    -webkit-backdrop-filter: blur(40px) saturate(190%);
+    backdrop-filter: blur(40px) saturate(190%);
+    box-shadow:
+      inset 0 0 0 1px rgb(255 255 255 / 0.11),
+      inset 0 1px 0 rgb(255 255 255 / 0.26),
+      0 20px 48px -16px rgb(0 0 0 / 0.65);
   }
 
   /* ─── Materials ──────────────────────────────────────────────────────── */
 
-  /* Panel glass: flat translucent fill, a 1px rim drawn as an inset ring, and
-     a soft floating shadow. Don't add a `border` utility; the rim is the edge.
-     Needs a rounded-* class. */
+  /* Panel: flat fill and one even rim. No blur: it would trap menus and
+     dragged rows in its stacking context. Needs a rounded-* class. */
   .glass {
     position: relative;
-    background: rgb(255 255 255 / 0.045);
-    box-shadow:
-      inset 0 0 0 1px rgb(255 255 255 / 0.08),
-      0 1px 2px rgb(0 0 0 / 0.25),
-      0 18px 48px -24px rgb(0 0 0 / 0.6);
+    background: rgb(255 255 255 / 0.05);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
   }
 
   /* Heavier glass for surfaces that float over content: dialogs, sticky
      toolbars, popovers. Blurs whatever scrolls beneath it. */
   .glass-thick {
     position: relative;
-    background: rgb(25 27 36 / 0.8);
-    -webkit-backdrop-filter: blur(40px) saturate(170%);
-    backdrop-filter: blur(40px) saturate(170%);
+    background: rgb(28 28 27 / 0.72);
+    -webkit-backdrop-filter: blur(56px) saturate(200%);
+    backdrop-filter: blur(56px) saturate(200%);
     box-shadow:
-      inset 0 0 0 1px rgb(255 255 255 / 0.1),
+      inset 0 0 0 1px rgb(255 255 255 / 0.12),
+      inset 0 1px 0 rgb(255 255 255 / 0.26),
       0 40px 100px -24px rgb(0 0 0 / 0.8),
       0 12px 32px -12px rgb(0 0 0 / 0.55);
   }
 
   /* Nested tile inside a panel: rows, option cards, sub-sections. */
   .glass-tile {
-    background: rgb(255 255 255 / 0.033);
-    border: 1px solid rgb(255 255 255 / 0.08);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05);
+    background: rgb(255 255 255 / 0.045);
+    border: 1px solid rgb(255 255 255 / 0.09);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12);
   }
 
   .glass-tile-hover {
@@ -260,10 +285,10 @@
   /* Chosen option: accent-tinted glass with a soft halo. */
   .glass-selected,
   .glass-selected:hover {
-    background: rgb(var(--accent) / 0.12);
-    border-color: rgb(var(--accent) / 0.7);
+    background: rgb(var(--accent) / 0.09);
+    border-color: rgb(var(--accent) / 0.5);
     box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.12),
+      inset 0 1px 0 rgb(255 255 255 / 0.16),
       0 0 0 3px rgb(var(--accent) / 0.14);
   }
 
@@ -274,6 +299,25 @@
     box-shadow:
       inset 0 1px 2px rgb(0 0 0 / 0.35),
       0 1px 0 rgb(255 255 255 / 0.035);
+  }
+
+  /* Glass lens: the selection marker for nav, segments and steps. */
+  .nav-lens {
+    background: rgb(255 255 255 / 0.085);
+    box-shadow:
+      inset 0 0 0 1px rgb(255 255 255 / 0.2),
+      inset 0 1px 0 rgb(255 255 255 / 0.12);
+  }
+
+  .side-lens {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 32px;
+    border-radius: 14px;
+    pointer-events: none;
+    transition: transform 220ms ease-out;
   }
 
   /* Small label floating over video or artwork. */
@@ -314,9 +358,9 @@
 
   /* Glass capsule for secondary actions. */
   .btn-glass {
-    background: rgb(255 255 255 / 0.075);
+    background: rgb(255 255 255 / 0.09);
     box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.14),
+      inset 0 1px 0 rgb(255 255 255 / 0.12),
       inset 0 0 0 1px rgb(255 255 255 / 0.09),
       0 1px 2px rgb(0 0 0 / 0.3);
   }
@@ -355,6 +399,7 @@
   background: transparent;
 }
 
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -372,13 +417,20 @@
     background: rgb(var(--canvas));
   }
 
+  html.vibrant .app-backdrop,
+  html.vibrant .content-card {
+    background: rgb(var(--canvas));
+  }
+
   .glass-thick,
-  .glass-chip {
+  .glass-chip,
+  .glass-dock {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 
-  .glass-thick {
+  .glass-thick,
+  .glass-dock {
     background: rgb(var(--overlay));
   }
 }
@@ -391,9 +443,9 @@
   background: rgba(255, 255, 255, .07);
 }
 .stage-progress::-webkit-progress-bar { background: rgba(255, 255, 255, .07); border-radius: 9999px; }
-.stage-progress::-webkit-progress-value { background: var(--color-accent, #2563eb); border-radius: 9999px; transition: width .2s ease; }
+.stage-progress::-webkit-progress-value { background: rgb(var(--accent)); border-radius: 9999px; transition: width .2s ease; }
 .stage-progress:indeterminate {
-  background: linear-gradient(90deg, transparent, #2563eb 50%, transparent) -100% 0 / 50% 100% no-repeat, rgba(255, 255, 255, .07);
+  background: linear-gradient(90deg, transparent, rgb(var(--accent)) 50%, transparent) -100% 0 / 50% 100% no-repeat, rgba(255, 255, 255, .07);
   animation: stage-progress-pulse 1.8s ease-in-out infinite;
 }
 @keyframes stage-progress-pulse { to { background-position: 200% 0; } }

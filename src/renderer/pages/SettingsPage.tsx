@@ -156,7 +156,7 @@ export function SettingsPage({ showUpdates = 0 }: { showUpdates?: number }): Rea
             <PanelHeader
               icon={<IconTile tone="accent"><KeyRound /></IconTile>}
               title="API keys"
-              description="Encrypted with your system keychain. BridgeClip has no account and no server of its own."
+              description="Encrypted with your system keychain. Pulse Edit has no account and no server of its own."
             />
             <div className="mt-4 space-y-2">
               <KeyRow>
@@ -246,7 +246,7 @@ export function SettingsPage({ showUpdates = 0 }: { showUpdates?: number }): Rea
             <PanelHeader
               icon={<IconTile tone={toolsChecked && toolsMissing ? 'danger' : 'neutral'}><Cpu /></IconTile>}
               title="System check"
-              description="Tools BridgeClip needs to download, transcribe and cut video."
+              description="Tools Pulse Edit needs to download, transcribe and cut video."
               action={
                 <Button
                   size="sm"
@@ -281,7 +281,7 @@ export function SettingsPage({ showUpdates = 0 }: { showUpdates?: number }): Rea
                   <Badge className="font-mono tabular">v{APP_VERSION}</Badge>
                 </div>
                 <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-                  Released under the {LICENSE_NAME} license. Built by{' '}
+                  By Hyun. Based on BridgeClip, released under the {LICENSE_NAME} license by{' '}
                   <button
                     onClick={() => getApi().shell.openPath(BRIDGEMIND_URL)}
                     className="text-ink underline decoration-white/25 underline-offset-2 transition-colors hover:decoration-ink"
@@ -567,7 +567,7 @@ function toolRows(status: ToolStatus | null): ToolRow[] {
     },
     { name: 'FFprobe', ok: status?.ffprobe ?? null },
     { name: 'yt-dlp', ok: status?.ytdlp ?? null, detail: 'Downloads YouTube videos and Twitch VODs' },
-    { name: 'BridgeClip clipping engine', ok: status?.engine ?? null, detail: status?.enginePath },
+    { name: 'Pulse Edit clipping engine', ok: status?.engine ?? null, detail: status?.enginePath },
     { name: 'Bridge runner', ok: status?.bridgeRunner ?? null, detail: status?.bridgePath }
   ]
 }
@@ -584,7 +584,7 @@ function ToolList({ rows, checking }: { rows: ToolRow[]; checking: boolean }): R
         <div className="mb-3 flex items-center gap-2 px-1 text-xs">
           <StatusDot tone={missing > 0 ? 'danger' : 'success'} />
           <span className={cn('flex-1', missing > 0 ? 'text-danger' : 'text-ink-muted')}>
-            {missing > 0 ? `${missing} required check${missing === 1 ? '' : 's'} need${missing === 1 ? 's' : ''} attention` : `Everything BridgeClip needs is installed (${rows.filter((row) => row.ok).length} tools)`}
+            {missing > 0 ? `${missing} required check${missing === 1 ? '' : 's'} need${missing === 1 ? 's' : ''} attention` : `Everything Pulse Edit needs is installed (${rows.filter((row) => row.ok).length} tools)`}
           </span>
           {missing === 0 && (
             <Button

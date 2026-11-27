@@ -86,7 +86,15 @@ export interface ToolStatus {
   bridgePath: string
 }
 
+export interface GlassLensRect { x: number; y: number; width: number; height: number; radius: number; animated: boolean }
+
 export interface BridgeClipAPI {
+  /** Native Liquid Glass (macOS 26+). */
+  glass: {
+    native: boolean
+    /** Place the lens under the selected sidebar row; null hides it. */
+    lens: (rect: GlassLensRect | null) => Promise<boolean>
+  }
   source: { youtubePreview: (url: string, details?: boolean) => Promise<YouTubePreview> }
   /** Chat with the user's own Claude Code or Codex, signed in with their subscription. */
   assistant: {
@@ -284,6 +292,10 @@ function subscribe<T>(channel: string, callback: (data: T) => void): () => void 
 }
 
 const api: BridgeClipAPI = {
+  glass: {
+    native: process.argv.includes('--pulse-glass'),
+    lens: (rect) => ipcRenderer.invoke('glass:lens', rect)
+  },
   source: { youtubePreview: (url, details = false) => ipcRenderer.invoke('source:youtubePreview', url, details) },
   assistant: {
     status: (fresh = false) => ipcRenderer.invoke('assistant:status', fresh),

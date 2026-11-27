@@ -46,7 +46,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
     <div
       className={cn(
         'group/input relative flex items-center',
-        inputSize === 'lg' ? 'rounded-xl' : 'rounded-lg',
+        inputSize === 'lg' ? 'rounded-full' : 'rounded-full',
         WELL,
         props.disabled && 'opacity-50',
         className
@@ -80,7 +80,7 @@ export const TextArea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
     <textarea
       ref={ref}
       className={cn(
-        'block w-full resize-y rounded-lg px-3 py-2 text-sm leading-relaxed text-ink placeholder:text-ink-faint focus:outline-none',
+        'block w-full resize-y rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed text-ink placeholder:text-ink-faint focus:outline-none',
         'glass-well transition-[border-color,box-shadow] duration-200 ease-out hover:border-white/[0.14]',
         'focus:border-accent/70 focus:shadow-[inset_0_1px_2px_rgb(0_0_0/0.35),0_0_0_4px_rgb(var(--accent)/0.16)]',
         className

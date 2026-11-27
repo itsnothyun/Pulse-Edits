@@ -1,3 +1,4 @@
+import { notify } from '../notifications'
 import { app, clipboard, ipcMain, type BrowserWindow } from 'electron'
 import { join } from 'path'
 import {
@@ -45,12 +46,12 @@ export function registerAssistant(getMainWindow: () => BrowserWindow | null): As
     })
   }
   const provider = (value: unknown): AssistantProviderId => {
-    if (!isAssistantProvider(value)) throw new Error('Choose Claude, Codex or OpenRouter.')
+    if (!isAssistantProvider(value)) throw new Error('Choose Claude, Codex, Antigravity or OpenRouter.')
     return value
   }
   // Sign-in and install commands exist only for the CLIs.
   const cliProvider = (value: unknown): AssistantCliProviderId => {
-    if (!isAssistantCliProvider(value)) throw new Error('Choose Claude or Codex.')
+    if (!isAssistantCliProvider(value)) throw new Error('Choose Claude, Codex or Antigravity.')
     return value
   }
 
@@ -70,7 +71,10 @@ export function registerAssistant(getMainWindow: () => BrowserWindow | null): As
     appVersion: app.getVersion(),
     tools: () => tools,
     systemPrompt: () => assistantSystemPrompt(),
-    emit: (event: AssistantEvent) => send('assistant:event', event),
+    emit: (event: AssistantEvent) => {
+      send('assistant:event', event)
+      if (event.type === 'approval') notify('Chat needs your approval', event.request.title)
+    },
     openRouter: { apiKey: openRouterKey, url: openRouterUrl }
   })
 

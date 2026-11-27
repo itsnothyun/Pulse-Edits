@@ -19,6 +19,15 @@ export function OpenAILogo({ className }: { className?: string }): React.JSX.Ele
   )
 }
 
+/** Gemini's four-point spark, one colour (`currentColor`). */
+export function GeminiLogo({ className }: { className?: string }): React.JSX.Element {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden className={className}>
+      <path d="M12 0c.6 6.6 5.4 11.4 12 12-6.6.6-11.4 5.4-12 12-.6-6.6-5.4-11.4-12-12C6.600 11.400 11.400 6.600 12 0Z" />
+    </svg>
+  )
+}
+
 /** OpenRouter's routing mark, one colour (`currentColor`) as OpenRouter publishes it. */
 export function OpenRouterLogo({ className }: { className?: string }): React.JSX.Element {
   return (
@@ -49,7 +58,7 @@ export function ProviderLogo({ provider, variant = 'glyph', size = 'sm', classNa
   const glyphClass = variant === 'glyph' ? cn('text-ink', className) : undefined
   const mark = provider === 'claude'
     ? <ClaudeLogo className={variant === 'glyph' ? className : undefined} />
-    : provider === 'codex' ? <OpenAILogo className={glyphClass} /> : <OpenRouterLogo className={glyphClass} />
+    : provider === 'codex' ? <OpenAILogo className={glyphClass} /> : provider === 'antigravity' ? <GeminiLogo className={glyphClass} /> : <OpenRouterLogo className={glyphClass} />
   if (variant === 'glyph') return mark
   return (
     <span

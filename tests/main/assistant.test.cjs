@@ -258,11 +258,11 @@ test('conversations persist privately and preferences ignore unknown models', (t
   if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(dir, 'conversations', '11111111-1111-4111-8111-111111111111.json')).mode & 0o777, 0o600)
   conversations.delete('11111111-1111-4111-8111-111111111111')
   assert.equal(conversations.list().length, 1)
-  assert.deepEqual(conversations.preferences(), { provider: null, models: { claude: '', codex: '', openrouter: '' } })
+  assert.deepEqual(conversations.preferences(), { provider: null, models: { claude: '', codex: '', antigravity: '', openrouter: '' } })
   fs.writeFileSync(path.join(dir, 'preferences.json'), JSON.stringify({ provider: 'codex', models: { claude: 'opus', codex: 'not-a-model', openrouter: 'vendor/model-1' } }))
-  assert.deepEqual(conversations.preferences(), { provider: 'codex', models: { claude: 'opus', codex: '', openrouter: 'vendor/model-1' } })
+  assert.deepEqual(conversations.preferences(), { provider: 'codex', models: { claude: 'opus', codex: '', antigravity: '', openrouter: 'vendor/model-1' } })
   fs.writeFileSync(path.join(dir, 'preferences.json'), JSON.stringify({ provider: 'openrouter', models: { openrouter: 'https://evil.test/x' } }))
-  assert.deepEqual(conversations.preferences(), { provider: 'openrouter', models: { claude: '', codex: '', openrouter: '' } })
+  assert.deepEqual(conversations.preferences(), { provider: 'openrouter', models: { claude: '', codex: '', antigravity: '', openrouter: '' } })
 })
 
 test('sign-in only relays links to the provider’s own sign-in hosts', () => {
@@ -294,7 +294,7 @@ function serviceHarness(t, provider = 'claude', extraTools = [], { openRouter, m
       events.push(event)
       for (const waiter of [...waiters]) if (waiter.match(event)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.resolve(event) }
     },
-    resolveCli: async () => ({ command: process.execPath, prefixArgs: [FAKE_CLI], pathValue: process.env.PATH ?? '' }),
+    resolveCli: async () => ({ command: process.execPath, prefixArgs: [provider === 'antigravity' ? path.join(__dirname, 'fixtures/fake-agy.cjs') : FAKE_CLI], pathValue: process.env.PATH ?? '' }),
     openRouter
   })
   t.after(async () => { await service.shutdown(); cleanup() })
@@ -400,6 +400,33 @@ test('messages are validated before a turn starts', (t) => {
   assert.throws(() => service.sendMessage({ conversationId: null, provider: 'claude', model: 'gpt-9', text: 'hi' }), /Choose a model/)
   assert.throws(() => service.sendMessage({ conversationId: 'not-an-id', provider: 'claude', model: '', text: 'hi' }), /Invalid conversation id/)
   assert.throws(() => service.sendMessage({ conversationId: null, provider: 'claude', model: '', text: 'x'.repeat(20001) }), /limited/)
+})
+
+test('antigravity: BridgeClip tools run, its own shell is refused, and an unasked command stops the turn', async (t) => {
+  const { service, calls, events, turnEnd, send } = serviceHarness(t, 'antigravity')
+  const reply = (id) => service.getConversation(id).messages.at(-1).parts.map((part) => part.text ?? '').join('')
+  const tool = send('TOOL')
+  assert.equal((await turnEnd(tool.conversationId)).error, null)
+  assert.deepEqual(calls, [['echo', { text: 'hi' }]])
+  assert.match(reply(tool.conversationId), /^allow /, 'allowed once, never always')
+  const shell = send('SHELL')
+  assert.match((await turnEnd(shell.conversationId)).error, /tried to use run_command/)
+  assert.equal(reply(shell.conversationId), '')
+  const rogue = send('ROGUE')
+  assert.match((await turnEnd(rogue.conversationId)).error, /ran run_command without asking/)
+  const mark = events.length
+  send('plain', tool.conversationId)
+  assert.equal((await turnEnd(tool.conversationId, mark)).error, null)
+  assert.match(reply(tool.conversationId), /argv=acp --sandbox [^\n]*got=Earlier in this/, 'the chat is carried over')
+  assert.doesNotMatch(reply(tool.conversationId), /Bearer|dangerously/)
+})
+
+test('antigravity: only exact BridgeClip tool names are allowed', () => {
+  const acp = loadMain("export * from './src/main/assistant/acp-turn'")
+  const ok = (name) => acp.acpToolAllowed({ name }, 'bridgeclip', ['echo'])
+  assert.equal(ok('mcp_bridgeclip_echo'), true)
+  for (const name of ['mcp_bridgeclip_echo2', 'mcp_bridgeclip_x_echo', 'mcp_other_echo', 'run_command', undefined]) assert.equal(ok(name), false)
+  assert.deepEqual(acp.acpPermissionOutcome([{ optionId: 'a', kind: 'allow_always' }], true), { outcome: { outcome: 'cancelled' } })
 })
 
 // ---- OpenRouter: BridgeClip runs the agent loop itself ----

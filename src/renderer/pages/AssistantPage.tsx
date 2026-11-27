@@ -27,7 +27,7 @@ const STARTERS = [
 /** The reading column shared by messages and the composer. */
 const COLUMN = 'mx-auto w-full max-w-[760px] px-4 sm:px-6'
 
-/** Chat with BridgeClip through the user's own Claude Code or Codex. */
+/** Chat with Pulse Edit through the user's own Claude Code or Codex. */
 export function AssistantPage({ onOpenSettings }: { onOpenSettings: (section?: 'assistant' | 'keys') => void }): React.JSX.Element {
   const store = useAssistantStore()
   const { conversation, activeId, running, approvals, statuses, preferences, draft, sending, error, conversations } = store
@@ -74,7 +74,7 @@ export function AssistantPage({ onOpenSettings }: { onOpenSettings: (section?: '
   }
   const confirmDelete = (chat: Pick<AssistantConversationSummary, 'id' | 'title'>): void => setConfirm({
     title: 'Delete this chat?',
-    body: <>“{chat.title}” is removed from BridgeClip. Anything the assistant already did (clips, posts, automations) stays.</>,
+    body: <>“{chat.title}” is removed from Pulse Edit. Anything the assistant already did (clips, posts, automations) stays.</>,
     confirmLabel: 'Delete chat',
     onConfirm: () => void store.remove(chat.id)
   })
@@ -97,9 +97,9 @@ export function AssistantPage({ onOpenSettings }: { onOpenSettings: (section?: '
       canSend={ready}
       placeholder={
         !checked ? 'Checking your assistants…'
-          : !connected.length ? 'Connect Claude, OpenAI or OpenRouter to chat'
+          : !connected.length ? 'Connect Claude, OpenAI, Gemini or OpenRouter to chat'
             : needsRouterModel ? 'Choose an OpenRouter model below to start'
-              : conversation ? 'Reply to BridgeClip…' : 'Ask BridgeClip to clip, post or organize…'
+              : conversation ? 'Reply to Pulse Edit…' : 'Ask Pulse Edit to clip, post or organize…'
       }
       picker={(
         <ModelMenu
@@ -202,9 +202,9 @@ export function AssistantPage({ onOpenSettings }: { onOpenSettings: (section?: '
               {checked && connected.length === 0 ? (
                 <div className="glass mt-4 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-3xl p-4">
                   <div className="min-w-[220px] flex-1">
-                    <p className="text-sm font-semibold text-ink">Connect Claude, OpenAI or OpenRouter to start</p>
+                    <p className="text-sm font-semibold text-ink">Connect Claude, OpenAI, Gemini or OpenRouter to start</p>
                     <p className="mt-0.5 text-xs text-ink-muted">
-                      Chat runs on Claude Code (Claude Pro or Max) or Codex (ChatGPT plan) signed in on this computer, or on any OpenRouter model with your OpenRouter API key.
+                      Chat runs on Claude Code (Claude Pro or Max) , Codex (ChatGPT plan) or Antigravity (Google AI plan) signed in on this computer, or on any OpenRouter model with your OpenRouter API key.
                     </p>
                   </div>
                   <Button variant="primary" onClick={() => onOpenSettings()}>Connect</Button>
@@ -273,7 +273,7 @@ function Composer({ inputRef, draft, onDraft, onSubmit, onStop, busy, sending, c
       <textarea
         ref={inputRef}
         autoFocus
-        aria-label="Message BridgeClip"
+        aria-label="Message Pulse Edit"
         rows={1}
         maxLength={ASSISTANT_PROMPT_MAX_CHARS}
         value={draft}
