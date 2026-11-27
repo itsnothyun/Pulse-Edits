@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   BookmarkPlus,
   Crosshair,
@@ -71,6 +71,7 @@ export function PhotoInspector({
   onImportCube
 }: PhotoInspectorProps): React.JSX.Element {
   const bodyRef = useRef<HTMLDivElement>(null)
+  const tabIdPrefix = useId()
   const [presetCategory, setPresetCategory] = useState<PhotoPresetCategory>('flash')
   const [savingPreset, setSavingPreset] = useState(false)
   const [presetName, setPresetName] = useState('')
@@ -169,6 +170,7 @@ export function PhotoInspector({
       <div className="photo-inspector-tabs shrink-0">
         <Segmented<PhotoInspectorTab>
           role="tablist"
+          idPrefix={tabIdPrefix}
           label="Inspector sections"
           size="sm"
           value={tab}
@@ -183,7 +185,13 @@ export function PhotoInspector({
         />
       </div>
 
-      <div ref={bodyRef} className="photo-inspector-body min-h-0 flex-1 space-y-3 overflow-y-auto">
+      <div
+        ref={bodyRef}
+        id={`${tabIdPrefix}-panel`}
+        role="tabpanel"
+        aria-labelledby={`${tabIdPrefix}-tab-${tab}`}
+        className="photo-inspector-body min-h-0 flex-1 space-y-3 overflow-y-auto"
+      >
         {/* ─── TAB 1: PRESETS & 3D LUTS ─────────────────────────────────── */}
         {tab === 'presets' && (
           <>
