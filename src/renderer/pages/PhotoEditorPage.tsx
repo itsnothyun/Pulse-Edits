@@ -22,7 +22,7 @@ import {
 import type { PhotoFace } from '../../shared/photo-analysis'
 import { cn, errorMessage, localFileUrl } from '../lib/utils'
 import { getApi } from '../lib/ipc'
-import { analyzeImageSubject } from '../lib/photo/color-science'
+import { analyzeImageSubject, measureFaceSkinLuminance } from '../lib/photo/color-science'
 import { runFaceAnalysis, withoutSkin } from '../lib/photo/face-analysis'
 import { usePhotoAnalysisStore } from '../store/use-photo-analysis-store'
 import { parseCubeLut } from '../lib/photo/lut'
@@ -31,7 +31,7 @@ import { parsePhotoEditRecipe, serializePhotoEditRecipe } from '../lib/photo/rec
 import { runRelightPass } from '../lib/photo/relight-provider'
 import { createSampleNightPortrait } from '../lib/photo/sample-portrait'
 import { clamp, DEFAULT_FLASH_SETTINGS, type ExportOptions, type SubjectAnalysisResult } from '../lib/photo/types'
-import { MeituWebGLEngine } from '../lib/photo/webgl-engine'
+import { PhotoWebGLEngine } from '../lib/photo/webgl-engine'
 import { usePhotoEditorStore } from '../store/use-photo-editor-store'
 import { Button } from '../components/ui/Button'
 import { Badge } from '../components/ui/Badge'
@@ -78,7 +78,7 @@ export function PhotoEditorPage(): React.JSX.Element {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const cubeInputRef = useRef<HTMLInputElement>(null)
 
-  const engineRef = useRef<MeituWebGLEngine | null>(null)
+  const engineRef = useRef<PhotoWebGLEngine | null>(null)
   const sourceImgRef = useRef<HTMLImageElement | null>(null)
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const autoAnalysisRef = useRef<SubjectAnalysisResult | null>(null)
@@ -151,12 +151,12 @@ export function PhotoEditorPage(): React.JSX.Element {
   }, [])
 
   // Initialize WebGL2 FBO engine once when canvas mounts
-  const ensureEngine = useCallback((): MeituWebGLEngine | null => {
+  const ensureEngine = useCallback((): PhotoWebGLEngine | null => {
     if (engineRef.current) return engineRef.current
     const canvas = canvasRef.current
     if (!canvas) return null
     try {
-      const engine = new MeituWebGLEngine(canvas)
+      const engine = new PhotoWebGLEngine(canvas)
       engineRef.current = engine
       setEngineError(null)
       return engine
@@ -240,6 +240,16 @@ export function PhotoEditorPage(): React.JSX.Element {
           const analysis = analyzeImageSubject(imgData.data, analyzeCanvas.width, analyzeCanvas.height)
           autoAnalysisRef.current = analysis
           engine.setSubjectAnalysis(analysis)
+          const initialLumas = measureFaceSkinLuminance(
+            imgData.data,
+            analyzeCanvas.width,
+            analyzeCanvas.height,
+            analysis.maskRgba,
+            analysis.maskWidth,
+            analysis.maskHeight,
+            []
+          )
+          engine.setFaceLumas(initialLumas.faceOkLumas, initialLumas.globalSkinOkLuma)
           updateFlash({
             focusX: analysis.focusX,
             focusY: analysis.focusY,
@@ -282,6 +292,26 @@ export function PhotoEditorPage(): React.JSX.Element {
               facesRef.current = analysis.faces
               engine.setSubjectAnalysis(subject, true)
               engine.setFaces(analysis.faces)
+              // Measure per-face median OkLab skin lightness so Pass 2 flash adapts strictly to each face's headroom
+              const lumCanvas = document.createElement('canvas')
+              const lumScale = Math.min(1, 256 / Math.max(1, img.naturalWidth, img.naturalHeight))
+              lumCanvas.width = Math.max(32, Math.round(img.naturalWidth * lumScale))
+              lumCanvas.height = Math.max(32, Math.round(img.naturalHeight * lumScale))
+              const lumCtx = lumCanvas.getContext('2d', { willReadFrequently: true })
+              if (lumCtx) {
+                lumCtx.drawImage(img, 0, 0, lumCanvas.width, lumCanvas.height)
+                const lumData = lumCtx.getImageData(0, 0, lumCanvas.width, lumCanvas.height)
+                const faceLumas = measureFaceSkinLuminance(
+                  lumData.data,
+                  lumCanvas.width,
+                  lumCanvas.height,
+                  subject.maskRgba,
+                  subject.maskWidth,
+                  subject.maskHeight,
+                  analysis.faces
+                )
+                engine.setFaceLumas(faceLumas.faceOkLumas, faceLumas.globalSkinOkLuma)
+              }
               const focus = { focusX: subject.focusX, focusY: subject.focusY, focusRadius: subject.focusRadius }
               // Move the flash anchor only if the user has not placed it by hand meanwhile.
               const current = usePhotoEditorStore.getState().editState.flash
@@ -1139,7 +1169,7 @@ export function PhotoEditorPage(): React.JSX.Element {
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-accent/15 text-accent">
                 <ImagePlus className="h-6 w-6" />
               </div>
-              <h1 className="mt-4 text-lg font-semibold text-ink">Meitu-Style Photo &amp; Flash Studio</h1>
+              <h1 className="mt-4 text-lg font-semibold text-ink">Photo &amp; Flash Studio</h1>
               <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">
                 Drop a portrait or photo here to edit with 4-pass GPU AI Flash relighting, anti-yellowing,
                 specular oil control, and 3D LUT presets — or load our built-in night portrait sample.
