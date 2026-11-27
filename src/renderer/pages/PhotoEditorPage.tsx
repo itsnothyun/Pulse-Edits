@@ -36,6 +36,7 @@ import { Badge } from '../components/ui/Badge'
 import { Callout } from '../components/ui/Callout'
 import { PhotoInspector, type PhotoInspectorTab } from '../components/photo/PhotoInspector'
 import { PhotoExportDialog } from '../components/photo/PhotoExportDialog'
+import { PhotoPostDialog } from '../components/photo/PhotoPostDialog'
 import '../components/photo/photo-editor.css'
 
 interface LoadedPhotoMeta {
@@ -110,6 +111,8 @@ export function PhotoEditorPage(): React.JSX.Element {
   // photo is never cut off and the page never scrolls.
   const [stageSize, setStageSize] = useState<{ w: number; h: number } | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
+  // Library paths of a still just saved for posting; opens Post to Instagram.
+  const [postSet, setPostSet] = useState<{ paths: string[]; title: string } | null>(null)
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState<string | null>(null)
 
@@ -696,6 +699,31 @@ export function PhotoEditorPage(): React.JSX.Element {
     setZoom((z) => clamp(Number((z * factor).toFixed(3)), 0.25, 6))
   }
 
+  /** Render this frame as JPEG, save it to <library>/Stills, then open Post to Instagram. */
+  const handlePost = async (options: ExportOptions): Promise<void> => {
+    const engine = engineRef.current
+    if (!engine || !photo) return
+    setExporting(true)
+    setExportError(null)
+    try {
+      // Instagram takes up to 8 MB per photo: step the JPEG quality down until it fits.
+      let quality = options.quality
+      let bytes = (await engine.exportFullResolutionBytes(editState, { ...options, format: 'image/jpeg', quality })).bytes
+      while (bytes.byteLength > 7.8 * 1024 * 1024 && quality > 0.6) {
+        quality -= 0.08
+        bytes = (await engine.exportFullResolutionBytes(editState, { ...options, format: 'image/jpeg', quality })).bytes
+      }
+      renderFrame()
+      const saved = await getApi().photoAnalysis.saveStills({ name: options.fileName, images: [bytes] })
+      setExportOpen(false)
+      setPostSet({ paths: saved.paths, title: options.fileName })
+    } catch (error) {
+      setExportError(errorMessage(error, 'Could not prepare the photo for posting.'))
+    } finally {
+      setExporting(false)
+    }
+  }
+
   const handleExport = async (options: ExportOptions): Promise<void> => {
     const engine = engineRef.current
     if (!engine || !photo) return
@@ -1262,9 +1290,12 @@ export function PhotoEditorPage(): React.JSX.Element {
           exporting={exporting}
           error={exportError}
           onExport={handleExport}
+          onPost={handlePost}
           onClose={() => setExportOpen(false)}
         />
       )}
+
+      {postSet && <PhotoPostDialog imagePaths={postSet.paths} title={postSet.title} onClose={() => setPostSet(null)} />}
     </div>
   )
 }

@@ -24,6 +24,7 @@ import {
 } from '../../shared/zernio-posts'
 
 export { tiktokOptionsError } from '../../shared/zernio-posts'
+import { INSTAGRAM_ALT_TEXT_MAX, INSTAGRAM_CAROUSEL_MAX, INSTAGRAM_COLLABORATORS_MAX, type PostPhotosRequest } from '../../shared/photo-posts'
 
 type JsonRecord = Record<string, unknown>
 
@@ -156,6 +157,77 @@ export function parsePostClipRequest(value: unknown): PostClipRequest {
     timing: parseTiming(request.timing),
     options: parseOptions(request.options, targets)
   }
+}
+
+// ---- Photos (Stills) --------------------------------------------------------
+
+const INSTAGRAM_HANDLE = /^[A-Za-z0-9._]{1,30}$/
+
+/** Strict parse of a Stills photo/carousel/story post. Instagram only for now. */
+export function parsePostPhotosRequest(value: unknown): PostPhotosRequest {
+  const request = asRecord(value)
+  const attemptId = request.attemptId
+  if (typeof attemptId !== 'string' || !/^[A-Za-z0-9-]{8,64}$/.test(attemptId)) invalid('attempt')
+  const paths = request.imagePaths
+  if (!Array.isArray(paths) || paths.length === 0) throw new Error('Choose at least one photo to post.')
+  if (paths.length > INSTAGRAM_CAROUSEL_MAX) throw new Error(`Instagram carousels take up to ${INSTAGRAM_CAROUSEL_MAX} photos.`)
+  const imagePaths = paths.map((p) => {
+    if (typeof p !== 'string' || !p || p.includes('\0') || p.length > 4096) invalid('photo')
+    return p
+  })
+  if (new Set(imagePaths).size !== imagePaths.length) invalid('duplicate photo')
+  const title = typeof request.title === 'string' ? request.title.slice(0, 500) : ''
+  if (typeof request.caption !== 'string' || request.caption.includes('\0') || captionLength(request.caption) > PLATFORM_RULES.instagram.captionMax) {
+    throw new Error(`Instagram captions take up to ${PLATFORM_RULES.instagram.captionMax} characters.`)
+  }
+  if (!Array.isArray(request.targets) || request.targets.length === 0) throw new Error('Choose at least one Instagram account.')
+  if (request.targets.length > MAX_TARGETS) invalid('too many accounts')
+  const seen = new Set<string>()
+  const targets = request.targets.map((item) => {
+    const target = asRecord(item)
+    if (target.platform !== 'instagram') throw new Error('Photos post to Instagram accounts only for now.')
+    if (!isZernioId(target.accountId)) invalid('account')
+    if (seen.has(target.accountId as string)) invalid('duplicate account')
+    seen.add(target.accountId as string)
+    return { platform: 'instagram' as const, accountId: target.accountId as string }
+  })
+  const ig = asRecord(request.instagram)
+  const story = bool(ig.story, false)
+  const altText = typeof ig.altText === 'string' && ig.altText.trim() ? ig.altText.trim().slice(0, INSTAGRAM_ALT_TEXT_MAX) : undefined
+  const firstComment = typeof ig.firstComment === 'string' && ig.firstComment.trim() ? ig.firstComment.trim() : undefined
+  if (firstComment && (firstComment.includes('\0') || captionLength(firstComment) > PLATFORM_RULES.instagram.captionMax)) invalid('first comment')
+  let collaborators: string[] | undefined
+  if (ig.collaborators !== undefined) {
+    if (!Array.isArray(ig.collaborators) || ig.collaborators.length > INSTAGRAM_COLLABORATORS_MAX) throw new Error(`Instagram takes up to ${INSTAGRAM_COLLABORATORS_MAX} collaborators.`)
+    collaborators = ig.collaborators.map((c) => {
+      const handle = typeof c === 'string' ? c.trim().replace(/^@/, '') : ''
+      if (!INSTAGRAM_HANDLE.test(handle)) throw new Error(`“${String(c).slice(0, 40)}” isn’t an Instagram username.`)
+      return handle
+    })
+    if (collaborators.length === 0) collaborators = undefined
+  }
+  if (story && imagePaths.length > 1) throw new Error('An Instagram Story takes one photo.')
+  return {
+    attemptId, imagePaths, title, caption: request.caption, targets, timing: parseTiming(request.timing),
+    instagram: { story, ...(altText ? { altText } : {}), ...(firstComment ? { firstComment } : {}), ...(collaborators ? { collaborators } : {}) }
+  }
+}
+
+/** POST /v1/posts body for a photo, carousel (several images) or Story. */
+export function buildPhotoPostBody(request: PostPhotosRequest, publicUrls: string[]): JsonRecord {
+  const { story, altText, firstComment, collaborators } = request.instagram
+  const data: JsonRecord = story
+    ? { contentType: 'story' }
+    : { ...(firstComment ? { firstComment } : {}), ...(collaborators?.length ? { collaborators } : {}) }
+  const body: JsonRecord = {
+    content: request.caption,
+    mediaItems: publicUrls.map((url) => ({ type: 'image', url, ...(altText && !story ? { altText } : {}) })),
+    platforms: request.targets.map((t) => ({ platform: t.platform, accountId: t.accountId, ...(Object.keys(data).length ? { platformSpecificData: data } : {}) })),
+    metadata: { source: 'bridgeclip', kind: story ? 'story' : publicUrls.length > 1 ? 'carousel' : 'photo' }
+  }
+  if (request.timing.mode === 'now') body.publishNow = true
+  else { body.scheduledFor = request.timing.scheduledFor; body.timezone = request.timing.timezone }
+  return body
 }
 
 // ---- TikTok -----------------------------------------------------------------

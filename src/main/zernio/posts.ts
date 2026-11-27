@@ -2,7 +2,7 @@ import { app, shell } from 'electron'
 import { execFile } from 'child_process'
 import { createHash, randomUUID } from 'crypto'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
-import { stat } from 'fs/promises'
+import { open as openFile, stat } from 'fs/promises'
 import { basename, join } from 'path'
 import { promisify } from 'util'
 import { loadSettings } from '../settings-store'
@@ -15,12 +15,15 @@ import { putFile, videoContentType } from './posts-upload'
 import {
   applyZernioPost,
   buildCreatePostBody,
+  buildPhotoPostBody,
+  parsePostPhotosRequest,
   isPostUrl,
   parsePostClipRequest,
   parseTikTokCreatorInfo,
   tiktokOptionsError
 } from './posts-payload'
 import { parsePostRecord, PostsStore } from './posts-store'
+import { imageHeaderSize, instagramPhotoProblems, type PhotoInfo, type PostPhotosRequest } from '../../shared/photo-posts'
 import { quarantineUnbound, readableCache, workspaceId } from './workspace-cache'
 import { isPostableAccount, isZernioId, isZernioPlatform, type ZernioAccount } from '../../shared/zernio'
 import {
@@ -523,6 +526,164 @@ async function publish(request: PostClipRequest, signal: AbortSignal, notify: (p
     saveAttempts()
     const { outcome, message } = outcomeOf(record, created, request)
     logger.info('zernio.post.created', { targets: record.targets.length, mode: request.timing.mode, status: record.status, replayed: created.replayed })
+    return { post: record, outcome, message, warnings: created.warnings }
+  } finally { releaseHistoryReservation() }
+}
+
+// ---- Photos, carousels and Stories (Stills) ---------------------------------
+
+/** Read the header of a library image for its real type and size (not the extension's word for it). */
+async function readPhotoInfo(path: string): Promise<PhotoInfo> {
+  const handle = await openFile(path, 'r')
+  try {
+    const { size } = await handle.stat()
+    const head = Buffer.alloc(Math.min(size, 256 * 1024))
+    await handle.read(head, 0, head.length, 0)
+    const header = imageHeaderSize(new Uint8Array(head))
+    return header ? { width: header.width, height: header.height, bytes: size, type: header.type } : { width: 0, height: 0, bytes: size, type: 'other' }
+  } finally { await handle.close() }
+}
+
+/** Post one photo, a carousel (several, in order) or a Story to Instagram accounts. */
+export async function publishPhotos(raw: unknown, notify: (progress: PostProgress) => void): Promise<PostClipResult> {
+  const request = parsePostPhotosRequest(raw)
+  const generation = workspaceGeneration
+  if (running.has(request.attemptId)) throw new Error('These photos are already being posted.')
+  const controller = new AbortController()
+  running.set(request.attemptId, controller)
+  try {
+    return await publishPhotoSet(request, controller.signal, notify, generation)
+  } finally {
+    running.delete(request.attemptId)
+  }
+}
+
+async function publishPhotoSet(request: PostPhotosRequest, signal: AbortSignal, notify: (progress: PostProgress) => void, generation: number): Promise<PostClipResult> {
+  assertWorkspace(generation)
+  const library = loadSettings().outputDirectory
+  for (const path of request.imagePaths) assertMediaPath(path, library)
+  const infos = await Promise.all(request.imagePaths.map(readPhotoInfo))
+  const problems = instagramPhotoProblems(infos, request.instagram.story)
+  if (problems.length > 0) throw new Error(problems.join(' '))
+  const caption = checkCaption('instagram', request.caption)
+  if (caption.error) throw new Error(caption.error)
+
+  const started = Date.now()
+  loadAttempts()
+  for (const [id, old] of attempts) if (started - old.uploadedAt > UPLOAD_RETENTION_MS && !old.requestId) attempts.delete(id)
+  const files = await Promise.all(request.imagePaths.map((p) => stat(p)))
+  // The set's own attempt holds the post request id; each image keeps its upload under `${id}#n`.
+  const setKey = request.imagePaths.join('\n')
+  const earlierSet = attempts.get(request.attemptId)
+  if (earlierSet?.requestId && earlierSet.filePath !== setKey) throw new Error('A previous post may have reached Zernio. Check your Zernio dashboard before posting these photos again.')
+  if (request.timing.mode === 'schedule') {
+    const error = scheduleError(Date.parse(request.timing.scheduledFor), started, started, SUBMIT_GRACE_MS)
+    if (error) throw new Error(error)
+  }
+
+  const client = getClient()
+  const targets = await resolveTargets(client, request.targets)
+  assertWorkspace(generation)
+
+  const total = files.reduce((sum, f) => sum + f.size, 0)
+  let sentBefore = 0
+  const publicUrls: string[] = []
+  for (const [i, path] of request.imagePaths.entries()) {
+    const key = `${request.attemptId}#${i}`
+    const old = attempts.get(key)
+    const file = files[i]
+    if (old && old.filePath === path && old.size === file.size && old.mtimeMs === file.mtimeMs && started - old.uploadedAt < UPLOAD_RETENTION_MS - SCHEDULE_SAFETY_MARGIN_MS) {
+      publicUrls.push(old.publicUrl)
+      sentBefore += file.size
+      continue
+    }
+    const authorized = await openAuthorizedMedia(path, library)
+    try {
+      const opened = await authorized.handle.stat()
+      if (opened.size !== file.size || opened.mtimeMs !== file.mtimeMs) throw new Error('A photo changed while preparing the upload. Try again.')
+      const contentType = infos[i].type === 'png' ? 'image/png' : 'image/jpeg'
+      const { uploadUrl, publicUrl } = await client.presignMedia(basename(path), contentType, authorized.size)
+      assertWorkspace(generation)
+      let lastAt = 0
+      await putFile(uploadUrl, authorized.handle, {
+        contentType,
+        size: authorized.size,
+        signal,
+        onProgress: (sent) => {
+          const now = Date.now()
+          if (sent < authorized.size && now - lastAt < PROGRESS_INTERVAL_MS) return
+          lastAt = now
+          notify({ attemptId: request.attemptId, phase: 'uploading', transferred: sentBefore + sent, total })
+        }
+      })
+      assertWorkspace(generation)
+      attempts.set(key, { filePath: path, size: authorized.size, mtimeMs: opened.mtimeMs, publicUrl, uploadedAt: Date.now(), requestId: null, payloadKey: null, requestStartedAt: null, retryAfterAt: null })
+      saveAttempts()
+      publicUrls.push(publicUrl)
+      sentBefore += authorized.size
+    } finally { await authorized.handle.close() }
+  }
+  logger.info('zernio.photos.uploaded', { images: publicUrls.length, bytes: total })
+
+  if (request.timing.mode === 'schedule' && Date.parse(request.timing.scheduledFor) < Date.now() + 60_000) {
+    throw new Error('The scheduled time passed while the photos uploaded. Pick a later time and post again; the uploads are kept.')
+  }
+
+  const body = buildPhotoPostBody(request, publicUrls)
+  const payloadKey = createHash('sha256').update(JSON.stringify(body)).digest('hex')
+  const attempt: Attempt = earlierSet ?? { filePath: setKey, size: total, mtimeMs: Math.max(...files.map((f) => f.mtimeMs)), publicUrl: '', uploadedAt: Date.now(), requestId: null, payloadKey: null, requestStartedAt: null, retryAfterAt: null }
+  if (attempt.requestId && attempt.payloadKey !== payloadKey) {
+    throw new Error('A previous post may have reached Zernio. Check your Zernio dashboard before changing and posting these photos.')
+  }
+  if (attempt.requestId && attempt.requestStartedAt && Date.now() - attempt.requestStartedAt >= REQUEST_REPLAY_SAFE_MS) {
+    throw new Error('Zernio’s safe retry window ended. Check your Zernio dashboard before starting a new post.')
+  }
+  if (attempt.payloadKey !== payloadKey || !attempt.requestId) {
+    attempt.requestId = randomUUID()
+    attempt.payloadKey = payloadKey
+    attempt.requestStartedAt = Date.now()
+    attempt.retryAfterAt = null
+  }
+  attempts.set(request.attemptId, attempt)
+  saveAttempts()
+
+  notify({ attemptId: request.attemptId, phase: 'publishing', transferred: total, total })
+  const nowIso = new Date().toISOString()
+  const base: PostRecord = {
+    id: '',
+    clipPath: request.imagePaths[0],
+    clipTitle: request.title || basename(request.imagePaths[0]),
+    targets: targets.map((t) => ({ platform: t.platform, accountId: t.accountId, handle: t.handle, status: 'pending', error: null, url: null, inbox: false })),
+    scheduledFor: request.timing.mode === 'schedule' ? request.timing.scheduledFor : null,
+    timezone: request.timing.mode === 'schedule' ? request.timing.timezone : null,
+    status: request.timing.mode === 'schedule' ? 'scheduled' : 'publishing',
+    error: null,
+    createdAt: nowIso,
+    uploadedAt: nowIso,
+    refreshedAt: nowIso
+  }
+  const releaseHistoryReservation = posts().reserveActive(base)
+  try {
+    let created: CreatedPost
+    try {
+      created = await createWithRetry(client, body, attempt.requestId, attempt.requestStartedAt ?? Date.now(), request.timing.mode === 'now' ? PUBLISH_TIMEOUT_MS : SCHEDULE_TIMEOUT_MS, generation, attempt)
+    } catch (error) {
+      if (error instanceof ZernioApiError && error.status >= 400 && error.status < 500) {
+        attempt.requestId = null
+        attempt.requestStartedAt = null
+        saveAttempts()
+      }
+      if (error instanceof ZernioDuplicatePostError) return await recordDuplicate(client, error, base, generation)
+      throw error
+    }
+    assertWorkspace(generation)
+    const record = applyZernioPost(base, created.post, { platformResults: created.platformResults, error: created.error, now: nowIso })
+    if (!isZernioId(record.id)) throw new Error('Zernio accepted the post but didn’t return its id. Check your Zernio dashboard.')
+    posts().save(record)
+    attempts.delete(request.attemptId)
+    saveAttempts()
+    const { outcome, message } = outcomeOf(record, created, { timing: request.timing } as PostClipRequest)
+    logger.info('zernio.photos.created', { targets: record.targets.length, images: publicUrls.length, story: request.instagram.story, status: record.status })
     return { post: record, outcome, message, warnings: created.warnings }
   } finally { releaseHistoryReservation() }
 }
