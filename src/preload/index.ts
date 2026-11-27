@@ -6,6 +6,7 @@ import type { JobOutput } from '../shared/job-output'
 import type { EditAudit } from '../shared/editorial'
 import type { PhotoAnalysisResult } from '../shared/photo-analysis'
 import type { PostPhotosRequest } from '../shared/photo-posts'
+import type { AiRelightModel, AiRelightRequest, AiRelightResult } from '../shared/photo-ai-relight'
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   ZernioConnectOptions,
@@ -149,6 +150,10 @@ export interface BridgeClipAPI {
     saveStills: (request: { name: string; images: Uint8Array[] }) => Promise<{ paths: string[]; folder: string }>
     /** Post a photo, carousel or Story to Instagram; progress arrives on zernio.posts.onProgress. */
     publishPhotos: (request: PostPhotosRequest) => Promise<PostClipResult>
+    /** Image models on OpenRouter that can relight a photo (public list). */
+    aiRelightModels: (refresh?: boolean) => Promise<AiRelightModel[]>
+    /** Relight with an OpenRouter image model; the key stays in main. Uploads the photo. */
+    aiRelight: (request: AiRelightRequest) => Promise<AiRelightResult>
   }
   models: { list: (refresh?: boolean) => Promise<OpenRouterCatalog> }
   automations: {
@@ -350,7 +355,9 @@ const api: BridgeClipAPI = {
     analyze: (image) => ipcRenderer.invoke('photo:analyze', image),
     captureEditorFrame: (run, timeMs) => ipcRenderer.invoke('photo:captureEditorFrame', run, timeMs),
     saveStills: (request) => ipcRenderer.invoke('stills:save', request),
-    publishPhotos: (request) => ipcRenderer.invoke('zernio:posts:publishPhotos', request)
+    publishPhotos: (request) => ipcRenderer.invoke('zernio:posts:publishPhotos', request),
+    aiRelightModels: (refresh = false) => ipcRenderer.invoke('photo:aiRelightModels', refresh),
+    aiRelight: (request) => ipcRenderer.invoke('photo:aiRelight', request)
   },
   models: { list: (refresh = false) => ipcRenderer.invoke('models:list', refresh) },
   automations: {
