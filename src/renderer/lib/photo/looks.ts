@@ -13,7 +13,7 @@ import { rgbLuma } from './color-science'
  * 3D LUTs, and the editor's skin protection keeps faces natural on top.
  */
 
-type Rgb = [number, number, number]
+export type Rgb = [number, number, number]
 export type LookTransform = (r: number, g: number, b: number) => Rgb
 
 // ─── Building blocks ─────────────────────────────────────────────────────────
@@ -144,11 +144,11 @@ export function shoulder(v: number, knee: number, amount: number): number {
 }
 
 /** Gamma brighten with a linear toe: a pure power curve is near-vertical at black and amplifies shadow noise. */
-const gamma = (v: number, g: number): number => {
+export const gamma = (v: number, g: number): number => {
   const x = clamp(v, 0, 1), toe = 0.06
   return x < toe ? x * Math.pow(toe, 1 / g) / toe : Math.pow(x, 1 / g)
 }
-const each = (c: Rgb, fn: (v: number) => number): Rgb => [fn(c[0]), fn(c[1]), fn(c[2])]
+export const each = (c: Rgb, fn: (v: number) => number): Rgb => [fn(c[0]), fn(c[1]), fn(c[2])]
 
 // ─── Looks ───────────────────────────────────────────────────────────────────
 
@@ -327,5 +327,98 @@ export const LOOK_TRANSFORMS: Record<string, LookTransform> = {
     c = splitTone(...c, [-0.004, 0.008, 0.01], [0.03, 0.022, 0.0])
     c = each(c, (v) => contrast(v, 0.1, 0.5))
     return fade(...c, 0.035, 0.02)
+  },
+  // ─── Second wave: more of the popular families ───────────────────────────
+
+  // Peach (蜜桃): rosy-peach highlights, soft contrast, pastel greens.
+  'look-peach': (r, g, b) => {
+    let c = each([r, g, b], (v) => contrast(v, -0.08, 0.5))
+    c = whiteBalance(...c, 0.05, 0.06)
+    c = splitTone(...c, [0.008, 0.0, 0.006], [0.03, 0.01, 0.012])
+    c = selectiveColor(...c, [
+      { hue: 18, width: 30, sat: 1.05, light: 0.02 },
+      { hue: 115, width: 55, shift: 10, sat: 0.72 },
+      { hue: 215, width: 50, sat: 0.8 }
+    ])
+    c = fade(...c, 0.04, 0.01, [0.006, 0.0, 0.004])
+    return saturate(...c, 0.92)
+  },
+
+  // Matcha: muted olive-to-matcha greens, cream highlights, soft and quiet.
+  'look-matcha': (r, g, b) => {
+    let c = selectiveColor(r, g, b, [
+      { hue: 110, width: 55, shift: -6, sat: 0.8, light: 0.03 },
+      { hue: 55, width: 30, shift: 8, sat: 0.85 },
+      { hue: 215, width: 55, sat: 0.65 },
+      { hue: 0, width: 25, sat: 0.85 }
+    ])
+    c = splitTone(...c, [-0.004, 0.012, 0.0], [0.02, 0.018, -0.012])
+    c = each(c, (v) => contrast(v, -0.05, 0.5))
+    c = fade(...c, 0.05, 0.02, [0.0, 0.01, -0.004])
+    return saturate(...c, 0.85)
+  },
+
+  // Golden hour: amber sun, warm brown shadows, teal-leaning skies, gentle highlights.
+  'look-golden-hour': (r, g, b) => {
+    let c = whiteBalance(r, g, b, 0.18)
+    c = splitTone(...c, [0.02, 0.008, -0.01], [0.04, 0.02, -0.03])
+    c = selectiveColor(...c, [{ hue: 32, width: 30, sat: 1.12 }, { hue: 210, width: 45, shift: -10, sat: 0.8 }])
+    return each(c, (v) => shoulder(contrast(v, 0.1, 0.48), 0.75, 0.35))
+  },
+
+  // Pastel (马卡龙): bright, soft, every colour lightened towards candy tones.
+  'look-pastel': (r, g, b) => {
+    let c = each([r, g, b], (v) => contrast(gamma(v, 1.1), -0.2, 0.55))
+    c = selectiveColor(...c, [
+      { hue: 0, width: 40, sat: 0.85, light: 0.04 },
+      { hue: 120, width: 60, shift: 12, sat: 0.7, light: 0.05 },
+      { hue: 210, width: 60, shift: -6, sat: 0.8, light: 0.05 },
+      { hue: 300, width: 40, sat: 0.9, light: 0.04 }
+    ])
+    c = fade(...c, 0.07, 0.0, [0.006, 0.0, 0.01])
+    return saturate(...c, 0.78)
+  },
+
+  // Neon city (夜景): teal shadows, magenta highlights, electric blues; skin kept by protection.
+  'look-neon-city': (r, g, b) => {
+    let c = whiteBalance(r, g, b, -0.08)
+    c = splitTone(...c, [-0.03, 0.01, 0.04], [0.03, -0.01, 0.03])
+    c = selectiveColor(...c, [
+      { hue: 215, width: 45, shift: -15, sat: 1.2 },
+      { hue: 300, width: 35, sat: 1.3 },
+      { hue: 0, width: 20, sat: 1.1 }
+    ])
+    return each(c, (v) => contrast(v, 0.2, 0.45))
+  },
+
+  // Sepia (复古棕): warm brown monochrome with cream paper highlights.
+  'look-sepia': (r, g, b) => {
+    const y = contrast(clamp(0.3 * r + 0.59 * g + 0.11 * b, 0, 1), 0.12, 0.48)
+    const c: Rgb = [clamp(y * 1.07 + 0.02, 0, 1), clamp(y * 0.97 + 0.01, 0, 1), clamp(y * 0.82 + 0.01, 0, 1)]
+    return fade(...c, 0.04, 0.02, [0.008, 0.004, 0.0])
+  },
+
+  // Sakura (樱花): pink blossom highlights, minty greens, bright and fresh.
+  'look-sakura': (r, g, b) => {
+    let c = each([r, g, b], (v) => gamma(v, 1.06))
+    c = splitTone(...c, [-0.004, 0.004, 0.012], [0.026, 0.0, 0.016])
+    c = selectiveColor(...c, [
+      { hue: 340, width: 35, sat: 1.15, light: 0.02 },
+      { hue: 120, width: 55, shift: 20, sat: 0.7 },
+      { hue: 50, width: 30, sat: 0.8 }
+    ])
+    return fade(...c, 0.03, 0.0)
+  },
+
+  // Winter clear: cool, bright and crisp; clean whites, clear blues, quiet warm tones.
+  'look-winter-clear': (r, g, b) => {
+    let c = whiteBalance(r, g, b, -0.12)
+    c = each(c, (v) => contrast(gamma(v, 1.08), 0.06, 0.52))
+    c = selectiveColor(...c, [
+      { hue: 210, width: 45, sat: 1.1, light: 0.03 },
+      { hue: 115, width: 55, sat: 0.7 },
+      { hue: 30, width: 30, sat: 0.9 }
+    ])
+    return saturate(...c, 0.92)
   }
 }

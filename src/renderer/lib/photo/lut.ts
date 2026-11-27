@@ -1,6 +1,7 @@
 import { clamp, lerp, smoothstep, type Lut3DData } from './types'
 import { rgbLuma } from './color-science'
 import { LOOK_TRANSFORMS } from './looks'
+import { SPOTLIGHT_TRANSFORMS } from './spotlight-looks'
 
 /** Choose a compact 2D tile grid (cols x rows) for any 3D LUT cube size N. */
 export function lutGridLayout(size: number): { cols: number; rows: number; width: number; height: number } {
@@ -261,6 +262,7 @@ function liftGammaGain(
 export const BUILTIN_LUT_TRANSFORMS: Record<string, (r: number, g: number, b: number) => [number, number, number]> = {
   none: (r, g, b) => [r, g, b],
   ...LOOK_TRANSFORMS,
+  ...SPOTLIGHT_TRANSFORMS,
 
   // Balanced studio AI Flash LUT: crisp shadow anchor, clean luminous upper midtones
   'ai-flash': (r, g, b) => {
