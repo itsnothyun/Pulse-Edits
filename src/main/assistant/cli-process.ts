@@ -1,3 +1,4 @@
+import type { AssistantCliProviderId } from '../../shared/assistant'
 import { execFile, spawn, type ChildProcess } from 'child_process'
 import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from 'fs'
 import { homedir, userInfo } from 'os'
@@ -126,7 +127,8 @@ function resolveWindowsShim(shim: string, pathEntries: string[]): ResolvedCli | 
 }
 
 /** Find a CLI on the login-shell PATH, then the process PATH, then well-known folders. */
-export async function resolveCli(name: 'claude' | 'codex'): Promise<ResolvedCli | null> {
+export async function resolveCli(provider: AssistantCliProviderId): Promise<ResolvedCli | null> {
+  const name = provider === 'antigravity' ? 'agy' : provider
   const shellPath = await loginShellPath()
   const entries = uniquePath([
     ...(shellPath ?? '').split(delimiter),

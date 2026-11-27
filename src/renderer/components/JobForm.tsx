@@ -192,7 +192,7 @@ export function JobForm({ onSubmit, onViewJob, blockedReason, submitting, classN
       </Panel>
 
       {/* Actions stay pinned to the bottom edge on a solid strip. */}
-      <div className="sticky bottom-0 z-10 -mb-3 flex items-center gap-3 bg-canvas pb-3 pt-2">
+      <div className="glass-dock sticky bottom-3 z-10 mt-4 flex items-center gap-3 rounded-full py-2 pl-3 pr-2.5">
         {back ? (
           <Button variant="ghost" icon={<ArrowLeft className="h-3.5 w-3.5" />} onClick={() => goTo(back.id)}>
             Back
@@ -240,7 +240,7 @@ function Stepper({ current, reachable, onSelect }: { current: WizardStep; reacha
                 aria-current={active ? 'step' : undefined}
                 className={cn(
                   'group flex min-w-0 items-center gap-2 rounded-full py-1 pl-1 pr-2.5 text-xs transition-colors duration-200',
-                  active ? 'bg-white/[0.08] font-medium text-ink' : enabled ? 'text-ink-muted hover:bg-white/[0.05] hover:text-ink' : 'text-ink-faint'
+                  active ? 'nav-lens font-medium text-ink' : enabled ? 'text-ink-muted hover:bg-white/[0.05] hover:text-ink' : 'text-ink-faint'
                 )}
               >
                 <span
@@ -717,7 +717,7 @@ function StartedPanel({ className, onViewJob }: { className?: string; onViewJob?
       <p className="mt-1 max-w-md text-xs text-ink-subtle">
         {started.queued
           ? `Up to ${MAX_PARALLEL_JOBS} jobs run at once. This one starts as soon as a slot frees up.`
-          : 'It keeps running while you queue more videos or use the rest of BridgeClip.'}
+          : 'It keeps running while you queue more videos or use the rest of Pulse Edit.'}
       </p>
       <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
         <Button variant="primary" icon={<Plus className="h-3.5 w-3.5" />} onClick={startAnother}>

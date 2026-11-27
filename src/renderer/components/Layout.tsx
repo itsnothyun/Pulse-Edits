@@ -8,20 +8,20 @@ interface LayoutProps {
 }
 
 /**
- * A flush sidebar sharing the solid backdrop with the page, which scrolls
- * beneath a solid 40px title-bar strip. The backdrop and title-bar strip are
- * window drag handles; everything interactive opts out.
+ * Pulse Explorer's seamless shell: title bar and sidebar are bare areas of one
+ * window sheet, and the page is the only card on it. No separators between
+ * them. The sheet is a drag handle; everything interactive opts out.
  */
 export function Layout({ children, currentPage, onNavigate }: LayoutProps): React.JSX.Element {
   return (
     <div className="app-backdrop drag relative flex h-screen w-screen overflow-hidden">
       <Sidebar currentPage={currentPage} onNavigate={onNavigate} />
-      <main className="relative min-w-0 flex-1">
-        <div id="page-scroll" className="no-drag h-full overflow-y-auto pt-10">
-          {children}
+      <main className="min-w-0 flex-1 pb-2 pr-2 pt-10">
+        <div className="content-card no-drag h-full overflow-hidden">
+          <div id="page-scroll" className="h-full overflow-y-auto pt-5">
+            {children}
+          </div>
         </div>
-        {/* Title-bar strip: drag handle, and the edge content scrolls under. Stops short of the scrollbar. */}
-        <div aria-hidden className="scroll-edge drag absolute left-0 right-3 top-0 z-30 h-10" />
       </main>
     </div>
   )

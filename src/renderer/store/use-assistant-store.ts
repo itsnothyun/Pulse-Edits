@@ -165,7 +165,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
     const state = get()
     const provider = chosenProvider(state)
     if (!provider) {
-      set({ error: 'Connect Claude, Codex or OpenRouter in Settings → Assistant first.' })
+      set({ error: 'Connect Claude, Codex, Antigravity or OpenRouter in Settings → Assistant first.' })
       return false
     }
     if (provider === 'openrouter' && !state.preferences.models.openrouter) {
