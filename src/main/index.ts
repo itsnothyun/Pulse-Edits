@@ -188,8 +188,25 @@ function createWindow(): void {
 
 protocol.registerSchemesAsPrivileged([
   // Chromium needs standard URL semantics to resume and seek media range requests.
-  { scheme: 'local-file', privileges: { standard: true, stream: true, supportFetchAPI: true } }
+  // corsEnabled: the photo editor reads pixels of local media (WebGL textures,
+  // video frame capture). Only the app's own origin is answered; see mediaCorsOrigin.
+  { scheme: 'local-file', privileges: { standard: true, stream: true, supportFetchAPI: true, corsEnabled: true } }
 ])
+
+/**
+ * The Access-Control-Allow-Origin value for a local-file request: the app's own
+ * renderer origin, echoed back, or null. Requests without an Origin header (plain
+ * <img>/<video> playback) are not CORS requests and need none.
+ */
+function mediaCorsOrigin(origin: string | null): string | null {
+  if (!origin) return null
+  if (origin === 'file://' || origin === 'null') return origin
+  const dev = is.dev ? process.env['ELECTRON_RENDERER_URL'] : undefined
+  if (dev) {
+    try { if (new URL(dev).origin === origin) return origin } catch { /* not a URL */ }
+  }
+  return null
+}
 
 app.whenReady().then(() => {
   cleanStaleWorkspaces()
@@ -234,6 +251,11 @@ app.whenReady().then(() => {
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff'
       })
+      const corsOrigin = mediaCorsOrigin(request.headers.get('origin'))
+      if (corsOrigin) {
+        headers.set('Access-Control-Allow-Origin', corsOrigin)
+        headers.set('Vary', 'Origin')
+      }
       let start = 0
       let end = media.size - 1
       let status = 200

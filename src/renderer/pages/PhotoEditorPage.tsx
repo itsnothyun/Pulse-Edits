@@ -45,6 +45,8 @@ function loadHtmlImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image()
     img.decoding = 'async'
+    // local-file: media is another origin; without CORS, WebGL refuses the pixels.
+    if (src.startsWith('local-file:')) img.crossOrigin = 'anonymous'
     img.onload = () => resolve(img)
     img.onerror = () => reject(new Error('Could not decode this image file.'))
     img.src = src
