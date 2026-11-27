@@ -396,6 +396,161 @@ def smart_crops(width: int, height: int, faces: list[Face], subject: np.ndarray 
     return {"basis": basis, "crops": crops}
 
 
+# ------------------------------------------------------------ auto-correct
+
+# Mirror of the editor's tone pass (src/renderer/lib/photo/webgl-engine.ts,
+# PASS3 steps 2-4), in display RGB 0..1, so suggestions land where intended.
+# Keep in sync with that shader.
+
+def _smoothstep(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
+    t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3 - 2 * t)
+
+
+def _luma(rgb: np.ndarray) -> np.ndarray:
+    return rgb[..., 0] * 0.2126 + rgb[..., 1] * 0.7152 + rgb[..., 2] * 0.0722
+
+
+def apply_tone(rgb: np.ndarray, exposure=0.0, temperature=0.0, tint=0.0, shadows=0.0, whites=0.0, blacks=0.0) -> np.ndarray:
+    """Slider values in -1..1 (UI / 100)."""
+    c = rgb
+    if abs(exposure) > 1e-3:
+        c = np.clip(c * 2 ** (exposure * 2), 0, 1)
+    if abs(temperature) > 1e-3 or abs(tint) > 1e-3:
+        wb = np.array([1 + temperature * 0.16 + tint * 0.07, 1 - tint * 0.12, 1 - temperature * 0.18 + tint * 0.07])
+        c = np.clip(c * wb, 0, 1)
+    if abs(shadows) > 1e-3 or abs(whites) > 1e-3 or abs(blacks) > 1e-3:
+        lum = _luma(c)[..., None]
+        delta = ((1 - _smoothstep(0.05, 0.55, lum)) * shadows * 0.32 + _smoothstep(0.72, 1.0, lum) * whites * 0.24
+                 + (1 - _smoothstep(0.0, 0.28, lum)) * blacks * 0.22)
+        c = np.clip(c + delta * (0.45 + 0.55 * c), 0, 1)
+    return c
+
+
+def _search(fn, lo: float, hi: float, steps: int = 24) -> float:
+    """Value in [lo, hi] minimising fn (coarse grid, then refine)."""
+    grid = np.linspace(lo, hi, steps)
+    best = grid[int(np.argmin([fn(v) for v in grid]))]
+    span = (hi - lo) / steps
+    fine = np.linspace(max(lo, best - span), min(hi, best + span), 12)
+    return float(fine[int(np.argmin([fn(v) for v in fine]))])
+
+
+# Faces are only corrected when clearly wrong: skin tones differ in brightness,
+# so a single face target would lighten dark skin and darken light skin.
+# Deep skin in good light sits around 0.25-0.35 luma; underexposed faces sit far lower.
+FACE_DARK = 0.22        # a face below this, in a dark photo or against a bright one, is underexposed
+FACE_LIFT_TARGET = 0.42
+FACE_HOT = 0.82         # a face above this (or clipping) is overexposed
+FACE_TARGET = 0.56      # backlit-lift target (face against a much brighter scene)
+SCENE_TARGET = 0.40     # geometric-mean luma for scenes without people
+WB_STRENGTH = 0.7       # correct most of a cast; keep a little of the ambient mood
+MAX_WB = 0.6
+
+
+def auto_adjust(image: np.ndarray, faces: list[Face], skin: np.ndarray) -> dict:
+    """Slider suggestions (-100..100) that correct the photo before any look.
+
+    Neutral white balance from near-grey, non-skin pixels; exposure from the
+    faces (or the scene); a shadow lift instead of exposure for backlit faces;
+    black/white points from the histogram. Never clips more highlights.
+    """
+    rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+    step = max(1, int(math.sqrt(rgb.shape[0] * rgb.shape[1] / 160_000)))
+    rgb, skin_s = rgb[::step, ::step], skin[::step, ::step]
+
+    # White balance: grey world over near-neutral, mid-tone, non-skin pixels.
+    lab = cv2.cvtColor((rgb * 255).astype(np.uint8), cv2.COLOR_RGB2LAB).astype(np.float32)
+    chroma = np.hypot(lab[..., 1] - 128, lab[..., 2] - 128)
+    lum = _luma(rgb)
+    # Illuminant from bright near-neutral surfaces (white walls, snow, shirts):
+    # they reflect the light colour far more faithfully than a whole-image grey
+    # world, which brown hair, foliage or water easily fools.
+    unclipped = rgb.max(axis=-1) < 0.985
+    usable = unclipped & (lum > 0.15) & (skin_s < 0.2)
+    neutral = usable & (chroma < 12)
+    temperature = tint = 0.0
+    sample, confidence = None, 0.0
+    if neutral.mean() > 0.005:
+        sample = neutral & (lum >= np.percentile(lum[neutral], 80))
+        confidence = min(1.0, float(neutral.mean()) / 0.04)
+    elif usable.mean() > 0.02:
+        # Strong cast: whites are no longer grey. White-patch on the brightest
+        # moderately coloured surfaces, trusted less.
+        patch = usable & (chroma < 35)
+        if patch.mean() > 0.005:
+            sample = patch & (lum >= np.percentile(lum[patch], 90))
+            confidence = 0.75
+    if sample is not None and sample.sum() >= 20:
+        r, g, b = (float(np.median(rgb[..., k][sample])) for k in range(3))
+        # Solve r*(1+.16T+.07t) = g*(1-.12t) = b*(1-.18T+.07t) for T, t.
+        a = np.array([[0.16 * r, 0.07 * r + 0.12 * g], [-0.18 * b, 0.07 * b + 0.12 * g]])
+        try:
+            temperature, tint = (float(v) for v in np.linalg.solve(a, np.array([g - r, g - b])))
+        except np.linalg.LinAlgError:
+            temperature = tint = 0.0
+        temperature = float(np.clip(temperature * WB_STRENGTH * confidence, -MAX_WB, MAX_WB))
+        tint = float(np.clip(tint * WB_STRENGTH * confidence, -MAX_WB, MAX_WB))
+    balanced = apply_tone(rgb, temperature=temperature, tint=tint)
+    lum = _luma(balanced)
+    p995 = float(np.percentile(lum, 99.5))
+    clipped0 = float((balanced >= 0.995).any(axis=-1).mean())
+
+    def clipped(c: np.ndarray) -> float:
+        return float((c >= 0.995).any(axis=-1).mean())
+
+    # Exposure, with a cap: never more than +0.5% newly clipped pixels.
+    face_px = skin_s > 0.5
+    exposure = shadows = 0.0
+    basis = 'faces' if faces and face_px.sum() > 50 else 'scene'
+    if basis == 'faces':
+        face_lum = float(np.median(lum[face_px]))
+        scene = float(np.exp(np.mean(np.log(lum + 1e-3))))
+        face_clip = float((balanced[face_px] >= 0.985).any(axis=-1).mean())
+        backlit = face_lum < FACE_DARK and float(np.percentile(lum, 75)) > face_lum + 0.3
+        if backlit:
+            shadows = _search(lambda s: abs(float(np.median(_luma(apply_tone(balanced, shadows=s))[face_px])) - FACE_LIFT_TARGET), 0.0, 0.9)
+        elif face_lum < FACE_DARK and scene < 0.3 or face_lum > FACE_HOT or face_clip > 0.03:
+            target = FACE_LIFT_TARGET if face_lum < FACE_DARK else 0.72
+
+            def miss(e: float) -> float:
+                out = apply_tone(balanced, exposure=e)
+                penalty = max(0.0, clipped(out) - clipped0 - 0.005) * 40
+                return abs(float(np.median(_luma(out)[face_px])) - target) + penalty
+            exposure = _search(miss, -0.5, 0.5)
+        elif float(np.median(lum)) < 0.16:
+            basis = 'scene'  # the whole photo is dark; judge it as a scene, not by skin tone
+    # Median, not mean: large black areas (a helmet, a dark table) are not underexposure.
+    if basis == 'scene' and exposure == 0.0 and shadows == 0.0 and not 0.2 <= float(np.median(lum)) <= 0.62:
+        def miss(e: float) -> float:
+            out = apply_tone(balanced, exposure=e)
+            gmean = float(np.exp(np.mean(np.log(_luma(out) + 1e-3))))
+            penalty = max(0.0, clipped(out) - clipped0 - 0.005) * 40
+            return abs(gmean - SCENE_TARGET) + penalty
+        exposure = _search(miss, -0.5, 0.5)
+    exposed = apply_tone(balanced, exposure=exposure, shadows=shadows)
+    lum = _luma(exposed)
+
+    # Black and white points: a washed-out floor comes down, a dull top goes up.
+    blacks = whites = 0.0
+    p005, p995 = float(np.percentile(lum, 0.5)), float(np.percentile(lum, 99.5))
+    if p005 > 0.09 and shadows == 0.0:
+        blacks = _search(lambda v: abs(float(np.percentile(_luma(apply_tone(exposed, blacks=v)), 0.5)) - 0.05), -0.6, 0.0)
+    if p995 < 0.85:
+        whites = _search(lambda v: abs(float(np.percentile(_luma(apply_tone(exposed, whites=v)), 99.5)) - 0.92), 0.0, 0.5)
+
+    def ui(v: float) -> int:
+        return int(round(float(np.clip(v, -1, 1)) * 100))
+    out = {"basis": basis, "exposure": ui(exposure), "temperature": ui(temperature), "tint": ui(tint),
+           "shadows": ui(shadows), "blacks": ui(blacks), "whites": ui(whites)}
+    # Plain-language summary of what actually changes (values of 3 or less are imperceptible).
+    words = [(out["exposure"], "brighter", "darker"), (out["temperature"], "warmer", "cooler"),
+             (out["tint"], "less green", "less magenta"), (out["shadows"], "lift backlit faces", ""),
+             (out["blacks"], "", "deeper blacks"), (out["whites"], "brighter whites", "")]
+    out["notes"] = [up if v > 0 else down for v, up, down in words if abs(v) > 3 and (up if v > 0 else down)]
+    return out
+
+
 # ------------------------------------------------------------------ analysis
 
 @dataclass
@@ -406,6 +561,7 @@ class PhotoAnalysis:
     skin: np.ndarray            # float32 0..1
     subject: np.ndarray | None  # float32 0..1
     skin_model: str             # "faces" or "generic"
+    auto: dict | None = None    # auto-correct slider suggestions
 
     def summary(self) -> dict:
         w, h = self.width, self.height
@@ -420,7 +576,8 @@ class PhotoAnalysis:
             })
         return {"width": w, "height": h, "faces": faces, "skin_model": self.skin_model,
                 "has_subject": self.subject is not None,
-                "smart_crops": smart_crops(w, h, self.faces, self.subject)}
+                "smart_crops": smart_crops(w, h, self.faces, self.subject),
+                **({"auto_adjust": self.auto} if self.auto is not None else {})}
 
 
 def analyze_image(image: np.ndarray, detector=None) -> PhotoAnalysis:
@@ -441,7 +598,9 @@ def analyze_image(image: np.ndarray, detector=None) -> PhotoAnalysis:
     # blur then keeps the renderer's skin effects from showing a hard edge.
     skin8 = cv2.medianBlur(np.round(np.clip(skin, 0, 1) * 255).astype(np.uint8), 5)
     skin = cv2.GaussianBlur(skin8.astype(np.float32) / 255.0, (0, 0), max(0.8, face_size / 90))
-    return PhotoAnalysis(w, h, faces, skin.astype(np.float32), subject, "faces" if models else "generic")
+    analysis = PhotoAnalysis(w, h, faces, skin.astype(np.float32), subject, "faces" if models else "generic")
+    analysis.auto = auto_adjust(image, faces, analysis.skin)
+    return analysis
 
 
 def write_mask(path: str, mask: np.ndarray) -> None:

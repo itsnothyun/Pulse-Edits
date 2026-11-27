@@ -7,6 +7,8 @@ import { Segmented } from '../ui/Segmented'
 import { TextInput } from '../ui/Field'
 import { Callout } from '../ui/Callout'
 import { PhotoSlider } from './PhotoSlider'
+import { exportFrames, type ExportFrame } from '../../lib/photo/export-frames'
+import { usePhotoAnalysisStore } from '../../store/use-photo-analysis-store'
 
 interface PhotoExportDialogProps {
   defaultName: string
@@ -30,6 +32,10 @@ export function PhotoExportDialog({
   const [format, setFormat] = useState<ExportOptions['format']>('image/jpeg')
   const [quality, setQuality] = useState(94)
   const [fileName, setFileName] = useState(defaultName)
+  const [frame, setFrame] = useState<ExportFrame>('original')
+  const smartCrops = usePhotoAnalysisStore((s) => s.analysis?.smartCrops ?? null)
+  const plans = exportFrames(width, height, smartCrops)
+  const plan = plans.find((p) => p.frame === frame) ?? plans[0]
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -53,7 +59,7 @@ export function PhotoExportDialog({
             Export Full-Resolution Photo
           </h2>
           <p className="mt-0.5 font-mono text-2xs tabular text-ink-subtle">
-            Native output · {width} × {height} px
+            Native output · {plan.width} × {plan.height} px
           </p>
         </div>
         <Button
@@ -69,6 +75,23 @@ export function PhotoExportDialog({
 
       <div className="space-y-4 px-5 py-4">
         {error && <Callout tone="danger">{error}</Callout>}
+
+        <div className="space-y-1.5">
+          <p className="text-xs font-medium text-ink-muted">Frame</p>
+          <Segmented<ExportFrame>
+            label="Export frame"
+            size="sm"
+            value={frame}
+            onChange={setFrame}
+            options={plans.map((p) => ({ value: p.frame, label: p.frame === 'original' ? 'Original' : p.frame }))}
+          />
+          <p className="text-2xs text-ink-subtle" data-testid="photo-export-frame-hint">
+            {plan.frame === 'original'
+              ? 'The whole photo.'
+              : `${plan.label}, framed around ${smartCrops?.basis === 'faces' ? 'the faces' : smartCrops?.basis === 'subject' ? 'the subject' : 'the centre'}.`}
+            {!plan.allFacesInside && ' Not everyone fits in this shape.'}
+          </p>
+        </div>
 
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-ink-muted">Format</p>
@@ -121,7 +144,8 @@ export function PhotoExportDialog({
             void onExport({
               format,
               quality: quality / 100,
-              fileName: fileName.trim() || defaultName
+              fileName: `${fileName.trim() || defaultName}${plan.suffix}`,
+              ...(plan.box ? { crop: plan.box } : {})
             })
           }
         >

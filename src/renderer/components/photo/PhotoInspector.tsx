@@ -9,12 +9,14 @@ import {
   Server,
   Sparkles,
   Trash2,
-  Zap
+  Zap,
+  Wand2
 } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { PHOTO_PRESETS, type PhotoPresetDefinition } from '../../lib/photo/presets'
 import type { PhotoPresetCategory } from '../../lib/photo/types'
 import { usePhotoEditorStore } from '../../store/use-photo-editor-store'
+import { usePhotoAnalysisStore } from '../../store/use-photo-analysis-store'
 import { Button } from '../ui/Button'
 import { Segmented } from '../ui/Segmented'
 import { Switch } from '../ui/Switch'
@@ -75,6 +77,8 @@ export function PhotoInspector({
   const saveCustomPreset = usePhotoEditorStore((s) => s.saveCustomPreset)
   const deleteCustomPreset = usePhotoEditorStore((s) => s.deleteCustomPreset)
   const resetSection = usePhotoEditorStore((s) => s.resetSection)
+  const autoAdjust = usePhotoAnalysisStore((s) => s.analysis?.autoAdjust ?? null)
+  const [autoNote, setAutoNote] = useState<string | null>(null)
   // "Original" means the unedited photo: clear every section, keep the flash anchor (undoable).
   const resetAll = usePhotoEditorStore((s) => s.resetAll)
   const setRelightConfig = usePhotoEditorStore((s) => s.setRelightConfig)
@@ -715,6 +719,24 @@ export function PhotoInspector({
                 onClick={() => resetSection('adjustments')}
                 icon={<RotateCcw className="h-3.5 w-3.5" />}
               />
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<Wand2 className="h-3.5 w-3.5" />}
+                disabled={!hasImage || !autoAdjust}
+                tooltip={autoAdjust ? 'Correct exposure and white balance before applying a look. Analysed on this computer.' : 'Available once the photo has been analysed'}
+                onClick={() => {
+                  if (!autoAdjust) return
+                  const { exposure, temperature, tint, shadows, blacks, whites } = autoAdjust
+                  updateAdjustments({ exposure, temperature, tint, shadows, blacks, whites }, true)
+                  setAutoNote(autoAdjust.notes.length ? `Auto: ${autoAdjust.notes.join(', ')}` : 'Auto: this photo already looks balanced')
+                }}
+              >
+                Auto
+              </Button>
+              {autoNote && <span className="truncate text-2xs text-ink-subtle" data-testid="photo-auto-note">{autoNote}</span>}
             </div>
 
             <section className="space-y-2.5">

@@ -136,3 +136,46 @@ test('a 48 MP photo exports at its native size (past the WebGL canvas cap)', { t
   assert.deepEqual(jpegSize(fs.readFileSync(exported)), { width: 6000, height: 8000 })
   assert.deepEqual(errors, [])
 })
+
+test('Auto corrects a dark, warm photo and a 9:16 export has the story shape', { timeout: 240000 }, async (t) => {
+  const tools = editorTools(t, { python: true })
+  if (!tools) return
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bridgeclip-photo-auto-e2e-'))
+  const userDataDir = path.join(root, 'user-data')
+  fs.mkdirSync(userDataDir, { recursive: true })
+  fs.writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify({ version: 6, outputDirectory: path.join(userDataDir, 'BridgeClip'), pythonPath: tools.python, openrouterApiKey: '', zernioApiKey: '' }))
+  // Underexposed and warm: a dim grey room under tungsten light, with a white card.
+  const photo = path.join(root, 'dim.jpg'), exported = path.join(root, 'dim-export-9x16.jpg')
+  execFileSync(tools.ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x3A2E22:s=1600x1200,drawbox=x=200:y=200:w=400:h=300:color=0xC8A47C:t=fill',
+    '-frames:v', '1', '-q:v', '2', photo])
+  const { app, page, errors } = await launch(t, userDataDir, root, tools)
+
+  await page.getByRole('button', { name: 'Photo', exact: true }).click()
+  await app.evaluate(({ dialog }, [open, save]) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [open] })
+    dialog.showSaveDialog = async (_w, options) => ({ canceled: false, filePath: save, requested: options.defaultPath })
+  }, [photo, exported])
+  await page.getByRole('button', { name: 'Open Photo' }).first().click()
+  await page.waitForFunction(() => { const s = document.querySelector('[data-testid="photo-face-status"]')?.dataset.state; return s && s !== 'running' })
+
+  await page.getByRole('tab', { name: 'Adjust', exact: true }).click()
+  await page.getByRole('button', { name: 'Auto', exact: true }).click()
+  const note = await page.getByTestId('photo-auto-note').textContent()
+  assert.match(note, /brighter/)
+  assert.match(note, /cooler/)
+  assert.ok(Number(await page.getByLabel('Exposure', { exact: true }).inputValue()) > 10)
+  assert.ok(Number(await page.getByLabel('Temperature', { exact: true }).inputValue()) < -5)
+  // One undo step reverts Auto.
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  assert.equal(Number(await page.getByLabel('Exposure', { exact: true }).inputValue()), 0)
+
+  await page.getByRole('button', { name: 'Export', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('radio', { name: '9:16' }).click()
+  await dialog.getByText('675 × 1200 px').waitFor()
+  await dialog.getByRole('radio', { name: /JPEG/ }).click()
+  await dialog.getByRole('button', { name: /Export|Save|Download/ }).last().click()
+  await dialog.waitFor({ state: 'hidden', timeout: 120000 })
+  assert.deepEqual(jpegSize(fs.readFileSync(exported)), { width: 675, height: 1200 })
+  assert.deepEqual(errors, [])
+})

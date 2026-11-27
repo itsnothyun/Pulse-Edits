@@ -124,6 +124,8 @@ export interface ExportOptions {
   format: 'image/png' | 'image/jpeg' | 'image/webp'
   quality: number // 0.5 to 1.0
   fileName: string
+  /** Normalized [x, y, w, h] crop of the photo (social formats); whole photo when absent. */
+  crop?: [number, number, number, number]
 }
 
 export const DEFAULT_FLASH_SETTINGS: FlashSettings = {
