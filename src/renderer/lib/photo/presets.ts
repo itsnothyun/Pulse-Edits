@@ -6,6 +6,7 @@ import {
   type PhotoPresetCategory,
   type ToneAdjustments
 } from './types'
+import { LOOK_PRESETS } from './look-presets'
 
 export interface PhotoPresetDefinition {
   id: string
@@ -365,7 +366,8 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
       clarity: 12,
       vignette: 18
     }
-  }
+  },
+  ...LOOK_PRESETS
 ] as const
 
 export function getPresetById(id: string): PhotoPresetDefinition | undefined {

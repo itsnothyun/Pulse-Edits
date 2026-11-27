@@ -1,4 +1,4 @@
-export type PhotoPresetCategory = 'flash' | 'editorial' | 'custom'
+export type PhotoPresetCategory = 'flash' | 'editorial' | 'looks' | 'custom'
 
 export type RelightEngineMode = 'local-gpu' | 'external-api'
 
