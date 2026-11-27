@@ -14,13 +14,16 @@ interface SegmentedProps<T extends string> {
   options: SegmentedOption<T>[]
   onChange: (value: T) => void
   size?: 'sm' | 'md'
+  role?: 'radiogroup' | 'tablist'
+  /** In tablist mode, links tabs to `${idPrefix}-panel` via `id` and `aria-controls`. */
+  idPrefix?: string
   className?: string
 }
 
 /** Arrow keys, Home and End move between the radios of a group (roving tab stop). */
 export function onRadioKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>): void {
   const radios = Array.from(
-    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)') ?? []
+    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled), [role="tab"]:not(:disabled)') ?? []
   )
   const current = radios.indexOf(event.currentTarget)
   if (current < 0) return
@@ -36,14 +39,24 @@ export function onRadioKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>): vo
 }
 
 /** Single choice in a glass track; the chosen segment is a raised glass pill. */
-export function Segmented<T extends string>({ label, value, options, onChange, size = 'md', className }: SegmentedProps<T>): React.JSX.Element {
+export function Segmented<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  size = 'md',
+  role = 'radiogroup',
+  idPrefix,
+  className
+}: SegmentedProps<T>): React.JSX.Element {
+  const asTabs = role === 'tablist'
   return (
     <div
       className={cn(
         'inline-flex items-center gap-0.5 rounded-full bg-black/25 p-[3px] shadow-[inset_0_1px_2px_rgb(0_0_0/0.35),inset_0_0_0_1px_rgb(255_255_255/0.07)]',
         className
       )}
-      role="radiogroup"
+      role={role}
       aria-label={label}
     >
       {options.map((option) => {
@@ -51,9 +64,12 @@ export function Segmented<T extends string>({ label, value, options, onChange, s
         return (
           <button
             key={option.value}
+            id={asTabs && idPrefix ? `${idPrefix}-tab-${option.value}` : undefined}
             type="button"
-            role="radio"
-            aria-checked={selected}
+            role={asTabs ? 'tab' : 'radio'}
+            aria-checked={asTabs ? undefined : selected}
+            aria-selected={asTabs ? selected : undefined}
+            aria-controls={asTabs && idPrefix ? `${idPrefix}-panel` : undefined}
             tabIndex={selected ? 0 : -1}
             disabled={Boolean(option.disabled)}
             title={option.disabled}

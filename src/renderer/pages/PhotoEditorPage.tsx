@@ -28,6 +28,8 @@ import { parseCubeLut } from '../lib/photo/lut'
 import { PHOTO_PRESETS } from '../lib/photo/presets'
 import { parsePhotoEditRecipe, serializePhotoEditRecipe } from '../lib/photo/recipe'
 import { runRelightPass } from '../lib/photo/relight-provider'
+import { transferLight } from '../lib/photo/light-transfer'
+import { AI_RELIGHT_PRESETS, AI_RELIGHT_UPLOAD_LONG_SIDE, type AiRelightPresetId } from '../../shared/photo-ai-relight'
 import { clamp, DEFAULT_FLASH_SETTINGS, type ExportOptions, type SubjectAnalysisResult } from '../lib/photo/types'
 import { StillsEngine } from '../lib/photo/webgl-engine'
 import { usePhotoEditorStore } from '../store/use-photo-editor-store'
@@ -103,6 +105,8 @@ export function PhotoEditorPage(): React.JSX.Element {
   // Async flash analysis & export state
   const [analyzingFlash, setAnalyzingFlash] = useState(false)
   const [relightStatus, setRelightStatus] = useState<string | null>(null)
+  // AI relight (OpenRouter): busy, whether its light is on the photo, and its status line.
+  const [aiRelight, setAiRelight] = useState<{ busy: boolean; active: boolean; status: string | null }>({ busy: false, active: false, status: null })
   // Local face analysis: replaces the colour-only subject estimate with a real matte.
   const [faceStatus, setFaceStatus] = useState<{ state: 'running' | 'faces' | 'none' | 'unavailable'; text: string } | null>(null)
   const loadTokenRef = useRef(0)
@@ -243,6 +247,7 @@ export function PhotoEditorPage(): React.JSX.Element {
     async (src: string, name: string): Promise<void> => {
       setEngineError(null)
       setRelightStatus(null)
+      setAiRelight({ busy: false, active: false, status: null })
       try {
         const img = await loadHtmlImage(src)
         const engine = ensureEngine()
@@ -547,6 +552,7 @@ export function PhotoEditorPage(): React.JSX.Element {
         engine.setNeuralRelitImage(relitImg)
       } else {
         engine.setNeuralRelitImage(null)
+        setAiRelight((current) => ({ ...current, active: false, status: null }))
       }
 
       updateFlash(
@@ -563,6 +569,58 @@ export function PhotoEditorPage(): React.JSX.Element {
     } finally {
       setAnalyzingFlash(false)
     }
+  }
+
+  /** Relight with an OpenRouter image model, then keep our detail and take only its light. */
+  const handleAiRelight = async (preset: AiRelightPresetId, model: string, note: string): Promise<void> => {
+    const img = sourceImgRef.current
+    const engine = engineRef.current
+    if (!img || !engine || !photo) return
+    const token = loadTokenRef.current
+    const label = AI_RELIGHT_PRESETS.find((p) => p.id === preset)?.label ?? 'AI'
+    setAiRelight((current) => ({ ...current, busy: true, status: `Sending the photo to ${model}…` }))
+    try {
+      const scale = Math.min(1, AI_RELIGHT_UPLOAD_LONG_SIDE / Math.max(img.naturalWidth, img.naturalHeight))
+      const upload = document.createElement('canvas')
+      upload.width = Math.max(16, Math.round(img.naturalWidth * scale))
+      upload.height = Math.max(16, Math.round(img.naturalHeight * scale))
+      const uctx = upload.getContext('2d')
+      if (!uctx) throw new Error('Canvas 2D unavailable')
+      uctx.imageSmoothingQuality = 'high'
+      uctx.drawImage(img, 0, 0, upload.width, upload.height)
+      const blob = await new Promise<Blob | null>((resolve) => upload.toBlob(resolve, 'image/jpeg', 0.92))
+      if (!blob) throw new Error('Could not encode the photo')
+      const result = await getApi().photoAnalysis.aiRelight({
+        image: new Uint8Array(await blob.arrayBuffer()), width: upload.width, height: upload.height, model, preset, note
+      })
+      if (token !== loadTokenRef.current) return
+      if (!result.ok) {
+        setAiRelight((current) => ({ ...current, busy: false, status: result.error }))
+        return
+      }
+      setAiRelight((current) => ({ ...current, status: 'Applying the new light to your full-resolution photo…' }))
+      const relit = await createImageBitmap(new Blob([result.image as Uint8Array<ArrayBuffer>], { type: result.mediaType }))
+      try {
+        const lit = await transferLight(img, img.naturalWidth, img.naturalHeight, relit, relit.width, relit.height, photo.width, photo.height)
+        if (token !== loadTokenRef.current) return
+        engine.setNeuralRelitImage(lit)
+      } finally {
+        relit.close()
+      }
+      updateFlash({ enabled: true, intensity: editState.flash.enabled ? editState.flash.intensity : 85 }, true)
+      const cost = result.cost !== null ? ` · $${result.cost.toFixed(3)}` : ''
+      setAiRelight({ busy: false, active: true, status: `${label} light applied${cost}. Blend it with Flash intensity.` })
+      renderFrame()
+    } catch (error) {
+      if (token !== loadTokenRef.current) return
+      setAiRelight((current) => ({ ...current, busy: false, status: errorMessage(error, 'AI relight failed.') }))
+    }
+  }
+
+  const handleRemoveAiRelight = (): void => {
+    engineRef.current?.setNeuralRelitImage(null)
+    setAiRelight({ busy: false, active: false, status: null })
+    renderFrame()
   }
 
   const handleClearMask = (): void => {
@@ -995,6 +1053,7 @@ export function PhotoEditorPage(): React.JSX.Element {
               handleClearMask()
               engineRef.current?.setNeuralRelitImage(null)
               setRelightStatus(null)
+              setAiRelight({ busy: false, active: false, status: null })
             }}
           >
             <span className="photo-tb-label">Reset</span>
@@ -1276,6 +1335,14 @@ export function PhotoEditorPage(): React.JSX.Element {
           thumbnails={thumbnails}
           analyzingFlash={analyzingFlash}
           relightStatus={relightStatus}
+          aiRelight={{
+            hasImage: Boolean(photo),
+            busy: aiRelight.busy,
+            active: aiRelight.active,
+            status: aiRelight.status,
+            onRun: (preset, model, note) => void handleAiRelight(preset, model, note),
+            onRemove: handleRemoveAiRelight
+          }}
           pickingFocus={pickingFocus}
           onTogglePickFocus={() => setPickingFocus((v) => !v)}
           onResetFocus={() => {

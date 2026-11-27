@@ -389,6 +389,140 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
       vignette: 18
     }
   },
+  // ─── Archived LUT Category ──────────────────────────────────────────────
+  {
+    id: 'extracted-flash',
+    name: 'Studio Tint',
+    subtitle: 'Flash cube',
+    category: 'flash',
+    description: 'Archived direct-flash colour response: cool shadow separation, clean highlight bloom and crisp micro-contrast.',
+    lutId: 'extracted-flash',
+    lutIntensity: 70,
+    flash: {
+      enabled: true,
+      intensity: 72,
+      contourDepth: 62,
+      ambientRetention: 80,
+      edgeHarmonize: 66,
+      warmth: -4,
+      catchlights: 22
+    },
+    skin: {
+      deYellow: 26,
+      porcelainTone: 6,
+      highlightRollOff: 42,
+      skinProtection: 82,
+      skinClarity: 14,
+      skinSmoothing: 18,
+      underEyeLift: 14
+    },
+    adjustments: {
+      contrast: 12,
+      shadows: -8,
+      clarity: 16,
+      grain: 12
+    }
+  },
+  {
+    id: 'extracted-shadow',
+    name: 'Shadow Veil',
+    subtitle: 'Cool lowlights',
+    category: 'flash',
+    description: 'Archived shadow-light cube: teal-cool lowlights with lifted deep tones and guarded skin warmth.',
+    lutId: 'extracted-shadow',
+    lutIntensity: 56,
+    flash: {
+      enabled: true,
+      intensity: 64,
+      contourDepth: 58,
+      ambientRetention: 84,
+      edgeHarmonize: 72,
+      warmth: 6,
+      catchlights: 18
+    },
+    skin: {
+      deYellow: 20,
+      porcelainTone: 8,
+      highlightRollOff: 34,
+      skinProtection: 86,
+      skinClarity: 12,
+      skinSmoothing: 20,
+      underEyeLift: 12
+    },
+    adjustments: {
+      contrast: 10,
+      blacks: 12,
+      shadows: 10
+    }
+  },
+  {
+    id: 'extracted-highlight',
+    name: 'Highlight Glow',
+    subtitle: 'Clean highlights',
+    category: 'flash',
+    description: 'Archived highlight-light cube: luminous high-end roll-off with warm-neutral midtones and soft specular control.',
+    lutId: 'extracted-highlight',
+    lutIntensity: 62,
+    flash: {
+      enabled: true,
+      intensity: 68,
+      contourDepth: 54,
+      ambientRetention: 82,
+      edgeHarmonize: 70,
+      warmth: 10,
+      catchlights: 26
+    },
+    skin: {
+      deYellow: 28,
+      porcelainTone: 12,
+      highlightRollOff: 48,
+      skinProtection: 84,
+      skinClarity: 14,
+      skinSmoothing: 18,
+      underEyeLift: 16
+    },
+    adjustments: {
+      exposure: 4,
+      highlights: -12,
+      halation: 16
+    }
+  },
+  {
+    id: 'extracted-mono',
+    name: 'Ink Mono',
+    subtitle: 'Archived monochrome',
+    category: 'editorial',
+    description: 'Archived black-and-white cube with deep, smooth tonal separation and protected skin texture.',
+    lutId: 'extracted-mono',
+    lutIntensity: 88,
+    flash: { enabled: false },
+    skin: {
+      highlightRollOff: 24,
+      skinProtection: 78,
+      skinClarity: 12
+    },
+    adjustments: {
+      contrast: 14,
+      blacks: -8,
+      grain: 14
+    }
+  },
+  {
+    id: 'extracted-invert',
+    name: 'Chromatic Flip',
+    subtitle: 'Inverted colour',
+    category: 'editorial',
+    description: 'Archived inversion cube that swaps luminance polarity for experimental colour studies.',
+    lutId: 'extracted-invert',
+    lutIntensity: 100,
+    flash: { enabled: false },
+    skin: {
+      skinProtection: 0
+    },
+    adjustments: {
+      contrast: 8
+    }
+  },
   ...SPOTLIGHT_PRESETS,
   ...LOOK_PRESETS
 ] as const

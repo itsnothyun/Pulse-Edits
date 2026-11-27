@@ -73,6 +73,8 @@ export interface CollageTemplate {
   decor?: CollageDecor[]
   /** Film grain over the whole canvas, 0..1. */
   grain?: number
+  /** Plain edge-to-edge layouts, listed first. */
+  simple?: boolean
 }
 
 /** Slide size in pixels per format (Instagram's recommended sizes, at 1440 wide). */
@@ -96,7 +98,38 @@ function frame(x: number, y: number, w: number, aspect: number, slideAspect: num
 const POST = 1440 / 1800
 const STORY = 1440 / 2560
 
+/** Edge-to-edge rows (stack) or columns, no gaps. */
+function strips(n: number, direction: 'rows' | 'columns'): CollageCell[] {
+  return Array.from({ length: n }, (_, i) => direction === 'rows'
+    ? { x: 0, y: i / n, w: 1, h: 1 / n, photo: i }
+    : { x: i / n, y: 0, w: 1 / n, h: 1, photo: i })
+}
+
+/** Edge-to-edge grid, filled row by row, no gaps. */
+function grid(cols: number, rows: number): CollageCell[] {
+  return Array.from({ length: cols * rows }, (_, i) => ({ x: (i % cols) / cols, y: Math.floor(i / cols) / rows, w: 1 / cols, h: 1 / rows, photo: i }))
+}
+
+function simple(id: string, name: string, description: string, format: CollageFormat, cells: CollageCell[]): CollageTemplate {
+  return { id, name, description, format, slides: 1, background: BLACK, photos: cells.length, cells, texts: [], simple: true }
+}
+
+const SIMPLE_TEMPLATES: CollageTemplate[] = [
+  simple('stack-2', 'Stack 2', 'Two photos stacked edge to edge.', 'post', strips(2, 'rows')),
+  simple('stack-3', 'Stack 3', 'Three photos stacked edge to edge.', 'post', strips(3, 'rows')),
+  simple('stack-4', 'Stack 4', 'Four photos stacked edge to edge.', 'post', strips(4, 'rows')),
+  simple('side-by-side', 'Side by Side', 'Two photos side by side, no gap.', 'square', strips(2, 'columns')),
+  simple('columns-3', 'Three Columns', 'Three tall photos side by side, no gap.', 'post', strips(3, 'columns')),
+  simple('grid-4', 'Grid 4', 'Four photos in a 2 × 2 grid, no gaps.', 'square', grid(2, 2)),
+  simple('one-plus-two', 'One + Two', 'One large photo on top, two below, no gaps.', 'post', [
+    { x: 0, y: 0, w: 1, h: 0.6, photo: 0 }, { x: 0, y: 0.6, w: 0.5, h: 0.4, photo: 1 }, { x: 0.5, y: 0.6, w: 0.5, h: 0.4, photo: 2 }
+  ]),
+  simple('grid-6', 'Grid 6', 'Six photos in a 2 × 3 grid, no gaps.', 'post', grid(2, 3)),
+  simple('story-stack-3', 'Story Stack', 'Three photos stacked edge to edge on a story.', 'story', strips(3, 'rows'))
+]
+
 export const COLLAGE_TEMPLATES: readonly CollageTemplate[] = [
+  ...SIMPLE_TEMPLATES,
   {
     id: 'widescreen-trio',
     name: 'Widescreen Trio',
