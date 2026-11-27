@@ -1,0 +1,389 @@
+"""Face-aware masks for the photo editor.
+
+The renderer's WebGL pipeline relights, grades and smooths skin in real time,
+but it only sees colours. This pass runs once per image, locally (no network),
+and gives it what colour alone cannot: where the faces are, a skin model fitted
+to those faces, and a soft subject matte. Meitu splits Flash the same way: a
+one-off analysis, then an instant intensity slider.
+
+- Faces: the bundled YuNet detector with five landmarks per face.
+- Skin: a Gaussian in CrCb fitted to each face's own cheeks and forehead, so it
+  follows the actual skin tone and lighting instead of one fixed range. Without
+  faces it falls back to the usual YCrCb skin range.
+- Subject: GrabCut seeded from head and torso templates around each face, then
+  a guided filter so hair and shoulders get soft edges instead of a cut-out.
+
+Masks are 8-bit images at the analysis size (longest side <= MAX_SIDE); the
+renderer scales them to the image with linear filtering.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+from dataclasses import dataclass
+
+import numpy as np
+
+try:
+    import cv2
+except ImportError:  # pragma: no cover - the bridge reports engine_unavailable
+    cv2 = None
+
+MAX_SIDE = 1024
+GRABCUT_SIDE = 420
+MAX_PIXELS = 60_000_000
+FACE_SCORE_THRESHOLD = 0.6
+# Same rule as smart framing: a confident face silences weak competitors.
+STRONG_FACE_SCORE = 0.90
+COMPETING_FACE_SCORE = 0.85
+MIN_FACE_FRACTION = 0.025
+MAX_FACES = 8
+MIN_SKIN_SAMPLES = 60
+
+LANDMARK_NAMES = ("right_eye", "left_eye", "nose", "mouth_right", "mouth_left")
+
+
+class PhotoAnalysisError(Exception):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.photo_code = code
+
+
+@dataclass
+class Face:
+    x: float
+    y: float
+    w: float
+    h: float
+    score: float
+    landmarks: np.ndarray  # (5, 2) pixel coordinates in analysis space
+
+    @property
+    def center(self) -> tuple[float, float]:
+        return self.x + self.w / 2, self.y + self.h / 2
+
+    @property
+    def roll_degrees(self) -> float:
+        """Head roll from the eye line; positive turns clockwise on screen."""
+        (rx, ry), (lx, ly) = self.landmarks[0], self.landmarks[1]
+        return math.degrees(math.atan2(ly - ry, lx - rx))
+
+    @property
+    def eye_distance(self) -> float:
+        return float(np.linalg.norm(self.landmarks[1] - self.landmarks[0]))
+
+
+def _model_path() -> str:
+    return os.path.abspath(os.path.join(
+        os.path.dirname(__file__), "..", "..", "assets", "models", "face_detection_yunet_2023mar.onnx",
+    ))
+
+
+def load_image(path: str) -> np.ndarray:
+    """Decode to BGR at the analysis size. Orientation follows EXIF."""
+    if cv2 is None:
+        raise ImportError("OpenCV is not available")
+    data = np.fromfile(path, dtype=np.uint8)
+    image = cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
+    if image is None:
+        raise PhotoAnalysisError("unsupported_image", "The image could not be decoded")
+    h, w = image.shape[:2]
+    if h * w > MAX_PIXELS:
+        raise PhotoAnalysisError("image_too_large", "The image is too large to analyze")
+    scale = min(1.0, MAX_SIDE / max(h, w))
+    if scale < 1.0:
+        image = cv2.resize(image, (max(1, round(w * scale)), max(1, round(h * scale))), interpolation=cv2.INTER_AREA)
+    return image
+
+
+def detect_faces(image: np.ndarray, detector=None) -> list[Face]:
+    """YuNet faces, strongest first, with the framing pipeline's competition rule."""
+    h, w = image.shape[:2]
+    if detector is None:
+        detector = cv2.FaceDetectorYN.create(_model_path(), "", (w, h), FACE_SCORE_THRESHOLD, 0.3, 50)
+    detector.setInputSize((w, h))
+    _, rows = detector.detect(image)
+    faces = []
+    for row in ([] if rows is None else rows):
+        x, y, fw, fh = (float(v) for v in row[:4])
+        if fw < MIN_FACE_FRACTION * min(w, h) or fh <= 0:
+            continue
+        faces.append(Face(x, y, fw, fh, float(row[14]), np.asarray(row[4:14], dtype=np.float32).reshape(5, 2)))
+    faces.sort(key=lambda f: f.score, reverse=True)
+    if faces and faces[0].score >= STRONG_FACE_SCORE:
+        faces = [f for f in faces if f.score >= COMPETING_FACE_SCORE]
+    return faces[:MAX_FACES]
+
+
+# ---------------------------------------------------------------- skin model
+
+def _skin_sample_mask(shape: tuple[int, int], face: Face) -> np.ndarray:
+    """Cheeks and lower forehead: inside the face, away from eyes, brows and mouth."""
+    h, w = shape
+    mask = np.zeros((h, w), np.uint8)
+    re, le, nose, mr, ml = face.landmarks
+    eye_d = max(face.eye_distance, face.w * 0.25)
+    angle = face.roll_degrees
+    cx, cy = (re + le + mr + ml) / 4
+    cv2.ellipse(mask, (round(cx), round(cy)), (max(1, round(eye_d * 0.95)), max(1, round(eye_d * 1.05))),
+                angle, 0, 360, 255, -1)
+    for eye in (re, le):
+        cv2.circle(mask, (round(eye[0]), round(eye[1])), max(1, round(eye_d * 0.32)), 0, -1)
+    mouth_c = (mr + ml) / 2
+    cv2.ellipse(mask, (round(mouth_c[0]), round(mouth_c[1])),
+                (max(1, round(np.linalg.norm(ml - mr) * 0.75)), max(1, round(eye_d * 0.22))), angle, 0, 360, 0, -1)
+    # Nostrils and the nose tip catch specular light; skip a small disc.
+    cv2.circle(mask, (round(nose[0]), round(nose[1] + eye_d * 0.08)), max(1, round(eye_d * 0.16)), 0, -1)
+    return mask
+
+
+@dataclass
+class SkinModel:
+    mean: np.ndarray       # (2,) Cr, Cb
+    inv_cov: np.ndarray    # (2, 2)
+    luma_low: float
+    luma_high: float
+
+
+def fit_skin_models(ycrcb: np.ndarray, faces: list[Face]) -> list[SkinModel]:
+    models = []
+    for face in faces:
+        sample = _skin_sample_mask(ycrcb.shape[:2], face) > 0
+        pixels = ycrcb[sample].astype(np.float32)
+        if len(pixels) < MIN_SKIN_SAMPLES:
+            continue
+        y = pixels[:, 0]
+        lo, hi = np.percentile(y, [8, 92])
+        pixels = pixels[(y >= lo) & (y <= hi)]
+        if len(pixels) < MIN_SKIN_SAMPLES:
+            continue
+        chroma = pixels[:, 1:3]
+        # Trim chroma outliers (stubble, lipstick spill, glasses rims) once.
+        mean = np.median(chroma, axis=0)
+        dist = np.linalg.norm(chroma - mean, axis=1)
+        chroma = chroma[dist <= np.percentile(dist, 85)]
+        mean = chroma.mean(axis=0)
+        # Regularize: shading on real skin spreads chroma more than a cheek sample shows.
+        cov = np.cov(chroma, rowvar=False) + np.diag([9.0, 9.0])
+        models.append(SkinModel(mean, np.linalg.inv(cov), float(max(0.0, lo * 0.45)), float(min(255.0, hi * 1.25 + 10))))
+    return models
+
+
+def skin_probability(ycrcb: np.ndarray, models: list[SkinModel]) -> np.ndarray:
+    """Per-pixel skin probability in [0, 1] (float32)."""
+    y = ycrcb[..., 0].astype(np.float32)
+    chroma = ycrcb[..., 1:3].astype(np.float32)
+    if not models:
+        cr, cb = chroma[..., 0], chroma[..., 1]
+        def band(v, lo, hi, soft):
+            return np.clip(np.minimum(v - (lo - soft), (hi + soft) - v) / (2 * soft), 0, 1)
+        prob = band(cr, 136, 170, 6) * band(cb, 80, 124, 6)
+        return (prob * np.clip((y - 35) / 25, 0, 1)).astype(np.float32)
+    prob = np.zeros(y.shape, np.float32)
+    for model in models:
+        d = chroma - model.mean
+        m2 = (d[..., 0] ** 2 * model.inv_cov[0, 0] + 2 * d[..., 0] * d[..., 1] * model.inv_cov[0, 1]
+              + d[..., 1] ** 2 * model.inv_cov[1, 1])
+        p = np.exp(-0.5 * m2 / 2.25)  # 1.5 sigma reads as ~0.6
+        gate = np.clip((y - model.luma_low) / 12, 0, 1) * np.clip((model.luma_high - y) / 12, 0, 1)
+        np.maximum(prob, p * gate, out=prob)
+    return prob
+
+
+# ------------------------------------------------------------ subject matte
+
+def guided_filter(guide: np.ndarray, src: np.ndarray, radius: int, eps: float) -> np.ndarray:
+    """He et al. guided filter (grey guide), float32 in, float32 out."""
+    k = (2 * radius + 1, 2 * radius + 1)
+    mean = lambda a: cv2.boxFilter(a, cv2.CV_32F, k, borderType=cv2.BORDER_REFLECT)  # noqa: E731
+    mi, mp = mean(guide), mean(src)
+    cov_ip = mean(guide * src) - mi * mp
+    var_i = mean(guide * guide) - mi * mi
+    a = cov_ip / (var_i + eps)
+    b = mp - a * mi
+    return mean(a) * guide + mean(b)
+
+
+def _seed_mask(shape: tuple[int, int], faces: list[Face]) -> np.ndarray:
+    """GrabCut seeds from head and torso templates around each face."""
+    h, w = shape
+    seeds = np.full((h, w), cv2.GC_PR_BGD, np.uint8)
+    sure_bg = np.ones((h, w), bool)
+    for face in faces:
+        cx, cy = face.center
+        fw, fh = face.w, face.h
+        angle = face.roll_degrees
+        probable = np.zeros((h, w), np.uint8)
+        sure = np.zeros((h, w), np.uint8)
+        # Head with hair room, neck, then shoulders widening to the frame bottom.
+        cv2.ellipse(probable, (round(cx), round(cy - 0.12 * fh)), (round(0.85 * fw), round(1.05 * fh)), angle, 0, 360, 1, -1)
+        torso = np.array([
+            (cx - 0.45 * fw, cy + 0.45 * fh), (cx + 0.45 * fw, cy + 0.45 * fh),
+            (cx + 1.75 * fw, cy + 1.45 * fh), (cx + 2.0 * fw, h + fh), (cx - 2.0 * fw, h + fh),
+            (cx - 1.75 * fw, cy + 1.45 * fh),
+        ], np.int32)
+        cv2.fillPoly(probable, [torso], 1)
+        cv2.ellipse(sure, (round(cx), round(cy + 0.05 * fh)), (max(1, round(0.3 * fw)), max(1, round(0.38 * fh))), angle, 0, 360, 1, -1)
+        core = np.array([
+            (cx - 0.5 * fw, cy + 1.25 * fh), (cx + 0.5 * fw, cy + 1.25 * fh),
+            (cx + 0.6 * fw, min(h - 1, cy + 2.4 * fh)), (cx - 0.6 * fw, min(h - 1, cy + 2.4 * fh)),
+        ], np.int32)
+        if cy + 1.25 * fh < h - 2:
+            cv2.fillPoly(sure, [core], 1)
+        # Anything well beside or above the person is background.
+        reach = np.zeros((h, w), np.uint8)
+        cv2.ellipse(reach, (round(cx), round(cy - 0.2 * fh)), (round(1.6 * fw), round(1.8 * fh)), angle, 0, 360, 1, -1)
+        wide = np.array([(cx - 3.0 * fw, cy + 0.9 * fh), (cx + 3.0 * fw, cy + 0.9 * fh),
+                         (cx + 3.6 * fw, h + fh), (cx - 3.6 * fw, h + fh)], np.int32)
+        cv2.fillPoly(reach, [wide], 1)
+        sure_bg &= reach == 0
+        seeds[probable > 0] = np.where(seeds[probable > 0] == cv2.GC_FGD, cv2.GC_FGD, cv2.GC_PR_FGD)
+        seeds[sure > 0] = cv2.GC_FGD
+    seeds[sure_bg & (seeds == cv2.GC_PR_BGD)] = cv2.GC_BGD
+    return seeds
+
+
+def subject_matte(image: np.ndarray, faces: list[Face]) -> np.ndarray | None:
+    """Soft foreground alpha (float32 0..1) at the analysis size, or None without faces."""
+    if not faces:
+        return None
+    h, w = image.shape[:2]
+    scale = min(1.0, GRABCUT_SIDE / max(h, w))
+    small = cv2.resize(image, (max(1, round(w * scale)), max(1, round(h * scale))), interpolation=cv2.INTER_AREA) if scale < 1 else image
+    scaled = [Face(f.x * scale, f.y * scale, f.w * scale, f.h * scale, f.score, f.landmarks * scale) for f in faces]
+    seeds = _seed_mask(small.shape[:2], scaled)
+    template = np.isin(seeds, (cv2.GC_FGD, cv2.GC_PR_FGD)).astype(np.float32)
+    hard = template
+    if (seeds == cv2.GC_BGD).any() or (seeds == cv2.GC_PR_BGD).any():
+        bgd, fgd = np.zeros((1, 65), np.float64), np.zeros((1, 65), np.float64)
+        try:
+            cv2.grabCut(small, seeds, None, bgd, fgd, 5, cv2.GC_INIT_WITH_MASK)
+            hard = np.isin(seeds, (cv2.GC_FGD, cv2.GC_PR_FGD)).astype(np.float32)
+        except cv2.error:
+            hard = template
+    hard = _fill_holes(_keep_seeded_components(hard, scaled))
+    # Close small holes (patterned clothing) before softening the edge.
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    hard = cv2.morphologyEx(hard, cv2.MORPH_CLOSE, kernel)
+    alpha = cv2.resize(hard, (w, h), interpolation=cv2.INTER_LINEAR) if scale < 1 else hard
+    guide = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
+    radius = max(4, round(max(h, w) / 110))
+    alpha = guided_filter(guide, alpha.astype(np.float32), radius, 2e-3)
+    return np.clip(alpha, 0.0, 1.0)
+
+
+def _keep_seeded_components(mask: np.ndarray, faces: list[Face]) -> np.ndarray:
+    """Drop foreground islands that do not touch any face (background bystanders' jackets, lamps)."""
+    count, labels = cv2.connectedComponents((mask > 0.5).astype(np.uint8), connectivity=8)
+    if count <= 2:
+        return mask
+    keep = set()
+    h, w = mask.shape
+    for face in faces:
+        cx, cy = face.center
+        x, y = min(w - 1, max(0, round(cx))), min(h - 1, max(0, round(cy)))
+        if labels[y, x]:
+            keep.add(int(labels[y, x]))
+    if not keep:
+        return mask
+    return np.isin(labels, list(keep)).astype(np.float32)
+
+
+def _fill_holes(mask: np.ndarray) -> np.ndarray:
+    """Background pockets fully enclosed by the subject (ties, buttons, dark collars) are subject."""
+    inside = (mask > 0.5).astype(np.uint8)
+    h, w = inside.shape
+    flood = inside.copy()
+    border = np.zeros((h + 2, w + 2), np.uint8)
+    for x, y in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
+        if flood[y, x] == 0:
+            cv2.floodFill(flood, border, (x, y), 2)
+    # Also flood from every background pixel on the frame edge.
+    edge = np.concatenate([np.stack([np.arange(w), np.zeros(w, int)], 1), np.stack([np.arange(w), np.full(w, h - 1)], 1),
+                           np.stack([np.zeros(h, int), np.arange(h)], 1), np.stack([np.full(h, w - 1), np.arange(h)], 1)])
+    for x, y in edge:
+        if flood[y, x] == 0:
+            cv2.floodFill(flood, border, (int(x), int(y)), 2)
+    return (flood != 2).astype(np.float32)
+
+
+def texture_penalty(gray: np.ndarray, face_size: float) -> np.ndarray:
+    """1 on smooth skin, falling towards 0 on hair, beards, brows and fabric weave.
+
+    Measures only fine detail (a few pixels per face-width/150), so broad facial
+    shading, which is lighting rather than texture, does not count.
+    """
+    g = gray.astype(np.float32) / 255.0
+    sigma = max(0.7, face_size / 150)
+    detail = g - cv2.GaussianBlur(g, (0, 0), sigma)
+    energy = np.sqrt(cv2.GaussianBlur(detail * detail, (0, 0), sigma * 3))
+    # Normalise by local brightness so dark skin and bright skin are judged alike.
+    local = cv2.GaussianBlur(g, (0, 0), sigma * 3) + 0.08
+    energy = energy / local
+    return np.clip(1.0 - (energy - 0.05) / 0.10, 0.0, 1.0)
+
+
+# ------------------------------------------------------------------ analysis
+
+@dataclass
+class PhotoAnalysis:
+    width: int
+    height: int
+    faces: list[Face]
+    skin: np.ndarray            # float32 0..1
+    subject: np.ndarray | None  # float32 0..1
+    skin_model: str             # "faces" or "generic"
+
+    def summary(self) -> dict:
+        w, h = self.width, self.height
+        faces = []
+        for f in self.faces:
+            faces.append({
+                "box": [round(f.x / w, 5), round(f.y / h, 5), round(f.w / w, 5), round(f.h / h, 5)],
+                "score": round(f.score, 4),
+                "roll": round(f.roll_degrees, 2),
+                "landmarks": {name: [round(float(p[0]) / w, 5), round(float(p[1]) / h, 5)]
+                              for name, p in zip(LANDMARK_NAMES, f.landmarks)},
+            })
+        return {"width": w, "height": h, "faces": faces, "skin_model": self.skin_model,
+                "has_subject": self.subject is not None}
+
+
+def analyze_image(image: np.ndarray, detector=None) -> PhotoAnalysis:
+    h, w = image.shape[:2]
+    faces = detect_faces(image, detector)
+    ycrcb = cv2.cvtColor(image, cv2.COLOR_BGR2YCrCb)
+    models = fit_skin_models(ycrcb, faces)
+    skin = skin_probability(ycrcb, models)
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    face_size = float(np.median([f.w for f in faces])) if faces else max(h, w) / 6
+    skin = skin * texture_penalty(gray, face_size)
+    subject = subject_matte(image, faces)
+    if subject is not None:
+        # Skin outside the person (wood, sand, warm walls) is not skin.
+        reach = cv2.dilate(subject, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+        skin = skin * np.clip(reach * 1.5, 0, 1)
+    # Median removes speckle (pores, stubble dots) without growing into hair; a small
+    # blur then keeps the renderer's skin effects from showing a hard edge.
+    skin8 = cv2.medianBlur(np.round(np.clip(skin, 0, 1) * 255).astype(np.uint8), 5)
+    skin = cv2.GaussianBlur(skin8.astype(np.float32) / 255.0, (0, 0), max(0.8, face_size / 90))
+    return PhotoAnalysis(w, h, faces, skin.astype(np.float32), subject, "faces" if models else "generic")
+
+
+def write_mask(path: str, mask: np.ndarray) -> None:
+    ok, encoded = cv2.imencode(".png", np.round(np.clip(mask, 0, 1) * 255).astype(np.uint8))
+    if not ok:
+        raise PhotoAnalysisError("write_failed", "Could not encode a mask")
+    with open(path, "xb") as handle:
+        handle.write(encoded.tobytes())
+
+
+def run_photo_analysis(image_path: str, output_dir: str) -> dict:
+    image = load_image(image_path)
+    analysis = analyze_image(image)
+    result = analysis.summary()
+    write_mask(os.path.join(output_dir, "skin.png"), analysis.skin)
+    if analysis.subject is not None:
+        write_mask(os.path.join(output_dir, "subject.png"), analysis.subject)
+    return result

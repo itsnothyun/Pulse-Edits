@@ -1,0 +1,93 @@
+/**
+ * Face-aware analysis for the photo editor (local Python worker, no network).
+ *
+ * The renderer sends a downscaled copy of the photo (longest side <= 1024 is
+ * plenty: masks are scaled up with linear filtering) and receives faces with
+ * five landmarks plus two 8-bit grey PNG masks at the analysis size:
+ * - skin: skin probability from a skin-tone model fitted to the detected faces,
+ *   already limited to the subject and to smooth (non-hair) texture.
+ * - subject: a soft person matte (null when no face was found).
+ * Coordinates are normalized to [0, 1] of the analysed image.
+ */
+
+export const PHOTO_ANALYSIS_MAX_BYTES = 12 * 1024 * 1024
+export const PHOTO_ANALYSIS_SUGGESTED_SIDE = 1024
+
+export const photoAnalysisErrorCodes = ['invalid', 'unsupported_image', 'image_too_large', 'write_failed', 'engine_unavailable'] as const
+export type PhotoAnalysisErrorCode = (typeof photoAnalysisErrorCodes)[number] | 'timeout' | 'superseded'
+
+export type PhotoLandmarkName = 'right_eye' | 'left_eye' | 'nose' | 'mouth_right' | 'mouth_left'
+export const PHOTO_LANDMARK_NAMES: readonly PhotoLandmarkName[] = ['right_eye', 'left_eye', 'nose', 'mouth_right', 'mouth_left']
+
+export interface PhotoFace {
+  /** [x, y, width, height], normalized. */
+  box: [number, number, number, number]
+  score: number
+  /** Head roll from the eye line, degrees; positive is clockwise on screen. */
+  roll: number
+  /** The subject's right eye is on the viewer's left. */
+  landmarks: Record<PhotoLandmarkName, [number, number]>
+}
+
+export interface PhotoAnalysis {
+  width: number
+  height: number
+  faces: PhotoFace[]
+  /** 'faces' when the skin model was fitted to detected faces, else a generic skin range. */
+  skinModel: 'faces' | 'generic'
+  /** PNG bytes, 8-bit grey, width x height. */
+  skinMask: Uint8Array
+  /** PNG bytes, 8-bit grey, width x height; null without a detected face. */
+  subjectMask: Uint8Array | null
+}
+
+export type PhotoAnalysisResult = { ok: true; analysis: PhotoAnalysis } | { ok: false; error: PhotoAnalysisErrorCode; message: string }
+
+const unit = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1
+const point = (v: unknown): v is [number, number] => Array.isArray(v) && v.length === 2 && v.every(unit)
+
+/** Accept only the bounded shape the worker documents. */
+export function parseWorkerSummary(raw: unknown): Omit<PhotoAnalysis, 'skinMask' | 'subjectMask'> & { hasSubject: boolean } {
+  const value = raw as Record<string, unknown> | null
+  const width = value?.width, height = value?.height
+  if (!value || !Number.isInteger(width) || !Number.isInteger(height) || (width as number) < 1 || (height as number) < 1 ||
+      (width as number) > 4096 || (height as number) > 4096 || !Array.isArray(value.faces) || value.faces.length > 16 ||
+      (value.skin_model !== 'faces' && value.skin_model !== 'generic') || typeof value.has_subject !== 'boolean') {
+    throw new Error('Invalid photo analysis')
+  }
+  const faces = value.faces.map((rawFace): PhotoFace => {
+    const face = rawFace as Record<string, unknown> | null
+    const box = face?.box, landmarks = face?.landmarks as Record<string, unknown> | undefined
+    if (!face || !Array.isArray(box) || box.length !== 4 || !box.every(unit) || !unit(face.score) ||
+        typeof face.roll !== 'number' || !Number.isFinite(face.roll) || Math.abs(face.roll) > 180 ||
+        !landmarks || typeof landmarks !== 'object' || !PHOTO_LANDMARK_NAMES.every((name) => point(landmarks[name]))) {
+      throw new Error('Invalid photo analysis')
+    }
+    return {
+      box: box as [number, number, number, number],
+      score: face.score,
+      roll: face.roll,
+      landmarks: Object.fromEntries(PHOTO_LANDMARK_NAMES.map((name) => [name, landmarks[name]])) as PhotoFace['landmarks']
+    }
+  })
+  return { width: width as number, height: height as number, faces, skinModel: value.skin_model, hasSubject: value.has_subject }
+}
+
+/** PNG, JPEG or WebP by signature; the worker decodes nothing else. */
+export function imageExtension(bytes: Uint8Array): 'png' | 'jpg' | 'webp' | null {
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'png'
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpg'
+  if (bytes.length >= 12 && String.fromCharCode(...bytes.subarray(0, 4)) === 'RIFF' && String.fromCharCode(...bytes.subarray(8, 12)) === 'WEBP') return 'webp'
+  return null
+}
+
+export function photoAnalysisMessage(code: PhotoAnalysisErrorCode): string {
+  switch (code) {
+    case 'unsupported_image': return 'This image could not be read. Try a PNG or JPEG.'
+    case 'image_too_large': return 'This image is too large to analyze.'
+    case 'engine_unavailable': return 'The photo engine is unavailable. Open Settings and run System check.'
+    case 'timeout': return 'Face analysis took too long and was stopped.'
+    case 'superseded': return 'A newer analysis replaced this one.'
+    default: return 'Face analysis failed. Effects still work without it.'
+  }
+}
