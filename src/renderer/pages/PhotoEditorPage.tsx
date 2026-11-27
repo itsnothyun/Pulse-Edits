@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
   ClipboardPaste,
@@ -108,6 +108,9 @@ export function PhotoEditorPage(): React.JSX.Element {
   // Bumped when masks change outside editState (face analysis): the preview must redraw,
   // and thumbnail rendering reuses the canvas.
   const [analysisVersion, setAnalysisVersion] = useState(0)
+  // The canvas is sized to fit the stage it sits in (not the window), so the
+  // photo is never cut off and the page never scrolls.
+  const [stageSize, setStageSize] = useState<{ w: number; h: number } | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState<string | null>(null)
@@ -188,6 +191,25 @@ export function PhotoEditorPage(): React.JSX.Element {
     maskCanvasRef.current = maskCanvas
     return maskCanvas
   }, [])
+
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect
+      setStageSize((prev) => (prev && Math.abs(prev.w - width) < 1 && Math.abs(prev.h - height) < 1 ? prev : { w: width, h: height }))
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  const canvasFit = useMemo(() => {
+    if (!photo || !stageSize) return null
+    const margin = 32
+    const scale = Math.min(1, (stageSize.w - margin) / photo.width, (stageSize.h - margin) / photo.height)
+    if (!(scale > 0)) return null
+    return { width: Math.max(1, Math.floor(photo.width * scale)), height: Math.max(1, Math.floor(photo.height * scale)) }
+  }, [photo, stageSize])
 
   const renderFrame = useCallback(() => {
     const engine = engineRef.current
@@ -754,11 +776,12 @@ export function PhotoEditorPage(): React.JSX.Element {
       <header className="photo-editor-header">
         <div className="flex min-w-0 items-center gap-2">
           <Button
+            aria-label="Open Photo"
             size="sm"
             icon={<FolderOpen className="h-3.5 w-3.5" />}
             onClick={() => void openPhotoPicker()}
           >
-            Open Photo
+            <span className="photo-tb-label">Open Photo</span>
           </Button>
           {!photo && (
             <Button
@@ -771,14 +794,14 @@ export function PhotoEditorPage(): React.JSX.Element {
             </Button>
           )}
           {photo && (
-            <div className="flex min-w-0 items-center gap-2 pl-1">
-              <span className="max-w-[180px] truncate text-xs font-medium text-ink">{photo.name}</span>
-              <span className="font-mono text-2xs tabular text-ink-subtle">
+            <div className="glass-chip photo-tb-meta">
+              <span className="max-w-[180px] truncate font-medium text-ink">{photo.name}</span>
+              <span className="photo-tb-dims font-mono text-2xs tabular text-ink-subtle">
                 {photo.width}×{photo.height}
               </span>
               {faceStatus && (
                 <span
-                  className="truncate text-2xs text-ink-subtle"
+                  className="photo-tb-status truncate text-2xs text-ink-subtle"
                   data-testid="photo-face-status"
                   data-state={faceStatus.state}
                   title={faceStatus.state === 'faces'
@@ -797,7 +820,9 @@ export function PhotoEditorPage(): React.JSX.Element {
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex-1" />
+        {photo && (<>
+        <div className="photo-tb-group glass-tile">
           <Button
             size="sm"
             variant="ghost"
@@ -815,10 +840,12 @@ export function PhotoEditorPage(): React.JSX.Element {
               setZoom(1)
               setPan({ x: 0, y: 0 })
             }}
-            title="Reset zoom to fit"
+            title="Fit to screen"
+            aria-label={`Zoom ${Math.round((canvasFit ? (canvasFit.width / photo!.width) * zoom : zoom) * 100)}%, fit to screen`}
             className="min-w-[48px] rounded-full px-2 py-1 font-mono text-2xs tabular text-ink-muted hover:bg-white/[0.06] hover:text-ink disabled:opacity-40"
           >
-            {Math.round(zoom * 100)}%
+            {/* The real on-screen scale of the photo, not the zoom factor over the fit. */}
+            {Math.round((canvasFit ? (canvasFit.width / photo!.width) * zoom : zoom) * 100)}%
           </button>
           <Button
             size="sm"
@@ -844,9 +871,10 @@ export function PhotoEditorPage(): React.JSX.Element {
             icon={<Maximize2 className="h-3.5 w-3.5" />}
           />
 
-          <span aria-hidden className="mx-1 h-4 w-px bg-white/10" />
+          <span aria-hidden className="photo-tb-sep" />
 
           <Button
+            aria-label="Split"
             size="sm"
             variant={splitPos !== null ? 'primary' : 'ghost'}
             aria-pressed={splitPos !== null}
@@ -855,9 +883,10 @@ export function PhotoEditorPage(): React.JSX.Element {
             icon={<Columns2 className="h-3.5 w-3.5" />}
             onClick={() => setSplitPos((p) => (p === null ? 0.5 : null))}
           >
-            Split
+            <span className="photo-tb-label">Split</span>
           </Button>
           <Button
+            aria-label="Original"
             size="sm"
             variant={holdingOriginal ? 'primary' : 'ghost'}
             tooltip="Hold to compare Original (or hold \\)"
@@ -867,9 +896,10 @@ export function PhotoEditorPage(): React.JSX.Element {
             onPointerUp={() => setHoldingOriginal(false)}
             onPointerLeave={() => setHoldingOriginal(false)}
           >
-            Original
+            <span className="photo-tb-label">Original</span>
           </Button>
           <Button
+            aria-label="Mask"
             size="sm"
             variant={maskBrush.active ? 'primary' : 'ghost'}
             aria-pressed={maskBrush.active}
@@ -882,11 +912,11 @@ export function PhotoEditorPage(): React.JSX.Element {
               if (next) setTab('flash')
             }}
           >
-            Mask
+            <span className="photo-tb-label">Mask</span>
           </Button>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="photo-tb-group glass-tile">
           <Button
             size="sm"
             variant="ghost"
@@ -907,7 +937,7 @@ export function PhotoEditorPage(): React.JSX.Element {
             onClick={() => void handlePasteRecipe()}
             icon={<ClipboardPaste className="h-3.5 w-3.5" />}
           />
-          <span aria-hidden className="mx-0.5 h-4 w-px bg-white/10" />
+          <span aria-hidden className="photo-tb-sep" />
           <Button
             size="sm"
             variant="ghost"
@@ -929,6 +959,7 @@ export function PhotoEditorPage(): React.JSX.Element {
             icon={<Redo2 className="h-3.5 w-3.5" />}
           />
           <Button
+            aria-label="Reset"
             size="sm"
             variant="ghost"
             tooltip="Reset all photo edits"
@@ -941,29 +972,28 @@ export function PhotoEditorPage(): React.JSX.Element {
               setRelightStatus(null)
             }}
           >
-            Reset
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={!photo}
-            icon={<Download className="h-3.5 w-3.5" />}
-            onClick={() => {
-              setExportError(null)
-              setExportOpen(true)
-            }}
-          >
-            Export
+            <span className="photo-tb-label">Reset</span>
           </Button>
         </div>
+        </>)}
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={!photo}
+          icon={<Download className="h-3.5 w-3.5" />}
+          onClick={() => {
+            setExportError(null)
+            setExportOpen(true)
+          }}
+        >
+          Export
+        </Button>
       </header>
 
       {engineError && (
-        <div className="border-b border-white/[0.08] bg-canvas px-4 py-2">
-          <Callout tone="danger" onDismiss={() => setEngineError(null)}>
-            {engineError}
-          </Callout>
-        </div>
+        <Callout tone="danger" onDismiss={() => setEngineError(null)}>
+          {engineError}
+        </Callout>
       )}
 
       {/* ─── MAIN WORKSPACE: INTERACTIVE STAGE + RIGHT INSPECTOR ────────── */}
@@ -971,7 +1001,8 @@ export function PhotoEditorPage(): React.JSX.Element {
         <div
           ref={stageRef}
           className={cn(
-            'photo-editor-stage',
+            'photo-editor-stage glass-well',
+            draggingFile && 'dragging',
             pickingFocus ? 'cursor-crosshair' : maskBrush.active ? 'cursor-none' : photo ? 'cursor-grab active:cursor-grabbing' : ''
           )}
           onWheel={handleWheel}
@@ -1003,21 +1034,12 @@ export function PhotoEditorPage(): React.JSX.Element {
           {/* WebGL2 Canvas stays mounted so context is ready immediately upon load */}
           <div
             className={cn('photo-editor-canvas-wrap', !photo && 'pointer-events-none absolute opacity-0')}
-            style={{
-              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-              maxWidth: 'calc(100% - 48px)',
-              maxHeight: 'calc(100% - 48px)'
-            }}
+            style={{ transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})` }}
           >
             <canvas
               ref={canvasRef}
               aria-label="Photo editor GPU preview canvas"
-              style={{
-                maxWidth: 'calc(100vw - 440px)',
-                maxHeight: 'calc(100vh - 140px)',
-                width: 'auto',
-                height: 'auto'
-              }}
+              style={canvasFit ? { width: canvasFit.width, height: canvasFit.height } : { maxWidth: '100%', maxHeight: '100%' }}
             />
 
             {/* Draggable Before/After Split Divider */}
@@ -1166,7 +1188,7 @@ export function PhotoEditorPage(): React.JSX.Element {
                 draggingFile && 'scale-[1.01] shadow-accent-ring'
               )}
             >
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-accent/15 text-accent">
+              <div className="glass-tile mx-auto flex h-12 w-12 items-center justify-center rounded-2xl text-ink">
                 <ImagePlus className="h-6 w-6" />
               </div>
               <h1 className="mt-4 text-lg font-semibold text-ink">Stills</h1>
@@ -1182,15 +1204,15 @@ export function PhotoEditorPage(): React.JSX.Element {
                 </Button>
               </div>
               <p className="mt-4 text-2xs text-ink-subtle">
-                Supports PNG, JPEG, WebP, and custom 3D <span className="font-mono">.cube</span> LUTs · Full native resolution export
+                Or drop a photo here. PNG, JPEG and WebP are exported at full resolution, and .cube colour LUTs work too.
               </p>
             </div>
           )}
 
           {/* Drag-over highlight when a photo is already open */}
           {photo && draggingFile && (
-            <div className="pointer-events-none absolute inset-4 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-accent bg-canvas/80">
-              <p className="text-sm font-medium text-ink">Drop image or .cube 3D LUT to load</p>
+            <div className="glass-chip pointer-events-none absolute left-1/2 top-4 z-30 -translate-x-1/2 rounded-full px-4 py-2">
+              <p className="text-xs font-medium text-ink">Drop to open this photo or .cube LUT</p>
             </div>
           )}
         </div>
@@ -1209,7 +1231,8 @@ export function PhotoEditorPage(): React.JSX.Element {
           />
         )}
 
-        {/* Right Inspector */}
+        {/* Right Inspector: a floating glass pane; PhotoInspector fills it and scrolls inside. */}
+        <div className="photo-editor-inspector-pane glass">
         <PhotoInspector
           tab={tab}
           onTabChange={setTab}
@@ -1246,6 +1269,7 @@ export function PhotoEditorPage(): React.JSX.Element {
           onClearMask={handleClearMask}
           onImportCube={() => cubeInputRef.current?.click()}
         />
+        </div>
       </div>
 
       {exportOpen && photo && (
