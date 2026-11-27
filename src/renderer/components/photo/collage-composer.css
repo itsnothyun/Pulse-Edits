@@ -1,0 +1,191 @@
+/* Collage composer: same shell rules as Stills — shared glass materials only,
+   no opaque backgrounds; fills the page, only the side pane scrolls. */
+.collage-composer {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 10px;
+}
+
+.collage-main {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.collage-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.collage-stage.dragging {
+  outline: 2px dashed rgb(var(--accent) / 0.7);
+  outline-offset: -6px;
+}
+
+.collage-preview {
+  position: relative;
+  border-radius: 4px;
+  overflow: hidden;
+  box-shadow: 0 24px 64px -20px rgb(0 0 0 / 0.85), 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+
+/* Where Instagram cuts the carousel into slides. */
+.collage-slide-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 1px dashed rgb(255 255 255 / 0.55);
+  pointer-events: none;
+}
+
+.collage-slots {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.collage-slot {
+  position: relative;
+  flex-shrink: 0;
+  width: 64px;
+  height: 64px;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.collage-slot img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.collage-slot-empty {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: rgb(var(--ink-subtle));
+  font-size: 10px;
+  transition: color 150ms ease, background-color 150ms ease;
+}
+
+.collage-slot-empty:hover:not(:disabled) {
+  color: rgb(var(--ink));
+  background: rgb(255 255 255 / 0.05);
+}
+
+.collage-slot-clear {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.collage-slot:hover .collage-slot-clear,
+.collage-slot-clear:focus-visible { opacity: 1; }
+
+.collage-slot-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 4px;
+  flex-shrink: 0;
+}
+
+.collage-pane {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.collage-pane-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.collage-pane-footer {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid rgb(255 255 255 / 0.08);
+}
+
+.collage-template-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.collage-template {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 12px;
+  text-align: left;
+  min-width: 0;
+}
+
+.collage-template.wide { grid-column: span 2; }
+
+.collage-template img,
+.collage-template-blank {
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  object-fit: contain;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 0.3);
+}
+
+.collage-template.wide img,
+.collage-template.wide .collage-template-blank { aspect-ratio: 12 / 5; }
+
+.collage-template-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgb(var(--ink));
+  padding: 0 2px;
+}
+
+.collage-template-meta {
+  font-size: 10px;
+  color: rgb(var(--ink-subtle));
+  padding: 0 2px;
+}
+
+@container stills (max-width: 900px) {
+  .collage-composer { grid-template-columns: minmax(0, 1fr) 280px; }
+}
