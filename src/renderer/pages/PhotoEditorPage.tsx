@@ -19,7 +19,7 @@ import {
 import { cn, errorMessage, localFileUrl } from '../lib/utils'
 import { getApi } from '../lib/ipc'
 import { analyzeImageSubject } from '../lib/photo/color-science'
-import { runFaceAnalysis } from '../lib/photo/face-analysis'
+import { runFaceAnalysis, withoutSkin } from '../lib/photo/face-analysis'
 import { parseCubeLut } from '../lib/photo/lut'
 import { PHOTO_PRESETS } from '../lib/photo/presets'
 import { runRelightPass } from '../lib/photo/relight-provider'
@@ -98,6 +98,9 @@ export function PhotoEditorPage(): React.JSX.Element {
   // Local face analysis: replaces the colour-only subject estimate with a real matte.
   const [faceStatus, setFaceStatus] = useState<{ state: 'running' | 'faces' | 'none' | 'unavailable'; text: string } | null>(null)
   const loadTokenRef = useRef(0)
+  // Bumped when masks change outside editState (face analysis): the preview must redraw,
+  // and thumbnail rendering reuses the canvas.
+  const [analysisVersion, setAnalysisVersion] = useState(0)
   const [exportOpen, setExportOpen] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState<string | null>(null)
@@ -189,7 +192,7 @@ export function PhotoEditorPage(): React.JSX.Element {
       targetW,
       targetH
     )
-  }, [editState, holdingOriginal, maskBrush.showOverlay, photo, splitPos])
+  }, [editState, holdingOriginal, maskBrush.showOverlay, photo, splitPos, analysisVersion])
 
   useEffect(() => {
     const raf = requestAnimationFrame(renderFrame)
@@ -264,9 +267,15 @@ export function PhotoEditorPage(): React.JSX.Element {
               if (current.focusX === autoFocus.focusX && current.focusY === autoFocus.focusY) updateFlash(focus)
               setThumbnails(engine.renderPresetThumbnails(PHOTO_PRESETS, focus, 136))
               const count = analysis.faces.length
+              setAnalysisVersion((v) => v + 1)
               setFaceStatus({ state: 'faces', text: `${count} face${count === 1 ? '' : 's'} · subject mask` })
             } else if (outcome.kind === 'no-faces') {
-              setFaceStatus({ state: 'none', text: 'No face found · colour mask' })
+              if (autoAnalysisRef.current) {
+                engine.setSubjectAnalysis(withoutSkin(autoAnalysisRef.current), false, true)
+                setThumbnails(engine.renderPresetThumbnails(PHOTO_PRESETS, usePhotoEditorStore.getState().editState.flash, 136))
+                setAnalysisVersion((v) => v + 1)
+              }
+              setFaceStatus({ state: 'none', text: 'No people · full-strength filters' })
             } else {
               setFaceStatus({ state: 'unavailable', text: 'Colour mask' })
               console.warn('[photo] face analysis unavailable:', outcome.message)
@@ -535,14 +544,12 @@ export function PhotoEditorPage(): React.JSX.Element {
     setExporting(true)
     setExportError(null)
     try {
-      const { dataUrl, width, height } = engine.exportFullResolution(editState, options)
-      // Re-render interactive viewport after full-res export pass
-      renderFrame()
-
       const api = getApi()
       if (api?.photo?.saveExport) {
+        const { bytes, width, height } = await engine.exportFullResolutionBytes(editState, options)
+        renderFrame()
         const result = await api.photo.saveExport({
-          dataUrl,
+          bytes,
           defaultFileName: options.fileName,
           format: options.format
         })
@@ -557,6 +564,8 @@ export function PhotoEditorPage(): React.JSX.Element {
       }
 
       // Browser preview fallback download
+      const { dataUrl, width, height } = engine.exportFullResolution(editState, options)
+      renderFrame()
       const ext = options.format === 'image/png' ? 'png' : options.format === 'image/webp' ? 'webp' : 'jpg'
       const link = document.createElement('a')
       link.href = dataUrl

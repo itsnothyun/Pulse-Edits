@@ -61,7 +61,7 @@ test('Open Photo renders a real file from disk and runs local face analysis', { 
     return state && state !== 'running'
   })
   assert.equal(await status.getAttribute('data-state'), 'none', 'the engine ran and found no face in a flat image')
-  assert.match(await status.textContent(), /No face found/)
+  assert.match(await status.textContent(), /No people/)
   const stats = await canvasStats(page)
   assert.ok(stats.r > 150 && stats.b < 90, `the photo's own pixels reach the canvas: ${JSON.stringify(stats)}`)
   assert.equal(await page.getByText(/cross-origin/i).count(), 0)
@@ -96,5 +96,43 @@ test('Frame → Photo opens the full-resolution source frame, not the preview pr
   const stats = await canvasStats(page)
   assert.equal(stats.width > 0, true)
   assert.ok(stats.g > 150 && stats.r < 90, `the captured frame's pixels reach the canvas: ${JSON.stringify(stats)}`)
+  assert.deepEqual(errors, [])
+})
+
+/** Width and height from a JPEG's SOF marker. */
+function jpegSize(buffer) {
+  let i = 2
+  while (i < buffer.length) {
+    const marker = buffer[i + 1], length = buffer.readUInt16BE(i + 2)
+    if (marker >= 0xc0 && marker <= 0xc3) return { height: buffer.readUInt16BE(i + 5), width: buffer.readUInt16BE(i + 7) }
+    i += 2 + length
+  }
+  return null
+}
+
+test('a 48 MP photo exports at its native size (past the WebGL canvas cap)', { timeout: 240000 }, async (t) => {
+  const tools = editorTools(t, { python: true })
+  if (!tools) return
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bridgeclip-photo-48mp-e2e-'))
+  const userDataDir = path.join(root, 'user-data')
+  fs.mkdirSync(userDataDir, { recursive: true })
+  fs.writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify({ version: 6, outputDirectory: path.join(userDataDir, 'BridgeClip'), pythonPath: tools.python, openrouterApiKey: '', zernioApiKey: '' }))
+  const photo = path.join(root, 'big.jpg'), exported = path.join(root, 'big-export.jpg')
+  execFileSync(tools.ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=6000x8000', '-frames:v', '1', '-q:v', '5', photo])
+  const { app, page, errors } = await launch(t, userDataDir, root, tools)
+
+  await page.getByRole('button', { name: 'Photo', exact: true }).click()
+  await app.evaluate(({ dialog }, [open, save]) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [open] })
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: save })
+  }, [photo, exported])
+  await page.getByRole('button', { name: 'Open Photo' }).first().click()
+  await page.getByText('6000×8000').waitFor({ timeout: 60000 })
+  await page.getByRole('button', { name: 'Export', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('radio', { name: /JPEG/ }).click()
+  await dialog.getByRole('button', { name: /Export|Save|Download/ }).last().click()
+  await dialog.waitFor({ state: 'hidden', timeout: 120000 })
+  assert.deepEqual(jpegSize(fs.readFileSync(exported)), { width: 6000, height: 8000 })
   assert.deepEqual(errors, [])
 })

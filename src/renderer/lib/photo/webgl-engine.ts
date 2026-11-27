@@ -38,6 +38,9 @@ uniform float uAspect;      // width / height
 // 1 when uAutoSubjectTex holds the local face analysis (R = person matte,
 // G = skin fitted to the detected faces); 0 for the colour-only estimate.
 uniform float uFaceAware;
+// 1 when the skin channel (G) of uAutoSubjectTex is authoritative: fitted to the
+// detected faces, or all zero because the photo has no faces (food, scenery).
+uniform float uSkinFromMask;
 
 vec3 rgbToHsv(vec3 c) {
   vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
@@ -73,7 +76,7 @@ void main() {
   vec3 src = texture(uSourceTex, vUv).rgb;
   float luma = dot(src, vec3(0.2126, 0.7152, 0.0722));
   vec4 autoTex = texture(uAutoSubjectTex, vUv);
-  float skinMask = mix(computeSkinProb(src), autoTex.g, uFaceAware);
+  float skinMask = mix(computeSkinProb(src), autoTex.g, uSkinFromMask);
 
   // Auto-analyzed subject mask from CPU multi-cue segmentation
   float autoSubj = autoTex.r;
@@ -632,6 +635,7 @@ export class MeituWebGLEngine {
   private hasNeuralRelit = false
   private bgAmbient: [number, number, number] = [0.12, 0.11, 0.14]
   private faceAware = false
+  private skinFromMask = false
   private activeLutMeta = { size: 32, cols: 6, rows: 6 }
   private activeLutKey = ''
   private customLut: Lut3DData | null = null
@@ -751,9 +755,10 @@ export class MeituWebGLEngine {
   }
 
   /** `faceAware`: the mask came from the local face analysis (see face-analysis.ts). */
-  setSubjectAnalysis(analysis: SubjectAnalysisResult, faceAware = false): void {
+  setSubjectAnalysis(analysis: SubjectAnalysisResult, faceAware = false, skinFromMask = faceAware): void {
     const { gl } = this
     this.faceAware = faceAware
+    this.skinFromMask = skinFromMask
     this.bgAmbient = [analysis.bgMeanR, analysis.bgMeanG, analysis.bgMeanB]
     gl.bindTexture(gl.TEXTURE_2D, this.autoSubjectTex)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
@@ -824,7 +829,9 @@ export class MeituWebGLEngine {
     state: PhotoEditState,
     view: RenderViewOptions,
     targetWidth?: number,
-    targetHeight?: number
+    targetHeight?: number,
+    /** Draw the final pass into this offscreen target instead of the canvas. */
+    output?: PassTarget
   ): void {
     if (this.disposed || this.sourceWidth === 0 || this.sourceHeight === 0) return
     const { gl } = this
@@ -832,7 +839,7 @@ export class MeituWebGLEngine {
     const width = Math.max(1, Math.round(targetWidth ?? this.sourceWidth))
     const height = Math.max(1, Math.round(targetHeight ?? this.sourceHeight))
 
-    if (this.canvas.width !== width || this.canvas.height !== height) {
+    if (!output && (this.canvas.width !== width || this.canvas.height !== height)) {
       this.canvas.width = width
       this.canvas.height = height
     }
@@ -858,6 +865,7 @@ export class MeituWebGLEngine {
     gl.uniform1f(gl.getUniformLocation(this.pass1Prog, 'uFocusRadius'), focusRadius)
     gl.uniform1f(gl.getUniformLocation(this.pass1Prog, 'uAspect'), aspect)
     gl.uniform1f(gl.getUniformLocation(this.pass1Prog, 'uFaceAware'), this.faceAware ? 1 : 0)
+    gl.uniform1f(gl.getUniformLocation(this.pass1Prog, 'uSkinFromMask'), this.skinFromMask ? 1 : 0)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
 
     // ─── PASS 2: AI Flash / Directional Portrait Relighting ─────────────────
@@ -907,7 +915,7 @@ export class MeituWebGLEngine {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
 
     // ─── PASS 4: 3D LUT + Skin Gamut Protection + Finish + Compare ──────────
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, output ? output.fbo : null)
     gl.useProgram(this.pass4Prog)
     this.bindSampler(this.pass4Prog, 'uToneTex', 0, this.toneTarget!.tex)
     this.bindSampler(this.pass4Prog, 'uSourceTex', 1, this.sourceTex)
@@ -935,6 +943,52 @@ export class MeituWebGLEngine {
    * Render at full native image resolution (never downscaled to viewport preview) and return
    * an encoded data URL ready for native Save Dialog or browser download.
    */
+  /**
+   * Full native resolution export, encoded to bytes.
+   *
+   * The final pass goes to an offscreen texture, not the canvas: Chromium caps a
+   * WebGL canvas's drawing buffer (~33 MP) and silently allocates a smaller one,
+   * so a 48 MP photo exported through the canvas came out at 4988x6651.
+   * Textures are bounded only by MAX_TEXTURE_SIZE, which setSourceImage respects.
+   */
+  async exportFullResolutionBytes(state: PhotoEditState, options: ExportOptions): Promise<{ bytes: Uint8Array; width: number; height: number }> {
+    const { gl } = this
+    const width = this.sourceWidth, height = this.sourceHeight
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('Canvas 2D unavailable for export')
+    const image = ctx.createImageData(width, height)
+    const pixels = image.data
+    const output = this.ensureTarget(null, width, height)
+    try {
+      this.render(state, { splitPosition: null, showOriginal: false, showMaskOverlay: false }, width, height, output)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, output.fbo)
+      // Read in bands to keep each transfer bounded; GL rows are bottom-up.
+      const rowBytes = width * 4
+      const band = Math.max(1, Math.min(height, Math.floor((64 * 1024 * 1024) / rowBytes)))
+      const scratch = new Uint8Array(rowBytes * band)
+      for (let y = 0; y < height; y += band) {
+        const rows = Math.min(band, height - y)
+        gl.readPixels(0, y, width, rows, gl.RGBA, gl.UNSIGNED_BYTE, scratch, 0)
+        for (let r = 0; r < rows; r++) {
+          pixels.set(scratch.subarray(r * rowBytes, (r + 1) * rowBytes), (height - 1 - (y + r)) * rowBytes)
+        }
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    } finally {
+      gl.deleteFramebuffer(output.fbo)
+      gl.deleteTexture(output.tex)
+    }
+    ctx.putImageData(image, 0, 0)
+    const quality = options.format === 'image/png' ? undefined : clamp(options.quality, 0.5, 1.0)
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, options.format, quality))
+    canvas.width = canvas.height = 0
+    if (!blob) throw new Error('This photo is too large to encode in this format. Try JPEG.')
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), width, height }
+  }
+
   exportFullResolution(state: PhotoEditState, options: ExportOptions): { dataUrl: string; width: number; height: number } {
     const prevWidth = this.canvas.width
     const prevHeight = this.canvas.height

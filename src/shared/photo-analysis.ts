@@ -1,8 +1,8 @@
 /**
  * Face-aware analysis for the photo editor (local Python worker, no network).
  *
- * The renderer sends a downscaled copy of the photo (longest side <= 1024 is
- * plenty: masks are scaled up with linear filtering) and receives faces with
+ * The renderer sends a downscaled copy of the photo (photoAnalysisSize: about
+ * 1.1 MP is plenty, masks are scaled up with linear filtering) and receives faces with
  * five landmarks plus two 8-bit grey PNG masks at the analysis size:
  * - skin: skin probability from a skin-tone model fitted to the detected faces,
  *   already limited to the subject and to smooth (non-hair) texture.
@@ -11,7 +11,14 @@
  */
 
 export const PHOTO_ANALYSIS_MAX_BYTES = 12 * 1024 * 1024
-export const PHOTO_ANALYSIS_SUGGESTED_SIDE = 1024
+export const PHOTO_ANALYSIS_PIXELS = 1_100_000
+export const PHOTO_ANALYSIS_MAX_SIDE = 4096
+
+/** Size to send for analysis: about 1.1 MP, by pixel count so panoramas keep usable face sizes. */
+export function photoAnalysisSize(width: number, height: number): { width: number; height: number } {
+  const scale = Math.min(1, Math.sqrt(PHOTO_ANALYSIS_PIXELS / Math.max(1, width * height)), PHOTO_ANALYSIS_MAX_SIDE / Math.max(width, height))
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) }
+}
 
 export const photoAnalysisErrorCodes = ['invalid', 'unsupported_image', 'image_too_large', 'write_failed', 'engine_unavailable'] as const
 export type PhotoAnalysisErrorCode = (typeof photoAnalysisErrorCodes)[number] | 'timeout' | 'superseded'
