@@ -19,6 +19,7 @@ import { registerAssistant, type AssistantRuntime } from './assistant/ipc'
 import { registerPhotoAnalysisIpc, stopPhotoAnalysis } from './photo-analysis'
 import { registerPhotoEditorIpc } from './photo-editor'
 import { registerAiRelightIpc } from './photo-ai-relight'
+import { registerLocalRelightIpc, stopLocalRelightForQuit } from './photo-local-relight'
 
 // Catch crashes anywhere in the main process so we get a log line instead
 // of a silent exit. Without these, an unhandled rejection in an IPC handler
@@ -303,6 +304,7 @@ app.whenReady().then(() => {
   assistant = registerAssistant(() => mainWindow)
   registerPhotoAnalysisIpc(() => mainWindow)
   registerAiRelightIpc(() => mainWindow)
+  registerLocalRelightIpc(() => mainWindow)
   const stopAutomations = startAutomationScheduler()
   void sweepDeletingRuns()
   app.on('before-quit', stopAutomations)
@@ -330,6 +332,7 @@ app.on('will-quit', () => {
   void assistant?.shutdown()
   stopEditorsForQuit()
   stopPhotoAnalysis()
+  stopLocalRelightForQuit()
   cancelQueuedJobsForQuit()
   stopAllJobsForQuit()
 })

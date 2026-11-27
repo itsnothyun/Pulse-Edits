@@ -29,7 +29,12 @@ import { PHOTO_PRESETS } from '../lib/photo/presets'
 import { parsePhotoEditRecipe, serializePhotoEditRecipe } from '../lib/photo/recipe'
 import { runRelightPass } from '../lib/photo/relight-provider'
 import { transferLight } from '../lib/photo/light-transfer'
-import { AI_RELIGHT_PRESETS, AI_RELIGHT_UPLOAD_LONG_SIDE, type AiRelightPresetId } from '../../shared/photo-ai-relight'
+import {
+  AI_RELIGHT_PRESETS,
+  AI_RELIGHT_UPLOAD_LONG_SIDE,
+  isLocalAiRelightModel,
+  type AiRelightPresetId
+} from '../../shared/photo-ai-relight'
 import { clamp, DEFAULT_FLASH_SETTINGS, type ExportOptions, type SubjectAnalysisResult } from '../lib/photo/types'
 import { StillsEngine } from '../lib/photo/webgl-engine'
 import { usePhotoEditorStore } from '../store/use-photo-editor-store'
@@ -86,6 +91,7 @@ export function PhotoEditorPage(): React.JSX.Element {
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const autoAnalysisRef = useRef<SubjectAnalysisResult | null>(null)
   const facesRef = useRef<PhotoFace[]>([])
+  const subjectMaskRef = useRef<Uint8Array | null>(null)
 
   const [tab, setTab] = useState<PhotoInspectorTab>('presets')
   const [photo, setPhoto] = useState<LoadedPhotoMeta | null>(null)
@@ -256,6 +262,7 @@ export function PhotoEditorPage(): React.JSX.Element {
 
         sourceImgRef.current = img
         facesRef.current = []
+        subjectMaskRef.current = null
         const token = ++loadTokenRef.current
         usePhotoAnalysisStore.getState().setAnalysis(null)
         const dims = engine.setSourceImage(img, img.naturalWidth, img.naturalHeight)
@@ -317,7 +324,9 @@ export function PhotoEditorPage(): React.JSX.Element {
           .then((outcome) => {
             if (token !== loadTokenRef.current || outcome.kind === 'superseded') return
             if (outcome.kind === 'faces' || outcome.kind === 'no-faces') {
-              usePhotoAnalysisStore.getState().setAnalysis(outcome.kind === 'faces' ? outcome.result.analysis : outcome.analysis)
+              const rawAnalysis = outcome.kind === 'faces' ? outcome.result.analysis : outcome.analysis
+              subjectMaskRef.current = rawAnalysis.subjectMask
+              usePhotoAnalysisStore.getState().setAnalysis(rawAnalysis)
             }
             if (outcome.kind === 'faces') {
               const { subject, analysis } = outcome.result
@@ -584,14 +593,19 @@ export function PhotoEditorPage(): React.JSX.Element {
     }
   }
 
-  /** Relight with an OpenRouter image model, then keep our detail and take only its light. */
+  /** Relight with local IC-Light or an OpenRouter image model, then keep our detail and take only its light. */
   const handleAiRelight = async (preset: AiRelightPresetId, model: string, note: string): Promise<void> => {
     const img = sourceImgRef.current
     const engine = engineRef.current
     if (!img || !engine || !photo) return
     const token = loadTokenRef.current
     const label = AI_RELIGHT_PRESETS.find((p) => p.id === preset)?.label ?? 'AI'
-    setAiRelight((current) => ({ ...current, busy: true, status: `Sending the photo to ${model}…` }))
+    const isLocal = isLocalAiRelightModel(model)
+    setAiRelight((current) => ({
+      ...current,
+      busy: true,
+      status: isLocal ? 'Relighting on this device with IC-Light…' : `Sending the photo to ${model}…`
+    }))
     try {
       const scale = Math.min(1, AI_RELIGHT_UPLOAD_LONG_SIDE / Math.max(img.naturalWidth, img.naturalHeight))
       const upload = document.createElement('canvas')
@@ -603,8 +617,15 @@ export function PhotoEditorPage(): React.JSX.Element {
       uctx.drawImage(img, 0, 0, upload.width, upload.height)
       const blob = await new Promise<Blob | null>((resolve) => upload.toBlob(resolve, 'image/jpeg', 0.92))
       if (!blob) throw new Error('Could not encode the photo')
+      const subjectMask = isLocal ? subjectMaskRef.current ?? undefined : undefined
       const result = await getApi().photoAnalysis.aiRelight({
-        image: new Uint8Array(await blob.arrayBuffer()), width: upload.width, height: upload.height, model, preset, note
+        image: new Uint8Array(await blob.arrayBuffer()),
+        width: upload.width,
+        height: upload.height,
+        model,
+        preset,
+        note,
+        ...(subjectMask ? { subjectMask } : {})
       })
       if (token !== loadTokenRef.current) return
       if (!result.ok) {
