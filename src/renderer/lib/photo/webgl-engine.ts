@@ -3,6 +3,7 @@ import { clamp } from './types'
 import { getBuiltinLut } from './lut'
 import type { PhotoPresetDefinition } from './presets'
 import { buildStateFromPreset } from './presets'
+import { cropPixels } from './export-frames'
 
 export interface RenderViewOptions {
   /** Split compare divider position in [0, 1]. Null disables split mode. */
@@ -953,7 +954,10 @@ export class MeituWebGLEngine {
    */
   async exportFullResolutionBytes(state: PhotoEditState, options: ExportOptions): Promise<{ bytes: Uint8Array; width: number; height: number }> {
     const { gl } = this
-    const width = this.sourceWidth, height = this.sourceHeight
+    const fullW = this.sourceWidth, fullH = this.sourceHeight
+    // Only the crop is read back and encoded (a 9:16 crop of a 48 MP photo is < half of it).
+    const rect = options.crop ? cropPixels(options.crop, fullW, fullH) : { x: 0, y: 0, w: fullW, h: fullH }
+    const width = rect.w, height = rect.h
     const canvas = document.createElement('canvas')
     canvas.width = width
     canvas.height = height
@@ -961,17 +965,19 @@ export class MeituWebGLEngine {
     if (!ctx) throw new Error('Canvas 2D unavailable for export')
     const image = ctx.createImageData(width, height)
     const pixels = image.data
-    const output = this.ensureTarget(null, width, height)
+    const output = this.ensureTarget(null, fullW, fullH)
     try {
-      this.render(state, { splitPosition: null, showOriginal: false, showMaskOverlay: false }, width, height, output)
+      this.render(state, { splitPosition: null, showOriginal: false, showMaskOverlay: false }, fullW, fullH, output)
       gl.bindFramebuffer(gl.FRAMEBUFFER, output.fbo)
       // Read in bands to keep each transfer bounded; GL rows are bottom-up.
       const rowBytes = width * 4
       const band = Math.max(1, Math.min(height, Math.floor((64 * 1024 * 1024) / rowBytes)))
       const scratch = new Uint8Array(rowBytes * band)
+      // GL rows are bottom-up: the crop's bottom edge is at fullH - (rect.y + height).
+      const glBottom = fullH - (rect.y + height)
       for (let y = 0; y < height; y += band) {
         const rows = Math.min(band, height - y)
-        gl.readPixels(0, y, width, rows, gl.RGBA, gl.UNSIGNED_BYTE, scratch, 0)
+        gl.readPixels(rect.x, glBottom + y, width, rows, gl.RGBA, gl.UNSIGNED_BYTE, scratch, 0)
         for (let r = 0; r < rows; r++) {
           pixels.set(scratch.subarray(r * rowBytes, (r + 1) * rowBytes), (height - 1 - (y + r)) * rowBytes)
         }

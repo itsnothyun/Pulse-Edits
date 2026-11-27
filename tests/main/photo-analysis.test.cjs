@@ -34,6 +34,12 @@ test('worker summaries are accepted only in their documented, bounded shape', (t
   assert.equal(parsed.faces[0].landmarks.nose[0], 0.5)
   assert.equal(parsed.hasSubject, true)
   assert.deepEqual(parsed.smartCrops.crops['4:5'], { box: [0.1, 0, 0.5, 1], allFacesInside: true })
+  assert.equal(parsed.autoAdjust, null, 'older engines send no auto_adjust')
+  const auto = { basis: 'faces', exposure: 20, temperature: -15, tint: 3, shadows: 0, blacks: -10, whites: 5, notes: ['brighter', 'cooler', 'rm -rf /'] }
+  assert.deepEqual(mod.parseWorkerSummary({ ...summary, auto_adjust: auto }).autoAdjust, { ...auto, notes: ['brighter', 'cooler'] })
+  for (const bad of [{ ...auto, exposure: 101 }, { ...auto, tint: 1.5 }, { ...auto, basis: 'x' }, { ...auto, notes: 'brighter' }]) {
+    assert.equal(mod.parseWorkerSummary({ ...summary, auto_adjust: bad }).autoAdjust, null)
+  }
   const bad = [
     null, { ...summary, width: 0 }, { ...summary, width: 9000 }, { ...summary, skin_model: 'magic' },
     { ...summary, faces: [{ ...face, box: [0, 0, 2, 0] }] },

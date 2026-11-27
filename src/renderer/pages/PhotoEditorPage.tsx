@@ -20,6 +20,7 @@ import { cn, errorMessage, localFileUrl } from '../lib/utils'
 import { getApi } from '../lib/ipc'
 import { analyzeImageSubject } from '../lib/photo/color-science'
 import { runFaceAnalysis, withoutSkin } from '../lib/photo/face-analysis'
+import { usePhotoAnalysisStore } from '../store/use-photo-analysis-store'
 import { parseCubeLut } from '../lib/photo/lut'
 import { PHOTO_PRESETS } from '../lib/photo/presets'
 import { runRelightPass } from '../lib/photo/relight-provider'
@@ -210,6 +211,7 @@ export function PhotoEditorPage(): React.JSX.Element {
 
         sourceImgRef.current = img
         const token = ++loadTokenRef.current
+        usePhotoAnalysisStore.getState().setAnalysis(null)
         const dims = engine.setSourceImage(img, img.naturalWidth, img.naturalHeight)
 
         // Downsample into 128px analysis buffer for fast subject & skin centroid estimation
@@ -257,6 +259,9 @@ export function PhotoEditorPage(): React.JSX.Element {
         void runFaceAnalysis(img, img.naturalWidth, img.naturalHeight, getApi()?.photoAnalysis?.analyze)
           .then((outcome) => {
             if (token !== loadTokenRef.current || outcome.kind === 'superseded') return
+            if (outcome.kind === 'faces' || outcome.kind === 'no-faces') {
+              usePhotoAnalysisStore.getState().setAnalysis(outcome.kind === 'faces' ? outcome.result.analysis : outcome.analysis)
+            }
             if (outcome.kind === 'faces') {
               const { subject, analysis } = outcome.result
               autoAnalysisRef.current = subject

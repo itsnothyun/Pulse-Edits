@@ -46,6 +46,20 @@ export interface PhotoSmartCrops {
   crops: Record<PhotoCropAspect, { box: [number, number, number, number]; allFacesInside: boolean }>
 }
 
+/** Auto-correct suggestions in editor slider units (-100..100), applied before any look. */
+export interface PhotoAutoAdjust {
+  basis: 'faces' | 'scene'
+  exposure: number
+  temperature: number
+  tint: number
+  shadows: number
+  blacks: number
+  whites: number
+  /** Plain-language summary, e.g. ["brighter", "cooler"]. */
+  notes: string[]
+}
+export const PHOTO_AUTO_NOTES = ['brighter', 'darker', 'warmer', 'cooler', 'less green', 'less magenta', 'lift backlit faces', 'deeper blacks', 'brighter whites'] as const
+
 export interface PhotoAnalysis {
   width: number
   height: number
@@ -57,6 +71,7 @@ export interface PhotoAnalysis {
   /** PNG bytes, 8-bit grey, width x height; null without a detected face. */
   subjectMask: Uint8Array | null
   smartCrops: PhotoSmartCrops
+  autoAdjust: PhotoAutoAdjust | null
 }
 
 export type PhotoAnalysisResult = { ok: true; analysis: PhotoAnalysis } | { ok: false; error: PhotoAnalysisErrorCode; message: string }
@@ -104,7 +119,24 @@ export function parseWorkerSummary(raw: unknown): Omit<PhotoAnalysis, 'skinMask'
   })) as PhotoSmartCrops['crops']
   return {
     width: width as number, height: height as number, faces, skinModel: value.skin_model, hasSubject: value.has_subject,
-    smartCrops: { basis: rawCrops.basis as PhotoSmartCrops['basis'], crops }
+    smartCrops: { basis: rawCrops.basis as PhotoSmartCrops['basis'], crops },
+    autoAdjust: parseAutoAdjust(value.auto_adjust)
+  }
+}
+
+const slider = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= -100 && (v as number) <= 100
+
+/** Optional: older engines send none. Anything malformed is dropped, not trusted. */
+function parseAutoAdjust(raw: unknown): PhotoAutoAdjust | null {
+  const v = raw as Record<string, unknown> | null | undefined
+  if (!v || typeof v !== 'object') return null
+  const keys = ['exposure', 'temperature', 'tint', 'shadows', 'blacks', 'whites'] as const
+  if ((v.basis !== 'faces' && v.basis !== 'scene') || !keys.every((k) => slider(v[k])) || !Array.isArray(v.notes)) return null
+  const notes = v.notes.filter((n): n is string => (PHOTO_AUTO_NOTES as readonly unknown[]).includes(n)).slice(0, 9)
+  return {
+    basis: v.basis, notes,
+    exposure: v.exposure as number, temperature: v.temperature as number, tint: v.tint as number,
+    shadows: v.shadows as number, blacks: v.blacks as number, whites: v.whites as number
   }
 }
 

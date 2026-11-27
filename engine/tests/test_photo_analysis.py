@@ -244,3 +244,59 @@ def test_panoramas_are_scaled_by_pixel_count_so_faces_stay_detectable():
     assert w <= pa.MAX_SIDE and h >= 250
     assert pa.analysis_scale(640, 480) == 1.0           # small photos untouched
     assert pa.analysis_scale(100000, 10) == pa.MAX_SIDE / 100000
+
+
+# ---------------------------------------------------------------- auto-correct
+
+def _grey_scene(level=0.5, cast=(1.0, 1.0, 1.0), size=(240, 320)):
+    """A grey wall with a white card and a dark object, under a coloured light (BGR cast)."""
+    img = np.full(size + (3,), level, np.float32)
+    img[40:120, 40:140] = min(0.92, level * 1.8)
+    img[150:220, 180:300] = 0.03
+    img = np.clip(img * np.array(cast, np.float32), 0, 1)
+    return (img * 255).astype(np.uint8)
+
+
+def test_tone_mirror_matches_the_shader_formulas():
+    c = np.array([[[0.2, 0.4, 0.6]]], np.float32)
+    assert np.allclose(pa.apply_tone(c, exposure=0.5), np.clip(c * 2, 0, 1))
+    wb = pa.apply_tone(c, temperature=0.5)
+    assert np.allclose(wb, c * np.array([1.08, 1.0, 0.91]))
+    assert np.allclose(pa.apply_tone(c), c)
+
+
+def test_a_neutral_well_exposed_scene_is_left_alone():
+    auto = pa.auto_adjust(_grey_scene(), [], np.zeros((240, 320), np.float32))
+    assert auto['basis'] == 'scene'
+    assert all(abs(auto[k]) <= 3 for k in ('exposure', 'temperature', 'tint', 'shadows', 'blacks', 'whites'))
+    assert auto['notes'] == []
+
+
+def test_a_warm_cast_is_mostly_removed():
+    warm = _grey_scene(cast=(0.78, 0.95, 1.12))  # BGR: tungsten
+    auto = pa.auto_adjust(warm, [], np.zeros((240, 320), np.float32))
+    assert auto['temperature'] < -15 and 'cooler' in auto['notes']
+    rgb = cv2.cvtColor(warm, cv2.COLOR_BGR2RGB).astype(np.float32) / 255
+    fixed = pa.apply_tone(rgb, auto['exposure'] / 100, auto['temperature'] / 100, auto['tint'] / 100)
+    card_before, card_after = rgb[60:100, 60:120].mean((0, 1)), fixed[60:100, 60:120].mean((0, 1))
+    assert np.ptp(card_after) < 0.7 * np.ptp(card_before)  # the white card is closer to neutral
+
+
+def test_auto_never_adds_clipping_and_dark_scenes_get_brighter():
+    dark = _grey_scene(level=0.12)
+    auto = pa.auto_adjust(dark, [], np.zeros((240, 320), np.float32))
+    assert auto['exposure'] > 10
+    rgb = cv2.cvtColor(dark, cv2.COLOR_BGR2RGB).astype(np.float32) / 255
+    out = pa.apply_tone(rgb, auto['exposure'] / 100)
+    assert (out >= 0.995).any(axis=-1).mean() <= (rgb >= 0.995).any(axis=-1).mean() + 0.006
+
+
+def test_face_exposure_does_not_normalise_skin_tone():
+    # A well-lit portrait with deep skin: the face is darker than a light-skinned
+    # face would be, but the photo is fine; auto must not brighten it.
+    img = portrait(background=(170, 170, 170))
+    face = np.zeros(img.shape[:2], np.uint8)
+    cv2.ellipse(face, (200, 175), (50, 66), 0, 0, 360, 255, -1)
+    img[face > 0] = (45, 62, 92)  # deep skin, BGR
+    a = analyze(img, [yunet_row(*FACE)])
+    assert abs(a.auto['exposure']) <= 3 and a.auto['shadows'] == 0
