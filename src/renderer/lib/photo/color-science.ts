@@ -78,17 +78,12 @@ export function measureFaceSkinLuminance(
     }
   }
 
-  const globalSkinOkLuma = globalSkin.length >= 12
-    ? medianOf(globalSkin, 0.55)
-    : globalSubject.length >= 12
-      ? medianOf(globalSubject, 0.55)
-      : 0.55
-
   const primary = [...faces]
     .sort((a, b) => b.box[2] * b.box[3] - a.box[2] * a.box[3])
     .slice(0, maxFaces)
 
   const faceOkLumas: number[] = []
+  const faceSkinAll: number[] = []
   for (const face of primary) {
     const [bx, by, bw, bh] = face.box
     const x0 = Math.max(0, Math.floor(bx * photoWidth))
@@ -109,22 +104,37 @@ export function measureFaceSkinLuminance(
         const { skin } = sampleSkinAt(x, y)
         const p = (y * photoWidth + x) * 4
         const okL = rgbToOklabL(photoRgba[p] / 255, photoRgba[p + 1] / 255, photoRgba[p + 2] / 255)
-        if (skin >= 128) strongSkin.push(okL)
-        else if (skin >= 64) softSkin.push(okL)
+        if (skin >= 128) {
+          strongSkin.push(okL)
+          faceSkinAll.push(okL)
+        } else if (skin >= 64) {
+          softSkin.push(okL)
+        }
         if (x >= ix0 && x < ix1 && y >= iy0 && y < iy1) innerBox.push(okL)
       }
     }
 
     if (strongSkin.length >= 8) {
-      faceOkLumas.push(medianOf(strongSkin, globalSkinOkLuma))
+      faceOkLumas.push(medianOf(strongSkin, 0.55))
     } else if (strongSkin.length + softSkin.length >= 8) {
-      faceOkLumas.push(medianOf([...strongSkin, ...softSkin], globalSkinOkLuma))
+      faceOkLumas.push(medianOf([...strongSkin, ...softSkin], 0.55))
     } else if (innerBox.length >= 4) {
-      faceOkLumas.push(medianOf(innerBox, globalSkinOkLuma))
+      faceOkLumas.push(medianOf(innerBox, 0.55))
     } else {
-      faceOkLumas.push(globalSkinOkLuma)
+      faceOkLumas.push(0.55)
     }
   }
+
+  // Prefer detected face skin pixels so global reference exposure is never diluted by background/clothing.
+  const globalSkinOkLuma = faceSkinAll.length >= 12
+    ? medianOf(faceSkinAll, 0.55)
+    : globalSkin.length >= 12
+      ? medianOf(globalSkin, 0.55)
+      : faceOkLumas.length > 0
+        ? medianOf(faceOkLumas, 0.55)
+        : globalSubject.length >= 12
+          ? medianOf(globalSubject, 0.55)
+          : 0.55
 
   return { faceOkLumas, globalSkinOkLuma }
 }
@@ -333,13 +343,30 @@ export function applySkinGamutProtection(
 
 /**
  * Strict subject-matte gating used by Pass 2 Spotlight/Key Light relighting.
- * Mirrors PASS2_RELIGHT_FRAGMENT: zeros out outer low-alpha guided-filter matte bleed (<0.37)
- * so foreground flash lift never creates a glowing halo in the dark background ring around silhouettes.
+ * Mirrors PASS2_RELIGHT_FRAGMENT: zeros out outer low-alpha guided-filter matte bleed (<0.42)
+ * on normal/well-lit scenes so foreground flash lift never creates a glowing halo, while
+ * smoothly bridging antialiased dark-subject silhouette pixels on strongly lifted backlit photos
+ * so no dark "sticker" outline trough forms between foreground and background.
  */
-export function computeFlashMatteGate(subjectMask: number, skinMask: number): number {
-  const matteGate = smoothstep(0.37, 0.68, clamp(subjectMask, 0, 1))
-  const innerSkinBoost = smoothstep(0.35, 0.60, clamp(subjectMask, 0, 1)) * smoothstep(0.25, 0.60, clamp(skinMask, 0, 1))
-  return Math.max(matteGate, innerSkinBoost)
+export function computeFlashMatteGate(
+  subjectMask: number,
+  skinMask: number,
+  backlitContext?: { srcOkL: number; bgOkL: number; localRefOkL: number; headroom: number; headProximity?: number }
+): number {
+  const sm = clamp(subjectMask, 0, 1)
+  const sk = clamp(skinMask, 0, 1)
+  const matteGate = smoothstep(0.44, 0.70, sm)
+  const innerSkinBoost = smoothstep(0.38, 0.62, sm) * smoothstep(0.25, 0.60, sk)
+  let backlitEdgeGate = 0
+  if (backlitContext) {
+    const fgDarkerThanBg = smoothstep(0.10, 0.28, backlitContext.bgOkL - backlitContext.localRefOkL)
+    const strongLift = smoothstep(0.18, 0.34, backlitContext.headroom)
+    const pxDarkerThanBg = smoothstep(0.015, 0.095, backlitContext.bgOkL - backlitContext.srcOkL)
+    const headProximity = clamp(backlitContext.headProximity ?? 1, 0, 1)
+    const backlitAlpha = clamp((sm - 0.02) / 0.90, 0, 1)
+    backlitEdgeGate = backlitAlpha * fgDarkerThanBg * strongLift * pxDarkerThanBg * headProximity
+  }
+  return Math.max(matteGate, innerSkinBoost, backlitEdgeGate)
 }
 
 /**
@@ -354,11 +381,11 @@ export function computeEdgeAwareDenoiseProtect(
   denoiseStrength: number
 ): number {
   const dn = clamp(denoiseStrength, 0, 1)
-  const gradLo = lerp(0.058, 0.094, dn)
-  const gradHi = lerp(0.160, 0.215, dn)
+  const gradLo = lerp(0.058, 0.115, dn)
+  const gradHi = lerp(0.160, 0.230, dn)
   const contourEdge = Math.max(
     smoothstep(gradLo, gradHi, Math.max(0, localLumaGrad)),
-    smoothstep(0.10, 0.32, Math.max(0, subjectMatteGrad)),
+    smoothstep(0.10, 0.30, Math.max(0, subjectMatteGrad)),
     smoothstep(0.20, 0.48, Math.max(0, skinMaskGrad))
   )
   return 1 - contourEdge * 0.92
