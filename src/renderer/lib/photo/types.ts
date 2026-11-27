@@ -22,6 +22,14 @@ export interface FlashSettings {
   focusY: number
   /** Normalized inverse-square flash spread radius (0.15–0.9). */
   focusRadius: number
+  /** Controllable 3D flash light horizontal direction (-1 left to +1 right). */
+  lightX: number
+  /** Controllable 3D flash light vertical direction (-1 below to +1 above lens). */
+  lightY: number
+  /** Controllable 3D flash frontal distance bias (0.35–1.5). */
+  lightZ: number
+  /** Subtle specular eye catchlights intensity (0–100, gated on detected faces). */
+  catchlights: number
 }
 
 export interface CleanSkinSettings {
@@ -35,6 +43,10 @@ export interface CleanSkinSettings {
   skinProtection: number
   /** Gentle luminous clarity lift on skin midtones (0–100). */
   skinClarity: number
+  /** Frequency-separated edge-preserving skin smoothing (0–100). Preserves pores & eyes/brows/lips. */
+  skinSmoothing: number
+  /** Landmark-guided crescent lift under eyes preserving natural skin texture (0–100). */
+  underEyeLift: number
 }
 
 export interface ToneAdjustments {
@@ -84,8 +96,9 @@ export interface MaskBrushSettings {
 export interface RelightProviderConfig {
   mode: RelightEngineMode
   endpointUrl: string
-  apiKey: string
   model: RelightModelKind
+  /** User acknowledged that external neural relighting uploads a downscaled photo to endpointUrl. */
+  uploadConsent: boolean
 }
 
 export interface CustomPhotoPreset {
@@ -137,7 +150,11 @@ export const DEFAULT_FLASH_SETTINGS: FlashSettings = {
   warmth: 0,
   focusX: 0.5,
   focusY: 0.42,
-  focusRadius: 0.48
+  focusRadius: 0.48,
+  lightX: 0,
+  lightY: 0.18,
+  lightZ: 1.0,
+  catchlights: 0
 }
 
 export const DEFAULT_CLEAN_SKIN_SETTINGS: CleanSkinSettings = {
@@ -145,7 +162,9 @@ export const DEFAULT_CLEAN_SKIN_SETTINGS: CleanSkinSettings = {
   porcelainTone: 0,
   highlightRollOff: 0,
   skinProtection: 75,
-  skinClarity: 0
+  skinClarity: 0,
+  skinSmoothing: 0,
+  underEyeLift: 0
 }
 
 export const DEFAULT_TONE_ADJUSTMENTS: ToneAdjustments = {

@@ -68,17 +68,19 @@ $$L_{\text{flash}}(x) = k_d \max(0, \mathbf{n}(x) \cdot \mathbf{l}_{\text{front}
 
 - Surfaces facing the camera (**forehead center, nose bridge, upper cheekbones, chin, collarbones**) receive stronger frontal bounce.
 - Surfaces curving away (**jawline edges, nose sides, temple falloff, under-chin shadow**) retain subtle sculptural shading so the face keeps 3D depth rather than turning into a flat cutout.
-- Even in a lightweight real-time GPU approximation (without a heavyweight 3DMM mesh), estimating local surface relief from multi-scale luminance gradients combined with a portrait radial contour prior reproduces convincing frontal relief at 60fps.
+- In BridgeClip's **Pass 2**, when local YuNet face analysis (`photo:analyze`) detects faces and 5-point landmarks, the shader reconstructs a smooth analytical 3D face normal field (ellipsoidal head contour + nose bridge/tip ridge, zygomatic cheekbones, forehead dome, chin prominence, and eye sockets rotated to face roll) driven by a controllable 3D flash direction vector (`lightX, lightY, lightZ`) via wrap Lambertian diffuse + soft Blinn-Phong specular lighting, plus subtle landmark-aligned eye catchlights. When no faces are detected, it falls back gracefully to the radial prior and multi-scale luminance gradient normal.
 
-### 2.4 Identity & Texture Preservation — MT Lab's Consistent Feature Transport (CFT)
+### 2.4 Identity & Texture Preservation — MT Lab's CFT & External Neural Workers
 
 Early diffusion-based relighting models suffered from **"AI plastic" artifacts**: skin pores vanished, makeup shifted, eyes drifted, or clothing patterns hallucinated.
 
-**MT Lab's Consistent Feature Transport (CFT)** (*ECCV, arXiv:2607.17833*, `github.com/Dixin-Lab/CFT`) solves this by formulating image relighting inside a **Rectified Flow** framework with **dual-transport trajectory supervision**:
+**MT Lab's Consistent Feature Transport (CFT)** (*ECCV, arXiv:2607.17833*, `github.com/Dixin-Lab/CFT`) proposes solving this inside a **Rectified Flow** framework with **dual-transport trajectory supervision**:
 
 - **Illumination vs. Identity Decoupling:** Separates the flow velocity field governing lighting/shading transport from high-frequency content and identity features.
-- **Trajectory-Level Consistency:** Rather than supervising only the final denoised pixel output, CFT constrains intermediate transport features along the ODE trajectory to stay aligned with the source identity representation.
-- **Preserved Micro-Detail:** Skin pores, fine eyelashes, freckles, makeup gradients, and fabric weave pass cleanly through the transport pathway while global and local illumination shifts cleanly to match frontal flash lighting.
+- **Trajectory-Level Consistency:** Constrains intermediate transport features along the ODE trajectory to stay aligned with the source identity representation.
+- **Preserved Micro-Detail:** Skin pores, fine eyelashes, freckles, makeup gradients, and fabric weave pass cleanly through the transport pathway while illumination shifts to match frontal flash lighting.
+
+> **Pretrained Weights Availability Note:** As of this implementation, **MT Lab's CFT (`github.com/Dixin-Lab/CFT`) has no publicly released pretrained weights yet**. Consequently, BridgeClip's optional external neural relighting endpoint currently targets models with publicly released weights (such as **IC-Light** or compatible custom HTTP relighting workers), while our local 4-pass WebGL2 engine provides zero-download, zero-network analytical 3D face-normal relighting, frequency-separated skin smoothing, under-eye lift, and catchlights out of the box (with no automatic multi-GB model downloads).
 
 ### 2.5 Edge Harmonization & Intensity Sweet Spot
 
@@ -171,17 +173,21 @@ BridgeClip implements a **two-tier hybrid architecture** that gives instant 60fp
 
 ### Tier 2 — Pluggable Neural Relighting Backend (`src/main/photo-editor.ts`)
 
-Because BridgeClip's sandboxed renderer enforces `connect-src 'none'` via Content Security Policy, external neural relighting requests are mediated cleanly through Electron's main process (`photo:relight` IPC channel):
+Because BridgeClip's sandboxed renderer enforces `connect-src 'none'` via Content Security Policy, external neural relighting requests are mediated cleanly through Electron's main process (`photo:relight` IPC channel). Because **MT Lab's CFT has no publicly released pretrained weights yet**, external workers currently target models with released weights such as **IC-Light** or compatible HTTP relighting servers (while BridgeClip's local 4-pass WebGL2 engine provides zero-download face-normal relighting out of the box):
 
-- **Protocol:** `POST <endpointUrl>` with JSON payload `{ image: "data:image/png;base64,...", model: "cft" | "ic-light" | "custom", strength: 0.7, preserve_background: 0.78, prompt: "..." }` and optional `Authorization: Bearer <apiKey>` header.
+- **Protocol:** `POST <endpointUrl>` with JSON payload `{ image: "data:image/png;base64,...", model: "ic-light" | "custom" | "cft", strength: 0.7, preserve_background: 0.78 }` and an optional `Authorization: Bearer <token>` header injected strictly in the main process.
 - **Expected Response:** JSON `{ image: "data:image/png;base64,..." }` (or `{ image_base64: "..." }`) containing the relit portrait at matching dimensions.
-- **Graceful Fallback:** If no external endpoint is configured, or if the worker is offline / times out, BridgeClip reports the status cleanly and falls back automatically to the built-in 4-pass WebGL2 subject-aware flash relighting engine.
-- **Security:** Strictly validates IPC sender frame (`assertTrustedSender`), enforces HTTP(S) URL validation (`isWebUrl`), bounds request/response payload size and timeout, and keeps full-res exports inside user-chosen paths via native `dialog.showSaveDialog` (`photo:saveExport`).
+- **Graceful Fallback:** If no external endpoint is configured, if upload disclosure consent has not been confirmed, or if the worker is offline / times out, BridgeClip reports the status cleanly and falls back automatically to the built-in 4-pass WebGL2 analytical 3D face-normal flash relighting engine.
+- **Security Hardening:**
+  - **Main-process-only credentials:** API tokens are never held in renderer state or sent over `photo:relight` IPC; they are stored encrypted in the OS keychain (`safeStorage`) or read from `BRIDGECLIP_RELIGHT_API_KEY` in the main process, exposing only a boolean status (`photo:relightKeyStatus`).
+  - **SSRF & Redirect Protection:** Remote endpoints must use HTTPS and resolve strictly to public routable addresses (`network-policy.ts`), while plain HTTP is restricted to explicit loopback workers (`127.0.0.1`, `::1`, `localhost`). Fetch enforces `redirect: 'error'` and rejects 3xx responses so redirects can never bypass SSRF checks or leak auth headers.
+  - **Bounded Response Stream:** Responses are streamed with a strict 32 MB byte cap before JSON parsing to prevent memory exhaustion.
+  - **Explicit Upload Disclosure:** The UI discloses external photo upload and requires explicit user consent before sending pixels off-device.
 
-### Connecting a Local CFT / IC-Light GPU Worker (Optional)
+### Connecting a Local IC-Light or Compatible HTTP GPU Worker (Optional)
 
-To plug in a local GPU server running MT Lab's CFT or IC-Light:
+To plug in a local GPU server running IC-Light (or a future CFT release once pretrained weights are published):
 
 1. Expose a `POST /relight` endpoint (e.g., `http://127.0.0.1:8189/relight`) accepting `{ image, strength, preserve_background, model }` and returning `{ image: "data:image/png;base64,..." }`.
-2. Open BridgeClip → **Photo** (`⌘8`) → **Flash** tab → **Relighting Engine** → switch to **External Neural API**, enter the endpoint URL, and click **Run AI Flash**.
+2. Open BridgeClip → **Photo** (`⌘8`) → **Flash** tab → **Relighting Engine** → switch to **Neural API**, review and confirm the external upload notice, enter the endpoint URL (and optionally save a Bearer token to the OS keychain), and click **Run AI Flash**.
 3. Once the relit frame returns, BridgeClip uploads it into `uRelitTex` and the **Flash Intensity** slider blends original vs. neural-relit pixels on the GPU at 60fps with full mask-brush refinement support.

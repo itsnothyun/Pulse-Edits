@@ -1,6 +1,5 @@
 export interface PhotoRelightRequest {
   endpointUrl: string
-  apiKey?: string
   model: 'cft' | 'ic-light' | 'custom'
   imageDataUrl: string
   strength: number
@@ -10,6 +9,17 @@ export interface PhotoRelightRequest {
 export interface PhotoRelightResponse {
   ok: boolean
   relitImageDataUrl?: string
+  error?: string
+}
+
+export interface PhotoRelightKeyStatus {
+  hasApiKey: boolean
+  source: 'saved' | 'env' | 'none'
+}
+
+export interface PhotoSetRelightKeyResponse {
+  ok: boolean
+  status?: PhotoRelightKeyStatus
   error?: string
 }
 

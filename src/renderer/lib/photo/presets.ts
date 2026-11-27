@@ -38,14 +38,17 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
       contourDepth: 58,
       ambientRetention: 78,
       edgeHarmonize: 68,
-      warmth: 0
+      warmth: 0,
+      catchlights: 24
     },
     skin: {
       deYellow: 22,
       porcelainTone: 4,
       highlightRollOff: 38,
       skinProtection: 82,
-      skinClarity: 14
+      skinClarity: 14,
+      skinSmoothing: 18,
+      underEyeLift: 14
     },
     adjustments: {
       contrast: 8,
@@ -67,14 +70,17 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
       contourDepth: 72,
       ambientRetention: 82,
       edgeHarmonize: 72,
-      warmth: -4
+      warmth: -4,
+      catchlights: 32
     },
     skin: {
       deYellow: 34,
       porcelainTone: 10,
       highlightRollOff: 54,
       skinProtection: 84,
-      skinClarity: 22
+      skinClarity: 22,
+      skinSmoothing: 24,
+      underEyeLift: 18
     },
     adjustments: {
       contrast: 14,
@@ -96,14 +102,17 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
       contourDepth: 60,
       ambientRetention: 76,
       edgeHarmonize: 70,
-      warmth: -18
+      warmth: -18,
+      catchlights: 28
     },
     skin: {
       deYellow: 64,
       porcelainTone: 36,
       highlightRollOff: 48,
       skinProtection: 84,
-      skinClarity: 24
+      skinClarity: 24,
+      skinSmoothing: 26,
+      underEyeLift: 20
     },
     adjustments: {
       exposure: 6,
@@ -127,14 +136,17 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
       contourDepth: 56,
       ambientRetention: 74,
       edgeHarmonize: 65,
-      warmth: 14
+      warmth: 14,
+      catchlights: 24
     },
     skin: {
       deYellow: 26,
       porcelainTone: -18,
       highlightRollOff: 42,
       skinProtection: 80,
-      skinClarity: 16
+      skinClarity: 16,
+      skinSmoothing: 20,
+      underEyeLift: 14
     },
     adjustments: {
       contrast: 10,
@@ -189,14 +201,17 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
       contourDepth: 44,
       ambientRetention: 70,
       edgeHarmonize: 78,
-      warmth: 8
+      warmth: 8,
+      catchlights: 18
     },
     skin: {
       deYellow: 28,
       porcelainTone: 0,
       highlightRollOff: 34,
       skinProtection: 82,
-      skinClarity: 14
+      skinClarity: 14,
+      skinSmoothing: 16,
+      underEyeLift: 16
     },
     adjustments: {
       exposure: 8,
@@ -220,7 +235,9 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
       porcelainTone: 4,
       highlightRollOff: 28,
       skinProtection: 86,
-      skinClarity: 10
+      skinClarity: 10,
+      skinSmoothing: 10,
+      underEyeLift: 8
     },
     adjustments: {
       contrast: 6,
@@ -242,7 +259,9 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
       porcelainTone: 30,
       highlightRollOff: 44,
       skinProtection: 86,
-      skinClarity: 22
+      skinClarity: 22,
+      skinSmoothing: 28,
+      underEyeLift: 20
     },
     adjustments: {
       exposure: 8,
@@ -265,7 +284,9 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
       porcelainTone: -4,
       highlightRollOff: 36,
       skinProtection: 82,
-      skinClarity: 12
+      skinClarity: 12,
+      skinSmoothing: 18,
+      underEyeLift: 14
     },
     adjustments: {
       contrast: 10,

@@ -26,10 +26,12 @@ import type { UpdateState } from '../shared/updates'
 import type { OutputStorageUsage } from '../shared/output-storage'
 import type { YouTubePreview } from '../shared/youtube-preview'
 import type {
+  PhotoRelightKeyStatus,
   PhotoRelightRequest,
   PhotoRelightResponse,
   PhotoSaveExportRequest,
-  PhotoSaveExportResponse
+  PhotoSaveExportResponse,
+  PhotoSetRelightKeyResponse
 } from '../shared/photo-editor'
 import type {
   AppDataScope,
@@ -285,6 +287,10 @@ export interface BridgeClipAPI {
     selectImage: () => Promise<string | null>
     saveExport: (request: PhotoSaveExportRequest) => Promise<PhotoSaveExportResponse>
     relight: (request: PhotoRelightRequest) => Promise<PhotoRelightResponse>
+    relightKeyStatus: () => Promise<PhotoRelightKeyStatus>
+    setRelightApiKey: (value: string) => Promise<PhotoSetRelightKeyResponse>
+    copyRecipeText: (text: string) => Promise<boolean>
+    readRecipeText: () => Promise<string | null>
   }
 }
 
@@ -455,7 +461,11 @@ const api: BridgeClipAPI = {
   photo: {
     selectImage: () => ipcRenderer.invoke('photo:selectImage'),
     saveExport: (request) => ipcRenderer.invoke('photo:saveExport', request),
-    relight: (request) => ipcRenderer.invoke('photo:relight', request)
+    relight: (request) => ipcRenderer.invoke('photo:relight', request),
+    relightKeyStatus: () => ipcRenderer.invoke('photo:relightKeyStatus'),
+    setRelightApiKey: (value) => ipcRenderer.invoke('photo:setRelightApiKey', value),
+    copyRecipeText: (text) => ipcRenderer.invoke('photo:copyRecipeText', text),
+    readRecipeText: () => ipcRenderer.invoke('photo:readRecipeText')
   }
 }
 
