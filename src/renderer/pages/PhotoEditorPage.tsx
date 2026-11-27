@@ -19,6 +19,7 @@ import {
 import { cn, errorMessage, localFileUrl } from '../lib/utils'
 import { getApi } from '../lib/ipc'
 import { analyzeImageSubject } from '../lib/photo/color-science'
+import { runFaceAnalysis } from '../lib/photo/face-analysis'
 import { parseCubeLut } from '../lib/photo/lut'
 import { PHOTO_PRESETS } from '../lib/photo/presets'
 import { runRelightPass } from '../lib/photo/relight-provider'
@@ -94,6 +95,9 @@ export function PhotoEditorPage(): React.JSX.Element {
   // Async flash analysis & export state
   const [analyzingFlash, setAnalyzingFlash] = useState(false)
   const [relightStatus, setRelightStatus] = useState<string | null>(null)
+  // Local face analysis: replaces the colour-only subject estimate with a real matte.
+  const [faceStatus, setFaceStatus] = useState<{ state: 'running' | 'faces' | 'none' | 'unavailable'; text: string } | null>(null)
+  const loadTokenRef = useRef(0)
   const [exportOpen, setExportOpen] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState<string | null>(null)
@@ -202,6 +206,7 @@ export function PhotoEditorPage(): React.JSX.Element {
         if (!engine) return
 
         sourceImgRef.current = img
+        const token = ++loadTokenRef.current
         const dims = engine.setSourceImage(img, img.naturalWidth, img.naturalHeight)
 
         // Downsample into 128px analysis buffer for fast subject & skin centroid estimation
@@ -242,6 +247,34 @@ export function PhotoEditorPage(): React.JSX.Element {
         setPan({ x: 0, y: 0 })
         setSplitPos(null)
         setPickingFocus(false)
+
+        // The colour estimate above is instant; refine it with the local face analysis (~1 s).
+        const autoFocus = usePhotoEditorStore.getState().editState.flash
+        setFaceStatus({ state: 'running', text: 'Finding faces…' })
+        void runFaceAnalysis(img, img.naturalWidth, img.naturalHeight, getApi()?.photoAnalysis?.analyze)
+          .then((outcome) => {
+            if (token !== loadTokenRef.current || outcome.kind === 'superseded') return
+            if (outcome.kind === 'faces') {
+              const { subject, analysis } = outcome.result
+              autoAnalysisRef.current = subject
+              engine.setSubjectAnalysis(subject, true)
+              const focus = { focusX: subject.focusX, focusY: subject.focusY, focusRadius: subject.focusRadius }
+              // Move the flash anchor only if the user has not placed it by hand meanwhile.
+              const current = usePhotoEditorStore.getState().editState.flash
+              if (current.focusX === autoFocus.focusX && current.focusY === autoFocus.focusY) updateFlash(focus)
+              setThumbnails(engine.renderPresetThumbnails(PHOTO_PRESETS, focus, 136))
+              const count = analysis.faces.length
+              setFaceStatus({ state: 'faces', text: `${count} face${count === 1 ? '' : 's'} · subject mask` })
+            } else if (outcome.kind === 'no-faces') {
+              setFaceStatus({ state: 'none', text: 'No face found · colour mask' })
+            } else {
+              setFaceStatus({ state: 'unavailable', text: 'Colour mask' })
+              console.warn('[photo] face analysis unavailable:', outcome.message)
+            }
+          })
+          .catch(() => {
+            if (token === loadTokenRef.current) setFaceStatus({ state: 'unavailable', text: 'Colour mask' })
+          })
       } catch (error) {
         setEngineError(errorMessage(error, 'Could not load photo into the editor.'))
       }
@@ -592,6 +625,18 @@ export function PhotoEditorPage(): React.JSX.Element {
               <span className="font-mono text-2xs tabular text-ink-subtle">
                 {photo.width}×{photo.height}
               </span>
+              {faceStatus && (
+                <span
+                  className="truncate text-2xs text-ink-subtle"
+                  data-testid="photo-face-status"
+                  data-state={faceStatus.state}
+                  title={faceStatus.state === 'faces'
+                    ? 'Flash and skin effects follow the detected people. Analysed on this computer.'
+                    : 'Effects use a colour-based estimate of the subject.'}
+                >
+                  {faceStatus.text}
+                </span>
+              )}
             </div>
           )}
           {notice && (
