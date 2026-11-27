@@ -351,13 +351,26 @@ test('measureFaceSkinLuminance separates dim night faces from bright studio face
 test('matte-gated flash lift and edge-aware night denoise protect silhouettes and jawlines', () => {
   const { computeFlashMatteGate, computeEdgeAwareDenoiseProtect } = loadPhotoModules()
 
-  // Outer low-alpha matte skirt (< 0.35) receives zero flash lift -> no halo spill into dark background ring
+  // Outer low-alpha matte skirt (< 0.38) receives zero flash lift on normal scenes -> no halo spill into background ring
   assert.equal(computeFlashMatteGate(0.0, 0.0), 0)
   assert.equal(computeFlashMatteGate(0.15, 0.0), 0)
   assert.equal(computeFlashMatteGate(0.34, 0.0), 0)
+  assert.equal(computeFlashMatteGate(0.42, 0.0), 0)
   // Core subject and skin inside the silhouette receive full lift
   assert.equal(computeFlashMatteGate(0.85, 0.8), 1)
   assert.ok(computeFlashMatteGate(0.52, 0.7) > computeFlashMatteGate(0.52, 0.0), 'inner skin stays smoothly supported near contour')
+
+  // Backlit dark subject lifted strongly against a brighter background bridges antialiased edge pixels
+  // monotonically (no zero-lift dark "sticker" trough) while keeping pure background pixels at zero.
+  const backlitPureBg = computeFlashMatteGate(0.15, 0.0, { srcOkL: 0.60, bgOkL: 0.60, localRefOkL: 0.24, headroom: 0.435 })
+  assert.equal(backlitPureBg, 0, 'pure background pixel at bgOkL gets zero backlit edge lift')
+  const backlitEdge1 = computeFlashMatteGate(0.18, 0.0, { srcOkL: 0.50, bgOkL: 0.60, localRefOkL: 0.24, headroom: 0.435 })
+  const backlitEdge2 = computeFlashMatteGate(0.35, 0.0, { srcOkL: 0.44, bgOkL: 0.60, localRefOkL: 0.24, headroom: 0.435 })
+  const backlitEdge3 = computeFlashMatteGate(0.55, 0.0, { srcOkL: 0.36, bgOkL: 0.60, localRefOkL: 0.24, headroom: 0.435 })
+  assert.ok(backlitEdge1 > 0.1 && backlitEdge2 > backlitEdge1 && backlitEdge3 > backlitEdge2, 'backlit transition ramps monotonically')
+  // Well-lit photo with low headroom never activates backlit edge lift in the outer ring
+  const wellLitRing = computeFlashMatteGate(0.25, 0.0, { srcOkL: 0.60, bgOkL: 0.88, localRefOkL: 0.54, headroom: 0.135 })
+  assert.equal(wellLitRing, 0, 'well-lit scene keeps outer skirt strictly zero to avoid halos')
 
   // Flat noisy night cheek (low coherent Sobel gradient & zero matte gradient) gets full grain denoising (~1.0)
   const flatCheek = computeEdgeAwareDenoiseProtect(0.04, 0.0, 0.0, 1.0)
