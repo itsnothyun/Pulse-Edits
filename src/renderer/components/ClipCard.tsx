@@ -213,7 +213,7 @@ export function ClipCard({
             <ActionMenu label={`Actions for “${title}”`} disabled={markingPosted || actionsDisabled} actions={[
               ...(onPost ? [{ label: 'Post or schedule', icon: <Send className="h-3.5 w-3.5" />, onSelect: onPost }] : []),
               ...(onAddToAutomation ? [{ label: 'Add to automation', icon: <ListPlus className="h-3.5 w-3.5" />, onSelect: onAddToAutomation }] : []),
-              ...(onEditStill && thumb ? [{ label: 'Edit still in Photo', icon: <Aperture className="h-3.5 w-3.5" />, onSelect: () => onEditStill(localFileUrl(thumb), `${title}.jpg`) }] : []),
+              ...(onEditStill && thumb ? [{ label: 'Edit still in Stills', icon: <Aperture className="h-3.5 w-3.5" />, onSelect: () => onEditStill(localFileUrl(thumb), `${title}.jpg`) }] : []),
               ...(onSetPosted && postingStatus && (postingStatus.state !== 'posted' || postingStatus.manuallyPosted) ? [postingStatus.manuallyPosted
                 ? { label: 'Undo manual posted mark', icon: <Undo2 className="h-3.5 w-3.5" />, onSelect: () => { void setPosted(false) } }
                 : { label: 'Mark as posted', icon: <Check className="h-3.5 w-3.5" />, onSelect: () => { void setPosted(true) } }] : []),

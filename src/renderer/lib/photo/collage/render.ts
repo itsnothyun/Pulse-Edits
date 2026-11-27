@@ -1,4 +1,4 @@
-import { canvasSize, coverCrop, frameNumber, panelTimecode, toPixels } from './layout'
+import { canvasSize, clampCellAdjust, defaultCellAdjust, frameNumber, panelTimecode, toPixels, type CellAdjust } from './layout'
 import type { CollageDecor, CollageFont, CollageTemplate, CollageText } from './templates'
 
 export interface CollagePhoto {
@@ -17,6 +17,8 @@ export interface CollageInput {
   scale?: number
   /** Grain pattern seed, so re-renders and exports match. */
   seed?: number
+  /** The user's framing per cell (index into template.cells); cover framing when missing. */
+  adjust?: (CellAdjust | null | undefined)[]
 }
 
 const FONTS: Record<CollageFont, { family: string; weight: number; style: string }> = {
@@ -105,6 +107,25 @@ function drawDecor(ctx: CanvasRenderingContext2D, d: CollageDecor, template: Col
   }
 }
 
+/** A cell's framing: the user's, kept sensible, or the cover framing around the photo's focus. */
+export function cellAdjust(photo: CollagePhoto, cell: CollageTemplate['cells'][number], template: CollageTemplate, adjust?: CellAdjust | null): CellAdjust {
+  // Framing is resolution independent: measure the cell at full size.
+  const r = toPixels(cell, template, 1)
+  return adjust
+    ? clampCellAdjust(adjust, photo.width, photo.height, r.w, r.h)
+    : defaultCellAdjust(photo.width, photo.height, r.w, r.h, photo.focus)
+}
+
+/** Draw a photo into a (clipped) cell with its framing: centre point, zoom, rotation, flip. */
+function drawCellPhoto(ctx: CanvasRenderingContext2D, photo: CollagePhoto, r: { x: number; y: number; w: number; h: number }, a: CellAdjust, background: string): void {
+  const scale = Math.max(r.w / photo.width, r.h / photo.height) * a.zoom
+  if (a.zoom < 1 || a.rotate !== 0) { ctx.fillStyle = background; ctx.fillRect(r.x, r.y, r.w, r.h) }
+  ctx.translate(r.x + r.w / 2, r.y + r.h / 2)
+  if (a.rotate) ctx.rotate((a.rotate * Math.PI) / 180)
+  ctx.scale(a.flip ? -scale : scale, scale)
+  ctx.drawImage(photo.source, -a.cx * photo.width, -a.cy * photo.height)
+}
+
 /** Seeded film grain: a small noise tile blended over the whole canvas. */
 function drawGrain(ctx: CanvasRenderingContext2D, width: number, height: number, amount: number, seed: number): void {
   if (amount <= 0) return
@@ -133,7 +154,7 @@ function drawGrain(ctx: CanvasRenderingContext2D, width: number, height: number,
 
 /** Render the whole collage (all slides side by side) to a canvas. */
 export function renderCollage(input: CollageInput, target?: HTMLCanvasElement): HTMLCanvasElement {
-  const { template, photos, texts = {}, scale = 1, seed = 7 } = input
+  const { template, photos, texts = {}, scale = 1, seed = 7, adjust = [] } = input
   const { width, height } = canvasSize(template, scale)
   const canvas = target ?? document.createElement('canvas')
   canvas.width = width
@@ -144,7 +165,7 @@ export function renderCollage(input: CollageInput, target?: HTMLCanvasElement): 
   ctx.fillStyle = template.background
   ctx.fillRect(0, 0, width, height)
 
-  for (const cell of template.cells) {
+  template.cells.forEach((cell, index) => {
     const r = toPixels(cell, template, scale)
     const radius = (cell.radius ?? 0) * canvasSize(template, scale).slideWidth
     const photo = photos[cell.photo] ?? null
@@ -152,13 +173,12 @@ export function renderCollage(input: CollageInput, target?: HTMLCanvasElement): 
     roundRect(ctx, r.x, r.y, r.w, r.h, radius)
     ctx.clip()
     if (photo) {
-      const c = coverCrop(photo.width, photo.height, r.w, r.h, photo.focus)
-      ctx.drawImage(photo.source, c.sx, c.sy, c.sw, c.sh, r.x, r.y, r.w, r.h)
+      drawCellPhoto(ctx, photo, r, cellAdjust(photo, cell, template, adjust[index]), template.background)
     } else {
       drawPlaceholder(ctx, r.x, r.y, r.w, r.h)
     }
     ctx.restore()
-  }
+  })
   drawGrain(ctx, width, height, template.grain ?? 0, seed)
   for (const d of template.decor ?? []) drawDecor(ctx, d, template, scale)
   for (const t of template.texts) drawText(ctx, t, texts[t.key] ?? t.default, template, scale)

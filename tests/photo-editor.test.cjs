@@ -265,15 +265,16 @@ test('subject analyzer localizes an off-center portrait over a dim background', 
 })
 
 test('curated preset library covers all Flash and Editorial presets with valid defaults', () => {
-  const { PHOTO_PRESETS, BUILTIN_LUT_TRANSFORMS, getPresetById, buildStateFromPreset } = loadPhotoModules()
+  const { PHOTO_PRESETS, BUILTIN_LUT_TRANSFORMS, EXTRACTED_LUT_IDS, getPresetById, buildStateFromPreset } = loadPhotoModules()
   const expectedIds = [
     'ai-flash', 'flash-pro', 'cool-white-flash', 'canon-flash', 'ricoh-flash', 'night-fill',
-    'untouched-clean', 'porcelain-dew', 'soft-studio', 'warm-night', 'ccd-2004', 'film-glow', 'cinema-cool'
+    'untouched-clean', 'porcelain-dew', 'soft-studio', 'warm-night', 'ccd-2004', 'film-glow', 'cinema-cool',
+    'extracted-flash', 'extracted-shadow', 'extracted-highlight', 'extracted-mono', 'extracted-invert'
   ]
   for (const id of expectedIds) {
     const preset = getPresetById(id)
     assert.ok(preset, `missing preset ${id}`)
-    assert.ok(BUILTIN_LUT_TRANSFORMS[preset.lutId], `preset ${id} references unknown LUT ${preset.lutId}`)
+    assert.ok(BUILTIN_LUT_TRANSFORMS[preset.lutId] || EXTRACTED_LUT_IDS.has(preset.lutId), `preset ${id} references unknown LUT ${preset.lutId}`)
     assert.ok(preset.name.length > 0 && preset.subtitle.length > 0 && preset.description.length > 0)
   }
 
@@ -298,6 +299,17 @@ test('curated preset library covers all Flash and Editorial presets with valid d
   assert.equal(getPresetById('canon-flash').name, 'Pocket Flash')
   assert.equal(getPresetById('ricoh-flash').name, 'Street Flash')
   assert.equal(getPresetById('night-fill').name, 'Night Fill')
+})
+
+test('archived LUTs decode into valid tiled GPU textures', () => {
+  const { EXTRACTED_LUT_IDS, getBuiltinLut } = loadPhotoModules()
+  for (const id of EXTRACTED_LUT_IDS) {
+    const lut = getBuiltinLut(id)
+    assert.equal(lut.data.length, lut.width * lut.height * 4, `${id} has an invalid texture buffer`)
+    assert.ok(lut.size >= 16 && lut.size <= 32, `${id} has an unexpected cube size`)
+    assert.ok(lut.data.some((value) => value !== 0), `${id} decoded to an empty texture`)
+  }
+  assert.equal(getBuiltinLut('extracted-flash').size, 16)
 })
 
 test('measureFaceSkinLuminance separates dim night faces from bright studio faces in OkLab L', () => {
@@ -553,4 +565,104 @@ test('external neural relight bridge validates URLs/payloads, uses main-process 
   })
   assert.equal(errRes.ok, false)
   assert.match(errRes.error, /HTTP 500/)
+})
+
+test('Segmented keeps radiogroup default output unchanged and completes ARIA tablist/tabpanel wiring', () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const uiCode = buildSync({
+    stdin: {
+      contents: `
+        export { Segmented } from './src/renderer/components/ui/Segmented';
+        export { PhotoInspector } from './src/renderer/components/photo/PhotoInspector';
+      `,
+      resolveDir: path.resolve(__dirname, '..'),
+      loader: 'ts'
+    },
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    packages: 'external',
+    jsx: 'automatic',
+    write: false
+  }).outputFiles[0].text
+
+  const mod = { exports: {} }
+  const prevWindow = globalThis.window
+  globalThis.window = { bridgeclip: {} }
+  const originalUseSyncExternalStore = React.useSyncExternalStore
+  React.useSyncExternalStore = (_subscribe, getSnapshot) => getSnapshot()
+  try {
+    new Function('module', 'exports', 'require', uiCode)(mod, mod.exports, require)
+    const { Segmented, PhotoInspector } = mod.exports
+
+    // 1. Default Segmented mode stays byte-identical: radiogroup/radio + aria-checked, no tab/panel attrs
+    const defaultHtml = renderToStaticMarkup(
+      React.createElement(Segmented, {
+        label: 'Format',
+        value: 'jpeg',
+        onChange: () => {},
+        options: [
+          { value: 'png', label: 'PNG' },
+          { value: 'jpeg', label: 'JPEG' }
+        ]
+      })
+    )
+    assert.match(defaultHtml, /role="radiogroup"/)
+    assert.match(defaultHtml, /role="radio"[^>]*aria-checked="false"[^>]*tabindex="-1"/)
+    assert.match(defaultHtml, /role="radio"[^>]*aria-checked="true"[^>]*tabindex="0"/)
+    assert.doesNotMatch(defaultHtml, /role="tab"/)
+    assert.doesNotMatch(defaultHtml, /aria-selected=/)
+    assert.doesNotMatch(defaultHtml, /aria-controls=/)
+    assert.doesNotMatch(defaultHtml, /\sid="/)
+
+    // 2. Tablist mode emits complete ARIA tab semantics (role=tab, aria-selected, roving tabIndex, id + aria-controls)
+    const tablistHtml = renderToStaticMarkup(
+      React.createElement(Segmented, {
+        role: 'tablist',
+        idPrefix: 'stills',
+        label: 'Inspector sections',
+        value: 'adjust',
+        onChange: () => {},
+        options: [
+          { value: 'presets', label: 'Presets' },
+          { value: 'adjust', label: 'Adjust' }
+        ]
+      })
+    )
+    assert.match(tablistHtml, /role="tablist"/)
+    assert.match(tablistHtml, /id="stills-tab-presets"[^>]*role="tab"[^>]*aria-selected="false"[^>]*aria-controls="stills-panel"[^>]*tabindex="-1"/)
+    assert.match(tablistHtml, /id="stills-tab-adjust"[^>]*role="tab"[^>]*aria-selected="true"[^>]*aria-controls="stills-panel"[^>]*tabindex="0"/)
+    assert.doesNotMatch(tablistHtml, /aria-checked=/)
+
+    // 3. PhotoInspector wires its tablist to its tabpanel via aria-controls + aria-labelledby
+    const inspectorHtml = renderToStaticMarkup(
+      React.createElement(PhotoInspector, {
+        tab: 'adjust',
+        onTabChange: () => {},
+        hasImage: true,
+        thumbnails: {},
+        analyzingFlash: false,
+        relightStatus: null,
+        pickingFocus: false,
+        onTogglePickFocus: () => {},
+        onResetFocus: () => {},
+        onResetFlashDirection: () => {},
+        onRunFlashAnalysis: () => {},
+        onClearMask: () => {},
+        onImportCube: () => {}
+      })
+    )
+    const tabMatch = inspectorHtml.match(/id="([^"]+-tab-adjust)"[^>]*role="tab"[^>]*aria-selected="true"[^>]*aria-controls="([^"]+-panel)"/)
+    assert.ok(tabMatch, 'expected active Adjust tab with id, role=tab, aria-selected=true, and aria-controls')
+    const [, tabId, panelId] = tabMatch
+    assert.match(
+      inspectorHtml,
+      new RegExp(`id="${panelId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*role="tabpanel"[^>]*aria-labelledby="${tabId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`),
+      'expected inspector body to render role=tabpanel linked by id and aria-labelledby'
+    )
+  } finally {
+    React.useSyncExternalStore = originalUseSyncExternalStore
+    globalThis.window = prevWindow
+  }
 })
