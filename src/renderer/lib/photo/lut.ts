@@ -198,7 +198,7 @@ export function parseCubeLut(sourceText: string, fallbackTitle = 'Custom LUT'): 
   return { title, size, cols, rows, width, height, data }
 }
 
-// ─── Color grading helpers for procedural Meitu-inspired 3D LUTs ────────────
+// ─── Color grading helpers for procedural 3D LUTs ───────────────────────────
 
 function sCurve(v: number, strength: number, pivot = 0.5): number {
   const x = clamp(v, 0, 1)
@@ -257,7 +257,7 @@ function liftGammaGain(
   ]
 }
 
-/** Procedural color transforms for every built-in BridgeClip / Meitu-inspired preset. */
+/** Procedural color transforms for every built-in Stills preset (ids are stable; names live in presets). */
 export const BUILTIN_LUT_TRANSFORMS: Record<string, (r: number, g: number, b: number) => [number, number, number]> = {
   none: (r, g, b) => [r, g, b],
   ...LOOK_TRANSFORMS,
@@ -281,7 +281,7 @@ export const BUILTIN_LUT_TRANSFORMS: Record<string, (r: number, g: number, b: nu
     return adjustSaturation(cr, cg, cb, 1.04)
   },
 
-  // Cool White Flash (闪光冷白): removes yellow/green cast, clean cool-porcelain skin clarity
+  // Clear Light: removes yellow/green cast, clean cool-porcelain skin clarity
   'cool-white-flash': (r, g, b) => {
     const yellow = Math.max(0, 0.5 * (r + g) - b)
     let cr = clamp(r + 0.02 * yellow, 0, 1)
@@ -295,7 +295,7 @@ export const BUILTIN_LUT_TRANSFORMS: Record<string, (r: number, g: number, b: nu
     return adjustSaturation(cr, cg, cb, 0.94)
   },
 
-  // Canon Flash (闪光佳能): translucent rosy warmth, nostalgic G7X / Y2K direct flash color science
+  // Pocket Flash: translucent rosy warmth, nostalgic Y2K compact-camera direct flash
   'canon-flash': (r, g, b) => {
     let [cr, cg, cb] = liftGammaGain(r, g, b, [-0.010, -0.012, -0.004], [1.07, 1.035, 1.02], [1.05, 1.02, 1.00])
     cr = sCurve(cr, 0.16, 0.47)
@@ -311,7 +311,7 @@ export const BUILTIN_LUT_TRANSFORMS: Record<string, (r: number, g: number, b: nu
     return adjustSaturation(cr, cg, cb, 1.08)
   },
 
-  // Ricoh Flash (理光闪光): high-contrast street flash, deep blacks, crisp positive-film bite
+  // Street Flash: high-contrast street flash, deep blacks, crisp positive-film bite
   'ricoh-flash': (r, g, b) => {
     let [cr, cg, cb] = liftGammaGain(r, g, b, [-0.045, -0.042, -0.036], [0.98, 0.99, 1.02], [1.06, 1.055, 1.065])
     cr = sCurve(cr, 0.38, 0.50)

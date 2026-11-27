@@ -56,7 +56,7 @@ export function PhotoExportDialog({
       <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4">
         <div>
           <h2 id="photo-export-title" className="text-base font-semibold text-ink">
-            Export Full-Resolution Photo
+            Export still
           </h2>
           <p className="mt-0.5 font-mono text-2xs tabular text-ink-subtle">
             Native output · {plan.width} × {plan.height} px

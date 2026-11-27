@@ -215,7 +215,7 @@ test('Photo Editor renders WebGL2 4-pass Flash filters, presets, compare, and fu
   const previewBeforeExport = await sampleCanvasPixelStats()
 
   await page.getByRole('button', { name: 'Export', exact: true }).click()
-  await page.getByRole('heading', { name: /Export Full-Resolution Photo/i }).waitFor({ state: 'visible' })
+  await page.getByRole('heading', { name: /Export (still|Full-Resolution Photo)/i }).waitFor({ state: 'visible' })
   await page.getByText(/Native output · 960 × 1200 px/).waitFor({ state: 'visible' })
   const exportDialog = page.getByRole('dialog')
   await exportDialog.getByRole('radio', { name: /PNG/ }).click()

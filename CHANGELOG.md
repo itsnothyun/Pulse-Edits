@@ -23,6 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Mai
 - **Chat**: run BridgeClip in plain words. It uses your Claude (Pro or Max, through Claude Code) or ChatGPT (through Codex) subscription, or any OpenRouter model with your OpenRouter key; connect them in **Settings → Assistant**. The assistant can start clipping jobs, manage the Library and automations, and post or schedule clips. Anything that publishes, deletes or spends OpenRouter credit on clipping asks you first.
 - Chat's model menu has a tab each for Claude, OpenAI and OpenRouter (search every OpenRouter model that can use tools, with prices), and each reply shows the logo and model that wrote it. Recent chats are listed beside the conversation, with search.
 - Chat can find YouTube videos by channel or search, so "clip the latest BridgeMind video" works without a link, and can search the web and read web pages.
+- **Stills**: edit photos and frames from your clips (⌘8). **Spotlight** relights faces like a soft on-camera flash while keeping the background's mood, with presets from Spotlight to Street Flash; **Looks** adds 15 film, airy, mood and scene colour grades; **Auto** fixes exposure and white balance first. Faces, skin and the person are found on your computer, so Spotlight and skin tools follow the people in the photo. Open a photo, use **Frame → Photo** in the clip editor for a full-resolution still, and export at full size or as a 9:16, 4:5, 1:1 or 16:9 crop framed around the faces.
 
 ### Changed
 

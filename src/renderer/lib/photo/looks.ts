@@ -2,8 +2,8 @@ import { clamp, smoothstep } from './types'
 import { rgbLuma } from './color-science'
 
 /**
- * "Looks": colour grades modelled on the filter families popular in Meitu
- * (美图秀秀) — film negative, instant film, Japanese "airy" and magazine
+ * Stills "Looks": colour grades modelled on the filter families popular in
+ * mobile photo apps such as Meitu (美图秀秀) — film negative, instant film, Japanese "airy" and magazine
  * styles, cream, hazy, retro summer, cool summer, food, scenery, mono and a
  * traditional-colour palette. Meitu publishes no colour data, so each look is
  * our own grade built from the published descriptions and user recipes
