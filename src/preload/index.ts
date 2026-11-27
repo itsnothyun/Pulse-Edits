@@ -6,7 +6,7 @@ import type { JobOutput } from '../shared/job-output'
 import type { EditAudit } from '../shared/editorial'
 import type { PhotoAnalysisResult } from '../shared/photo-analysis'
 import type { PostPhotosRequest } from '../shared/photo-posts'
-import type { AiRelightModel, AiRelightRequest, AiRelightResult } from '../shared/photo-ai-relight'
+import type { AiRelightModel, AiRelightRequest, AiRelightResult, LocalRelightStatus } from '../shared/photo-ai-relight'
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   ZernioConnectOptions,
@@ -150,10 +150,20 @@ export interface BridgeClipAPI {
     saveStills: (request: { name: string; images: Uint8Array[] }) => Promise<{ paths: string[]; folder: string }>
     /** Post a photo, carousel or Story to Instagram; progress arrives on zernio.posts.onProgress. */
     publishPhotos: (request: PostPhotosRequest) => Promise<PostClipResult>
-    /** Image models on OpenRouter that can relight a photo (public list). */
+    /** Image models on OpenRouter (plus local IC-Light when installed) that can relight a photo. */
     aiRelightModels: (refresh?: boolean) => Promise<AiRelightModel[]>
-    /** Relight with an OpenRouter image model; the key stays in main. Uploads the photo. */
+    /** Relight with local IC-Light or an OpenRouter image model; API keys stay in main. */
     aiRelight: (request: AiRelightRequest) => Promise<AiRelightResult>
+    /** Status of the opt-in local IC-Light runtime and pinned model weights. */
+    getLocalRelightStatus: () => Promise<LocalRelightStatus>
+    /** Explicitly start downloading the optional IC-Light runtime and weights into userData. */
+    installLocalRelight: () => Promise<LocalRelightStatus>
+    /** Cancel an in-progress local IC-Light installation. */
+    cancelLocalRelightInstall: () => Promise<LocalRelightStatus>
+    /** Remove the local IC-Light venv and weights from userData. */
+    removeLocalRelight: () => Promise<LocalRelightStatus>
+    /** Subscribe to live progress updates while installing/removing local IC-Light. */
+    onLocalRelightStatus: (callback: (status: LocalRelightStatus) => void) => () => void
   }
   models: { list: (refresh?: boolean) => Promise<OpenRouterCatalog> }
   automations: {
@@ -357,7 +367,12 @@ const api: BridgeClipAPI = {
     saveStills: (request) => ipcRenderer.invoke('stills:save', request),
     publishPhotos: (request) => ipcRenderer.invoke('zernio:posts:publishPhotos', request),
     aiRelightModels: (refresh = false) => ipcRenderer.invoke('photo:aiRelightModels', refresh),
-    aiRelight: (request) => ipcRenderer.invoke('photo:aiRelight', request)
+    aiRelight: (request) => ipcRenderer.invoke('photo:aiRelight', request),
+    getLocalRelightStatus: () => ipcRenderer.invoke('photo:getLocalRelightStatus'),
+    installLocalRelight: () => ipcRenderer.invoke('photo:installLocalRelight'),
+    cancelLocalRelightInstall: () => ipcRenderer.invoke('photo:cancelLocalRelightInstall'),
+    removeLocalRelight: () => ipcRenderer.invoke('photo:removeLocalRelight'),
+    onLocalRelightStatus: (callback) => subscribe('photo:localRelightStatus', callback)
   },
   models: { list: (refresh = false) => ipcRenderer.invoke('models:list', refresh) },
   automations: {
