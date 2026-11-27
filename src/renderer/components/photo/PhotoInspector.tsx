@@ -28,6 +28,7 @@ import { Badge } from '../ui/Badge'
 import { Callout } from '../ui/Callout'
 import { TextInput } from '../ui/Field'
 import { PhotoSlider } from './PhotoSlider'
+import { AiRelightPanel, type AiRelightPanelProps } from './AiRelightPanel'
 
 export type PhotoInspectorTab = 'presets' | 'flash' | 'clean' | 'adjust'
 
@@ -38,6 +39,8 @@ interface PhotoInspectorProps {
   thumbnails: Record<string, string>
   analyzingFlash: boolean
   relightStatus: string | null
+  /** AI relight block in the Spotlight tab (OpenRouter). */
+  aiRelight?: AiRelightPanelProps
   pickingFocus: boolean
   onTogglePickFocus: () => void
   onResetFocus: () => void
@@ -62,6 +65,7 @@ export function PhotoInspector({
   thumbnails,
   analyzingFlash,
   relightStatus,
+  aiRelight,
   pickingFocus,
   onTogglePickFocus,
   onResetFocus,
@@ -437,6 +441,8 @@ export function PhotoInspector({
                 <p className="text-2xs leading-relaxed text-ink-muted">{relightStatus}</p>
               )}
             </section>
+
+            {aiRelight && <AiRelightPanel {...aiRelight} />}
 
             <section className="glass-tile space-y-3 rounded-xl p-3">
               <span className="eyebrow">Light</span>
