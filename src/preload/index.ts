@@ -4,6 +4,7 @@ import type { AutomationReviewResult } from '../shared/automations'
 import type { CandidateEdit, EditorProgressSummary, EditorSession } from '../shared/clip-editor'
 import type { JobOutput } from '../shared/job-output'
 import type { EditAudit } from '../shared/editorial'
+import type { PhotoAnalysisResult } from '../shared/photo-analysis'
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   ZernioConnectOptions,
@@ -130,6 +131,8 @@ export interface BridgeClipAPI {
     closeReady: (saved: boolean) => Promise<void>
   }
   edits: { inspect: (outputDir: string) => Promise<EditAudit> }
+  /** Faces, landmarks, skin and subject masks for the photo editor; runs locally. */
+  photoAnalysis: { analyze: (image: Uint8Array) => Promise<PhotoAnalysisResult> }
   models: { list: (refresh?: boolean) => Promise<OpenRouterCatalog> }
   automations: {
     reviewContent: (id: string, contentId: string, returnToQueue: boolean) => Promise<AutomationReviewResult>
@@ -317,6 +320,7 @@ const api: BridgeClipAPI = {
     closeReady: (saved) => ipcRenderer.invoke('editor:closeReady', saved)
   },
   edits: { inspect: (outputDir) => ipcRenderer.invoke('edits:inspect', outputDir) },
+  photoAnalysis: { analyze: (image) => ipcRenderer.invoke('photo:analyze', image) },
   models: { list: (refresh = false) => ipcRenderer.invoke('models:list', refresh) },
   automations: {
     reviewContent: (id, contentId, returnToQueue) => ipcRenderer.invoke('automations:reviewContent', id, contentId, returnToQueue),
