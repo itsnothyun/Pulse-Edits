@@ -265,15 +265,16 @@ test('subject analyzer localizes an off-center portrait over a dim background', 
 })
 
 test('curated preset library covers all Flash and Editorial presets with valid defaults', () => {
-  const { PHOTO_PRESETS, BUILTIN_LUT_TRANSFORMS, getPresetById, buildStateFromPreset } = loadPhotoModules()
+  const { PHOTO_PRESETS, BUILTIN_LUT_TRANSFORMS, EXTRACTED_LUT_IDS, getPresetById, buildStateFromPreset } = loadPhotoModules()
   const expectedIds = [
     'ai-flash', 'flash-pro', 'cool-white-flash', 'canon-flash', 'ricoh-flash', 'night-fill',
-    'untouched-clean', 'porcelain-dew', 'soft-studio', 'warm-night', 'ccd-2004', 'film-glow', 'cinema-cool'
+    'untouched-clean', 'porcelain-dew', 'soft-studio', 'warm-night', 'ccd-2004', 'film-glow', 'cinema-cool',
+    'extracted-flash', 'extracted-shadow', 'extracted-highlight', 'extracted-mono', 'extracted-invert'
   ]
   for (const id of expectedIds) {
     const preset = getPresetById(id)
     assert.ok(preset, `missing preset ${id}`)
-    assert.ok(BUILTIN_LUT_TRANSFORMS[preset.lutId], `preset ${id} references unknown LUT ${preset.lutId}`)
+    assert.ok(BUILTIN_LUT_TRANSFORMS[preset.lutId] || EXTRACTED_LUT_IDS.has(preset.lutId), `preset ${id} references unknown LUT ${preset.lutId}`)
     assert.ok(preset.name.length > 0 && preset.subtitle.length > 0 && preset.description.length > 0)
   }
 
@@ -298,6 +299,17 @@ test('curated preset library covers all Flash and Editorial presets with valid d
   assert.equal(getPresetById('canon-flash').name, 'Pocket Flash')
   assert.equal(getPresetById('ricoh-flash').name, 'Street Flash')
   assert.equal(getPresetById('night-fill').name, 'Night Fill')
+})
+
+test('archived LUTs decode into valid tiled GPU textures', () => {
+  const { EXTRACTED_LUT_IDS, getBuiltinLut } = loadPhotoModules()
+  for (const id of EXTRACTED_LUT_IDS) {
+    const lut = getBuiltinLut(id)
+    assert.equal(lut.data.length, lut.width * lut.height * 4, `${id} has an invalid texture buffer`)
+    assert.ok(lut.size >= 16 && lut.size <= 32, `${id} has an unexpected cube size`)
+    assert.ok(lut.data.some((value) => value !== 0), `${id} decoded to an empty texture`)
+  }
+  assert.equal(getBuiltinLut('extracted-flash').size, 16)
 })
 
 test('measureFaceSkinLuminance separates dim night faces from bright studio faces in OkLab L', () => {
