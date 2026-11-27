@@ -40,10 +40,10 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 }
 
 function drawPlaceholder(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
-  ctx.fillStyle = '#1c1d21'
+  ctx.fillStyle = '#2a2b31'
   ctx.fillRect(x, y, w, h)
-  ctx.strokeStyle = 'rgba(255,255,255,0.14)'
-  ctx.lineWidth = Math.max(1, Math.min(w, h) * 0.006)
+  ctx.strokeStyle = 'rgba(255,255,255,0.32)'
+  ctx.lineWidth = Math.max(1.5, Math.min(w, h) * 0.012)
   const s = Math.min(w, h) * 0.12, cx = x + w / 2, cy = y + h / 2
   ctx.beginPath()
   ctx.moveTo(cx - s / 2, cy); ctx.lineTo(cx + s / 2, cy)

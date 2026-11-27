@@ -37,6 +37,8 @@ import { Callout } from '../components/ui/Callout'
 import { PhotoInspector, type PhotoInspectorTab } from '../components/photo/PhotoInspector'
 import { PhotoExportDialog } from '../components/photo/PhotoExportDialog'
 import { PhotoPostDialog } from '../components/photo/PhotoPostDialog'
+import { CollageComposer } from '../components/photo/CollageComposer'
+import { Segmented } from '../components/ui/Segmented'
 import '../components/photo/photo-editor.css'
 
 interface LoadedPhotoMeta {
@@ -111,6 +113,8 @@ export function PhotoEditorPage(): React.JSX.Element {
   // photo is never cut off and the page never scrolls.
   const [stageSize, setStageSize] = useState<{ w: number; h: number } | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
+  // Edit one photo, or compose a cinematic collage from several.
+  const [mode, setMode] = useState<'edit' | 'collage'>('edit')
   // Library paths of a still just saved for posting; opens Post to Instagram.
   const [postSet, setPostSet] = useState<{ paths: string[]; title: string } | null>(null)
   const [exporting, setExporting] = useState(false)
@@ -796,6 +800,14 @@ export function PhotoEditorPage(): React.JSX.Element {
 
       {/* ─── TOP STUDIO TOOLBAR ─────────────────────────────────────────── */}
       <header className="photo-editor-header">
+        <Segmented<'edit' | 'collage'>
+          label="Stills mode"
+          size="sm"
+          value={mode}
+          onChange={setMode}
+          options={[{ value: 'edit', label: 'Edit' }, { value: 'collage', label: 'Collage' }]}
+        />
+        {mode === 'edit' && (<>
         <div className="flex min-w-0 items-center gap-2">
           <Button
             aria-label="Open Photo"
@@ -1001,6 +1013,7 @@ export function PhotoEditorPage(): React.JSX.Element {
         >
           Export
         </Button>
+        </>)}
       </header>
 
       {engineError && (
@@ -1010,7 +1023,20 @@ export function PhotoEditorPage(): React.JSX.Element {
       )}
 
       {/* ─── MAIN WORKSPACE: INTERACTIVE STAGE + RIGHT INSPECTOR ────────── */}
-      <div className="photo-editor-workspace">
+      {mode === 'collage' && (
+        <CollageComposer
+          getCurrentStill={async () => {
+            const engine = engineRef.current
+            if (!engine || !photo) return null
+            const { bytes } = await engine.exportFullResolutionBytes(editState, { format: 'image/jpeg', quality: 0.94, fileName: photo.name })
+            renderFrame()
+            return { bytes, name: photo.name }
+          }}
+        />
+      )}
+
+      {/* Kept mounted in collage mode so the WebGL engine and the open photo survive. */}
+      <div className="photo-editor-workspace" style={mode === 'collage' ? { display: 'none' } : undefined}>
         <div
           ref={stageRef}
           className={cn(
