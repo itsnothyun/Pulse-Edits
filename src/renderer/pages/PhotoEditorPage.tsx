@@ -13,7 +13,6 @@ import {
   Paintbrush,
   Redo2,
   RotateCcw,
-  Sparkles,
   Sun,
   Undo2,
   ZoomIn,
@@ -29,7 +28,6 @@ import { parseCubeLut } from '../lib/photo/lut'
 import { PHOTO_PRESETS } from '../lib/photo/presets'
 import { parsePhotoEditRecipe, serializePhotoEditRecipe } from '../lib/photo/recipe'
 import { runRelightPass } from '../lib/photo/relight-provider'
-import { createSampleNightPortrait } from '../lib/photo/sample-portrait'
 import { clamp, DEFAULT_FLASH_SETTINGS, type ExportOptions, type SubjectAnalysisResult } from '../lib/photo/types'
 import { StillsEngine } from '../lib/photo/webgl-engine'
 import { usePhotoEditorStore } from '../store/use-photo-editor-store'
@@ -505,10 +503,6 @@ export function PhotoEditorPage(): React.JSX.Element {
     await loadPhotoFromSrc(dataUrl, file.name)
   }
 
-  const handleLoadSamplePortrait = (): void => {
-    const sampleDataUrl = createSampleNightPortrait(960, 1200)
-    void loadPhotoFromSrc(sampleDataUrl, 'Night-Portrait-Sample.jpg')
-  }
 
   const handleRunFlashAnalysis = async (): Promise<void> => {
     const img = sourceImgRef.current
@@ -783,16 +777,7 @@ export function PhotoEditorPage(): React.JSX.Element {
           >
             <span className="photo-tb-label">Open Photo</span>
           </Button>
-          {!photo && (
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={<Sparkles className="h-3.5 w-3.5" />}
-              onClick={handleLoadSamplePortrait}
-            >
-              Sample portrait
-            </Button>
-          )}
+          
           {photo && (
             <div className="glass-chip photo-tb-meta">
               <span className="max-w-[180px] truncate font-medium text-ink">{photo.name}</span>
@@ -1198,9 +1183,6 @@ export function PhotoEditorPage(): React.JSX.Element {
               <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
                 <Button variant="primary" icon={<FolderOpen className="h-4 w-4" />} onClick={() => void openPhotoPicker()}>
                   Open Photo
-                </Button>
-                <Button icon={<Sparkles className="h-4 w-4" />} onClick={handleLoadSamplePortrait}>
-                  Try a sample portrait
                 </Button>
               </div>
               <p className="mt-4 text-2xs text-ink-subtle">
