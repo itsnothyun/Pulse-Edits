@@ -75,6 +75,8 @@ export function PhotoInspector({
   const saveCustomPreset = usePhotoEditorStore((s) => s.saveCustomPreset)
   const deleteCustomPreset = usePhotoEditorStore((s) => s.deleteCustomPreset)
   const resetSection = usePhotoEditorStore((s) => s.resetSection)
+  // "Original" means the unedited photo: clear every section, keep the flash anchor (undoable).
+  const resetAll = usePhotoEditorStore((s) => s.resetAll)
   const setRelightConfig = usePhotoEditorStore((s) => s.setRelightConfig)
 
   const beginDrag = (): void => {
@@ -131,6 +133,7 @@ export function PhotoInspector({
                 options={[
                   { value: 'flash', label: 'Flash' },
                   { value: 'editorial', label: 'Editorial' },
+                  { value: 'looks', label: 'Looks' },
                   { value: 'custom', label: `Saved${customPresets.length ? ` (${customPresets.length})` : ''}` }
                 ]}
               />
@@ -173,7 +176,7 @@ export function PhotoInspector({
                 <button
                   type="button"
                   disabled={!hasImage}
-                  onClick={() => resetSection('lut')}
+                  onClick={() => resetAll(true)}
                   className={cn(
                     'glass-tile glass-tile-hover group flex flex-col overflow-hidden rounded-xl p-1.5 text-left',
                     activePresetId === 'none' && 'glass-selected'
@@ -184,7 +187,7 @@ export function PhotoInspector({
                   </div>
                   <div className="mt-1.5 px-1">
                     <p className="truncate text-xs font-medium text-ink">Original</p>
-                    <p className="truncate text-2xs text-ink-subtle">No 3D LUT</p>
+                    <p className="truncate text-2xs text-ink-subtle">Unedited photo</p>
                   </div>
                 </button>
 

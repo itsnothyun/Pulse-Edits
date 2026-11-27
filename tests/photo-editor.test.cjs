@@ -88,6 +88,14 @@ function loadMainPhotoModule(fetchImpl) {
       if (id === 'electron') return { BrowserWindow: {}, dialog: {}, ipcMain: { handle() {} } }
       if (id === './security') return securityMod.exports
       if (id === './logger') return { logger: { info() {}, warn() {}, error() {} } }
+      if (id === '../shared/photo-analysis') {
+        const sharedMod = { exports: {} }
+        const sharedJs = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/shared/photo-analysis.ts'), 'utf8'), {
+          compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+        }).outputText
+        vm.runInNewContext(sharedJs, { module: sharedMod, exports: sharedMod.exports, require })
+        return sharedMod.exports
+      }
       return require(id)
     },
     URL,
@@ -299,7 +307,7 @@ test('curated preset library covers all Flash and Editorial presets with valid d
   assert.equal(materialized.flash.focusY, 0.28)
   assert.equal(materialized.flash.focusRadius, 0.42)
   assert.equal(materialized.flash.intensity, 70)
-  assert.equal(PHOTO_PRESETS.length, expectedIds.length)
+  assert.equal(PHOTO_PRESETS.filter((p) => p.category !== 'looks').length, expectedIds.length)
 })
 
 test('photo editor store supports non-destructive undo/redo, section resets, custom presets, and frame handoff', () => {

@@ -1,5 +1,6 @@
 import { clamp, lerp, smoothstep, type Lut3DData } from './types'
 import { rgbLuma } from './color-science'
+import { LOOK_TRANSFORMS } from './looks'
 
 /** Choose a compact 2D tile grid (cols x rows) for any 3D LUT cube size N. */
 export function lutGridLayout(size: number): { cols: number; rows: number; width: number; height: number } {
@@ -259,6 +260,7 @@ function liftGammaGain(
 /** Procedural color transforms for every built-in BridgeClip / Meitu-inspired preset. */
 export const BUILTIN_LUT_TRANSFORMS: Record<string, (r: number, g: number, b: number) => [number, number, number]> = {
   none: (r, g, b) => [r, g, b],
+  ...LOOK_TRANSFORMS,
 
   // Balanced studio AI Flash LUT: crisp shadow anchor, clean luminous upper midtones
   'ai-flash': (r, g, b) => {
