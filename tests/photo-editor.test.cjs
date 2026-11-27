@@ -150,27 +150,27 @@ test('.cube 3D LUT parser parses valid cubes and rejects malformed or 1D files',
   assert.throws(() => parseCubeLut('LUT_3D_SIZE 4\n0 0 0\n1 1 1'), /Incomplete .cube/)
 })
 
-test('signature Flash 3D LUTs exhibit expected color science characteristics', () => {
+test('signature Spotlight 3D LUTs exhibit expected color science characteristics', () => {
   const { getBuiltinLut, sample3DLut } = loadPhotoModules()
-  const coolWhite = getBuiltinLut('cool-white-flash', 16)
-  const canon = getBuiltinLut('canon-flash', 16)
-  const ricoh = getBuiltinLut('ricoh-flash', 16)
+  const clearLight = getBuiltinLut('cool-white-flash', 16)
+  const pocketFlash = getBuiltinLut('canon-flash', 16)
+  const streetFlash = getBuiltinLut('ricoh-flash', 16)
 
   // Warm yellowish skin sample
-  const [cwR, cwG, cwB] = sample3DLut(coolWhite, 0.78, 0.66, 0.44)
-  // Cool white flash lifts blue channel relative to yellow/green to clean up indoor cast
-  assert.ok(cwB > 0.44 + 0.05, `expected Cool White Flash to lift blue on yellow skin, got ${cwB}`)
+  const [cwR, cwG, cwB] = sample3DLut(clearLight, 0.78, 0.66, 0.44)
+  // Clear Light lifts blue channel relative to yellow/green to clean up indoor cast
+  assert.ok(cwB > 0.44 + 0.05, `expected Clear Light to lift blue on yellow skin, got ${cwB}`)
   assert.ok(cwR >= cwG, 'skin remains natural rather than cyan-shifted')
 
-  // Canon flash retains warm rosy blood-tone (R > B strongly)
-  const [caR, , caB] = sample3DLut(canon, 0.72, 0.56, 0.46)
-  assert.ok(caR > 0.72, `expected Canon Flash to enrich warm rosy skin, got ${caR}`)
+  // Pocket Flash retains warm rosy undertone (R > B strongly)
+  const [caR, , caB] = sample3DLut(pocketFlash, 0.72, 0.56, 0.46)
+  assert.ok(caR > 0.72, `expected Pocket Flash to enrich warm rosy skin, got ${caR}`)
   assert.ok(caR - caB > 0.24)
 
-  // Ricoh flash deepens shadows & increases high-to-low tonal contrast
-  const [rLow] = sample3DLut(ricoh, 0.2, 0.2, 0.2)
-  const [rHigh] = sample3DLut(ricoh, 0.8, 0.8, 0.8)
-  assert.ok(rHigh - rLow > 0.68, `expected Ricoh Flash high contrast spread > 0.68, got ${rHigh - rLow}`)
+  // Street Flash deepens shadows & increases high-to-low tonal contrast
+  const [rLow] = sample3DLut(streetFlash, 0.2, 0.2, 0.2)
+  const [rHigh] = sample3DLut(streetFlash, 0.8, 0.8, 0.8)
+  assert.ok(rHigh - rLow > 0.68, `expected Street Flash high contrast spread > 0.68, got ${rHigh - rLow}`)
 })
 
 test('skin probability, anti-yellowing, highlight roll-off, and skin gamut protection math', () => {
@@ -292,8 +292,12 @@ test('curated preset library covers all Flash and Editorial presets with valid d
   for (const preset of PHOTO_PRESETS) {
     assert.doesNotMatch(`${preset.name} ${preset.subtitle} ${preset.description}`, /\b(meitu|canon|ricoh)\b/i, `brand name leaked in preset ${preset.id}`)
   }
-  assert.equal(getPresetById('canon-flash').name, 'Rosy Direct Flash')
+  assert.equal(getPresetById('ai-flash').name, 'Spotlight')
+  assert.equal(getPresetById('flash-pro').name, 'Key Light')
+  assert.equal(getPresetById('cool-white-flash').name, 'Clear Light')
+  assert.equal(getPresetById('canon-flash').name, 'Pocket Flash')
   assert.equal(getPresetById('ricoh-flash').name, 'Street Flash')
+  assert.equal(getPresetById('night-fill').name, 'Night Fill')
 })
 
 test('measureFaceSkinLuminance separates dim night faces from bright studio faces in OkLab L', () => {

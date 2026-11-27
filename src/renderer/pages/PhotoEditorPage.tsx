@@ -31,7 +31,7 @@ import { parsePhotoEditRecipe, serializePhotoEditRecipe } from '../lib/photo/rec
 import { runRelightPass } from '../lib/photo/relight-provider'
 import { createSampleNightPortrait } from '../lib/photo/sample-portrait'
 import { clamp, DEFAULT_FLASH_SETTINGS, type ExportOptions, type SubjectAnalysisResult } from '../lib/photo/types'
-import { PhotoWebGLEngine } from '../lib/photo/webgl-engine'
+import { StillsEngine } from '../lib/photo/webgl-engine'
 import { usePhotoEditorStore } from '../store/use-photo-editor-store'
 import { Button } from '../components/ui/Button'
 import { Badge } from '../components/ui/Badge'
@@ -78,7 +78,7 @@ export function PhotoEditorPage(): React.JSX.Element {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const cubeInputRef = useRef<HTMLInputElement>(null)
 
-  const engineRef = useRef<PhotoWebGLEngine | null>(null)
+  const engineRef = useRef<StillsEngine | null>(null)
   const sourceImgRef = useRef<HTMLImageElement | null>(null)
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const autoAnalysisRef = useRef<SubjectAnalysisResult | null>(null)
@@ -151,12 +151,12 @@ export function PhotoEditorPage(): React.JSX.Element {
   }, [])
 
   // Initialize WebGL2 FBO engine once when canvas mounts
-  const ensureEngine = useCallback((): PhotoWebGLEngine | null => {
+  const ensureEngine = useCallback((): StillsEngine | null => {
     if (engineRef.current) return engineRef.current
     const canvas = canvasRef.current
     if (!canvas) return null
     try {
-      const engine = new PhotoWebGLEngine(canvas)
+      const engine = new StillsEngine(canvas)
       engineRef.current = engine
       setEngineError(null)
       return engine
@@ -767,7 +767,7 @@ export function PhotoEditorPage(): React.JSX.Element {
               icon={<Sparkles className="h-3.5 w-3.5" />}
               onClick={handleLoadSamplePortrait}
             >
-              Sample Portrait
+              Sample portrait
             </Button>
           )}
           {photo && (
@@ -1154,7 +1154,7 @@ export function PhotoEditorPage(): React.JSX.Element {
           {analyzingFlash && (
             <div className="glass-thick absolute bottom-5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-2 text-xs text-ink">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
-              <span>Running AI Flash subject &amp; contour pass…</span>
+              <span>Running Spotlight subject &amp; contour pass…</span>
             </div>
           )}
 
@@ -1169,17 +1169,16 @@ export function PhotoEditorPage(): React.JSX.Element {
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-accent/15 text-accent">
                 <ImagePlus className="h-6 w-6" />
               </div>
-              <h1 className="mt-4 text-lg font-semibold text-ink">Photo &amp; Flash Studio</h1>
+              <h1 className="mt-4 text-lg font-semibold text-ink">Stills</h1>
               <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">
-                Drop a portrait or photo here to edit with 4-pass GPU AI Flash relighting, anti-yellowing,
-                specular oil control, and 3D LUT presets — or load our built-in night portrait sample.
+                Light, colour and framing for photos and frames from your clips.
               </p>
               <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
                 <Button variant="primary" icon={<FolderOpen className="h-4 w-4" />} onClick={() => void openPhotoPicker()}>
                   Open Photo
                 </Button>
                 <Button icon={<Sparkles className="h-4 w-4" />} onClick={handleLoadSamplePortrait}>
-                  Try Sample Night Portrait
+                  Try a sample portrait
                 </Button>
               </div>
               <p className="mt-4 text-2xs text-ink-subtle">

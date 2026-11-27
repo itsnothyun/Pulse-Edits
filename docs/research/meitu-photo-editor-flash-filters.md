@@ -142,32 +142,32 @@ $$Y' = \begin{cases} Y & Y \le k \\ k + (1 - k) \tanh\!\left(\dfrac{Y - k}{1 - k
 
 Rescaling chrominance smoothly along $Y'/Y$ with gentle specular desaturation turns oily glare into a soft, luminous pearl sheen.
 
-### 3.5 Signature Flash Presets & Color Science
+### 3.5 Signature Spotlight Presets & Color Science
 
-| Preset | Meitu Style Reference | Color Science & Processing Recipe |
+| BridgeClip Preset | Meitu Style Reference | Color Science & Processing Recipe |
 | --- | --- | --- |
-| **AI Flash** | `Adjust → Light → Flash` | Subject-aware frontal relighting at **70% default intensity**, 78% background ambient retention, subtle de-yellowing (22%), soft highlight roll-off (38%), high skin protection (80%). |
-| **Flash Pro** | `Flash Pro` | Stronger 3D contour modeling (68%), crisp micro-contrast (+16 clarity, +22 sharpness), deeper highlight roll-off (52%), cleaner de-yellowing (34%). |
-| **Cool White Flash** | `闪光冷白` | Aggressive yellow-green cast removal (62%), cool porcelain-pink undertone (+34), lifted luminous upper midtones, crisp specular control (48%). |
-| **Canon Flash** | `闪光佳能` | Balanced saturation, warm translucent rosy blood-tone undertone (-16 porcelain, +14 warmth), nostalgic Y2K / PowerShot G7X direct-flash highlight bloom (+24 halation). |
-| **Ricoh Flash** | `理光闪光` | High tonal contrast (+26), deep crushed blacks (-22), strong background separation (88% ambient retention), crisp micro-contrast (+28 clarity), fine luminance grain (+26) for nocturnal street-flash grit. |
-| **Night Fill** | Low-light recovery | Gentle 58% fill flash with shadow lift (+24) and warm ambient retention (70%) for dim indoor/restaurant portraits without harsh flash look. |
+| **Spotlight** (`ai-flash`) | `Adjust → Light → Flash` | Subject-aware frontal relighting at **70% default intensity**, 78% background ambient retention, subtle de-yellowing (22%), soft highlight roll-off (38%), high skin protection (82%). |
+| **Key Light** (`flash-pro`) | `Flash Pro` | Stronger 3D contour modeling (72%), crisp micro-contrast (+16 clarity, +22 sharpness, masked off skin cheeks), deeper highlight roll-off (54%), cleaner de-yellowing (34%). |
+| **Clear Light** (`cool-white-flash`) | `闪光冷白` | Aggressive yellow-green cast removal (64%), cool porcelain-pink undertone (+36), lifted luminous upper midtones, crisp specular control (48%). |
+| **Pocket Flash** (`canon-flash`) | `闪光佳能` | Balanced saturation, warm translucent rosy blood-tone undertone (-18 porcelain, +14 warmth), nostalgic Y2K compact direct-flash highlight bloom (+24 halation). |
+| **Street Flash** (`ricoh-flash`) | `理光闪光` | High tonal contrast (+26), deep crushed blacks (-22), strong background separation (88% ambient retention), crisp micro-contrast (+28 clarity), fine luminance grain (+26) for nocturnal street-flash grit. |
+| **Night Fill** (`night-fill`) | Low-light recovery | Gentle 58% fill flash with shadow lift (+24) and warm ambient retention (70%) for dim indoor/restaurant portraits without harsh flash look. |
 
 ---
 
-## 4. Architecture & Implementation Blueprint in Pulse Edits / BridgeClip
+## 4. Architecture & Implementation Blueprint in BridgeClip Stills
 
-BridgeClip implements a **two-tier hybrid architecture** that gives instant 60fps local GPU editing with zero cloud/API requirements while remaining cleanly pluggable for external neural relighting models (such as **MT Lab CFT** or **IC-Light**).
+BridgeClip Stills implements a **two-tier hybrid architecture** that gives instant 60fps local GPU editing with zero cloud/API requirements while remaining cleanly pluggable for external neural relighting models (such as **MT Lab CFT** or **IC-Light**).
 
 ### Tier 1 — Real-Time 4-Pass WebGL2 GPU Engine (`src/renderer/lib/photo/`)
 
 | Module | Responsibility |
 | --- | --- |
 | `src/renderer/lib/photo/types.ts` | Non-destructive `PhotoEditState`, defaults, clamping, and provider/preset schemas. |
-| `src/renderer/lib/photo/color-science.ts` | Pure mathematical implementations of YCbCr+HSV skin probability, multi-cue foreground/subject analysis (`analyzeImageSubject`), anti-yellowing, soft-knee highlight roll-off, and skin gamut protection. |
+| `src/renderer/lib/photo/color-science.ts` | Pure mathematical implementations of YCbCr+HSV skin probability, per-face OkLab lightness measurement (`measureFaceSkinLuminance`), multi-cue foreground/subject analysis (`analyzeImageSubject`), anti-yellowing, soft-knee highlight roll-off, and skin gamut protection. |
 | `src/renderer/lib/photo/lut.ts` | 2D-tiled 3D LUT texture packing, CPU reference trilinear sampler with half-texel offset, `.cube` 3D LUT file parser, and procedural 3D LUT generator for all built-in presets. |
-| `src/renderer/lib/photo/presets.ts` | Curated Flash (`AI Flash`, `Flash Pro`, `Cool White Flash`, `Canon Flash`, `Ricoh Flash`, `Night Fill`) and Editorial (`Untouched Clean`, `Porcelain Dew`, `Soft Studio`, `Warm Night`, `CCD 2004`, `Film Glow`, `Cinema Cool`) preset definitions. |
-| `src/renderer/lib/photo/webgl-engine.ts` | 4-pass WebGL2 FBO pipeline (`FBO_MASK` → `FBO_RELIGHT` → `FBO_TONE` → `SCREEN / EXPORT_FBO`), live preset thumbnail renderer, interactive split-compare & mask overlay, and full-native-resolution PNG/JPEG/WebP export. |
+| `src/renderer/lib/photo/presets.ts` | Curated Spotlight (`Spotlight`, `Key Light`, `Clear Light`, `Pocket Flash`, `Street Flash`, `Night Fill`) and Editorial (`Untouched Clean`, `Porcelain Dew`, `Soft Studio`, `Warm Night`, `CCD 2004`, `Film Glow`, `Cinema Cool`) preset definitions. |
+| `src/renderer/lib/photo/webgl-engine.ts` | `StillsEngine` 4-pass WebGL2 FBO pipeline (`FBO_MASK` → `FBO_RELIGHT` → `FBO_TONE` → `SCREEN / EXPORT_FBO`), live preset thumbnail renderer, interactive split-compare & mask overlay, and full-native-resolution PNG/JPEG/WebP export. |
 | `src/renderer/lib/photo/relight-provider.ts` | Pluggable `RelightProvider` interface supporting both zero-config local GPU subject-aware relighting and external neural endpoints with automatic fallback. |
 | `src/renderer/store/use-photo-editor-store.ts` | Non-destructive editing state, 50-step Undo/Redo history stack, section/full reset, custom preset persistence, and still-frame handoff from BridgeClip's video library & clip editor. |
 

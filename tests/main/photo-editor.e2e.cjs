@@ -26,12 +26,12 @@ test('Photo Editor renders WebGL2 4-pass Flash filters, presets, compare, and fu
     pageErrors.push(err.message)
   })
 
-  // Navigate to Photo Editor via sidebar
-  await page.getByRole('button', { name: 'Photo', exact: true }).click()
-  await page.getByRole('heading', { name: /Photo & Flash Studio/i }).waitFor({ state: 'visible' })
+  // Navigate to Stills via sidebar
+  await page.getByRole('button', { name: 'Stills', exact: true }).click()
+  await page.getByRole('heading', { name: 'Stills', exact: true }).waitFor({ state: 'visible' })
 
   // Load built-in procedural Night Portrait sample into WebGL2 engine
-  await page.getByRole('button', { name: /Try Sample Night Portrait/i }).click()
+  await page.getByRole('button', { name: /Try a sample portrait/i }).click()
   await page.getByText('960×1200').waitFor({ state: 'visible' })
 
   const sampleCanvasPixelStats = async () =>
@@ -85,32 +85,32 @@ test('Photo Editor renders WebGL2 4-pass Flash filters, presets, compare, and fu
   const thumbCount = await page.locator('.photo-preset-grid img').count()
   assert.ok(thumbCount >= 6, `expected live Flash preset thumbnails, found ${thumbCount}`)
 
-  // Apply AI Flash preset & verify face brightness increases cleanly
-  await page.getByRole('button', { name: /AI Flash/i }).click()
+  // Apply Spotlight preset & verify face brightness increases cleanly
+  await page.locator('.photo-preset-grid').getByRole('button', { name: /^Spotlight/i }).click()
   await page.waitForTimeout(150)
   const aiFlashStats = await sampleCanvasPixelStats()
   assert.ok(
     aiFlashStats.faceR > originalStats.faceR + 12,
-    `AI Flash should illuminate subject face: before=${originalStats.faceR.toFixed(1)}, after=${aiFlashStats.faceR.toFixed(1)}`
+    `Spotlight should illuminate subject face: before=${originalStats.faceR.toFixed(1)}, after=${aiFlashStats.faceR.toFixed(1)}`
   )
 
-  // Switch to Cool White Flash & verify cooler blue lift vs original
-  await page.getByRole('button', { name: /Cool White Flash/i }).click()
+  // Switch to Clear Light & verify cooler blue lift vs original
+  await page.locator('.photo-preset-grid').getByRole('button', { name: /^Clear Light/i }).click()
   await page.waitForTimeout(150)
   const coolStats = await sampleCanvasPixelStats()
   assert.ok(
     coolStats.faceB > originalStats.faceB + 15,
-    `Cool White Flash should lift cool porcelain clarity: before=${originalStats.faceB.toFixed(1)}, after=${coolStats.faceB.toFixed(1)}`
+    `Clear Light should lift cool porcelain clarity: before=${originalStats.faceB.toFixed(1)}, after=${coolStats.faceB.toFixed(1)}`
   )
 
-  // Switch to Rosy Direct Flash & Street Flash to confirm zero shader/runtime errors across presets
-  await page.getByRole('button', { name: /Rosy Direct Flash/i }).click()
+  // Switch to Pocket Flash & Street Flash to confirm zero shader/runtime errors across presets
+  await page.locator('.photo-preset-grid').getByRole('button', { name: /^Pocket Flash/i }).click()
   await page.waitForTimeout(100)
-  await page.getByRole('button', { name: /Street Flash/i }).click()
+  await page.locator('.photo-preset-grid').getByRole('button', { name: /^Street Flash/i }).click()
   await page.waitForTimeout(100)
 
-  // Switch to Flash tab, verify Flash Intensity, Catchlights, and interactive 3D Flash Direction Handle
-  await page.getByRole('tab', { name: 'Flash', exact: true }).click()
+  // Switch to Spotlight tab, verify Flash Intensity, Catchlights, and interactive 3D Flash Direction Handle
+  await page.getByRole('tab', { name: 'Spotlight', exact: true }).click()
   const intensitySlider = page.getByLabel('Flash Intensity')
   await intensitySlider.waitFor({ state: 'visible' })
   await intensitySlider.fill('95')
@@ -215,7 +215,7 @@ test('Photo Editor renders WebGL2 4-pass Flash filters, presets, compare, and fu
   const previewBeforeExport = await sampleCanvasPixelStats()
 
   await page.getByRole('button', { name: 'Export', exact: true }).click()
-  await page.getByRole('heading', { name: /Export (still|Full-Resolution Photo)/i }).waitFor({ state: 'visible' })
+  await page.getByRole('heading', { name: 'Export still' }).waitFor({ state: 'visible' })
   await page.getByText(/Native output · 960 × 1200 px/).waitFor({ state: 'visible' })
   const exportDialog = page.getByRole('dialog')
   await exportDialog.getByRole('radio', { name: /PNG/ }).click()

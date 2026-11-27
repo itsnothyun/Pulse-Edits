@@ -165,7 +165,7 @@ export function PhotoInspector({
         {(
           [
             ['presets', 'Presets'],
-            ['flash', 'Flash'],
+            ['flash', 'Spotlight'],
             ['clean', 'Clean'],
             ['adjust', 'Adjust']
           ] as const
@@ -194,7 +194,7 @@ export function PhotoInspector({
                 value={presetCategory}
                 onChange={setPresetCategory}
                 options={[
-                  { value: 'flash', label: 'Flash' },
+                  { value: 'flash', label: 'Spotlight' },
                   { value: 'editorial', label: 'Editorial' },
                   { value: 'looks', label: 'Looks' },
                   { value: 'custom', label: `Saved${customPresets.length ? ` (${customPresets.length})` : ''}` }
@@ -297,7 +297,7 @@ export function PhotoInspector({
                   <div className="glass-tile rounded-xl p-4 text-center">
                     <p className="text-xs font-medium text-ink">No saved presets yet</p>
                     <p className="mt-1 text-2xs text-ink-subtle">
-                      Dial in a Flash, Clean Skin, and LUT recipe, then save it here for reuse.
+                      Dial in a Spotlight, Clean Skin, and LUT recipe, then save it here for reuse.
                     </p>
                   </div>
                 ) : (
@@ -377,13 +377,13 @@ export function PhotoInspector({
           </>
         )}
 
-        {/* ─── TAB 2: AI FLASH & MASK BRUSH ─────────────────────────────── */}
+        {/* ─── TAB 2: SPOTLIGHT & MASK BRUSH ────────────────────────────── */}
         {tab === 'flash' && (
           <>
             <div className="glass-tile rounded-xl p-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <p className="text-xs font-semibold text-ink">AI Flash Relighting</p>
+                  <p className="text-xs font-semibold text-ink">Spotlight</p>
                   <p className="text-2xs text-ink-subtle">
                     Subject-separated frontal light with 3D contour relief
                   </p>
@@ -391,7 +391,7 @@ export function PhotoInspector({
                 <Switch
                   checked={editState.flash.enabled}
                   disabled={!hasImage}
-                  label="Enable AI Flash"
+                  label="Enable Spotlight"
                   onChange={(enabled) => updateFlash({ enabled }, true)}
                 />
               </div>
@@ -405,14 +405,14 @@ export function PhotoInspector({
                   icon={<Zap className="h-3.5 w-3.5" />}
                   onClick={onRunFlashAnalysis}
                 >
-                  {analyzingFlash ? 'Analyzing subject…' : editState.flash.enabled ? 'Re-run Flash Pass' : 'Run AI Flash'}
+                  {analyzingFlash ? 'Analyzing subject…' : editState.flash.enabled ? 'Re-run Spotlight' : 'Run Spotlight'}
                 </Button>
                 <Button
                   size="sm"
                   variant="ghost"
                   iconOnly
-                  aria-label="Reset Flash"
-                  tooltip="Reset Flash settings"
+                  aria-label="Reset Spotlight"
+                  tooltip="Reset Spotlight settings"
                   disabled={!hasImage}
                   onClick={() => resetSection('flash')}
                   icon={<RotateCcw className="h-3.5 w-3.5" />}
@@ -829,7 +829,7 @@ export function PhotoInspector({
               />
               <PhotoSlider
                 label="Rosy ↔ Porcelain Tone"
-                hint="Negative = Warm rosy glow · Positive = Cool porcelain clarity"
+                hint="Negative = warm rosy · Positive = cool porcelain"
                 value={editState.skin.porcelainTone}
                 min={-50}
                 max={50}

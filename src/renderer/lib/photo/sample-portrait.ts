@@ -1,6 +1,6 @@
 /**
- * Offline procedural night-portrait sample generator for instant testing of AI Flash,
- * De-Yellowing, Highlight Roll-Off, Cool White / Rosy / Street Flash, and Mask Brush
+ * Offline procedural night-portrait sample generator for instant testing of Spotlight,
+ * De-Yellowing, Highlight Roll-Off, Clear Light / Pocket Flash / Street Flash, and Mask Brush
  * with zero external network URLs (100% CSP compliant).
  */
 export function createSampleNightPortrait(width = 960, height = 1200): string {
