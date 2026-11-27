@@ -66,6 +66,43 @@ test('Stills → Collage: fill a template from Edit and Open, save its slides to
   assert.deepEqual(slides, ['Seamless Story - 01.jpg', 'Seamless Story - 02.jpg', 'Seamless Story - 03.jpg'])
   for (const s of slides) assert.deepEqual(jpegSize(fs.readFileSync(path.join(library, day, s))), { width: 1440, height: 1800 })
 
+  // Simple Stack 3, edge to edge: drag a frame to re-crop it, then zoom it out to fit.
+  await page.getByRole('button', { name: /^Stack 3/ }).click()
+  await page.getByRole('button', { name: 'Remove photo 3' }).waitFor()
+  const preview = page.getByLabel('Stack 3 collage preview')
+  const sample = (fx, fy) => preview.evaluate((canvas, [x, y]) => {
+    const ctx = document.createElement('canvas').getContext('2d')
+    ctx.canvas.width = canvas.width; ctx.canvas.height = canvas.height
+    ctx.drawImage(canvas, 0, 0)
+    const d = ctx.getImageData(Math.round(x * canvas.width), Math.round(y * canvas.height), 1, 1).data
+    return [d[0], d[1], d[2]]
+  }, [fx, fy])
+  await page.waitForTimeout(300)
+  const before = await sample(0.5, 1 / 6)
+  const frame = page.getByRole('button', { name: /^Frame 1: drag to move/ })
+  const box = await frame.boundingBox()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + box.height * 0.6, { steps: 6 })
+  await page.mouse.up()
+  await page.waitForTimeout(200)
+  const dragged = await sample(0.5, 1 / 6)
+  assert.notDeepEqual(dragged, before, 'dragging re-crops the frame')
+  const panel = page.getByRole('region', { name: 'Adjust frame 1' })
+  await panel.getByRole('button', { name: 'Fit', exact: true }).click()
+  await page.waitForTimeout(200)
+  // Fit shows the whole tall photo in the wide frame: black sides, picture in the middle.
+  const side = await sample(0.03, 1 / 6), middle = await sample(0.5, 1 / 6)
+  assert.ok(side.every((v) => v < 20), `fit leaves the background at the sides: ${side}`)
+  assert.ok(middle.some((v) => v > 20), `fit keeps the picture in the middle: ${middle}`)
+  // Frames 2 and 3 are untouched and meet edge to edge.
+  await shot('collage-stack-3-adjusted')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await page.getByRole('status').getByText('Saved to Stills').waitFor()
+  const stack = fs.readdirSync(path.join(library, day)).filter((n) => n.startsWith('Stack 3'))
+  assert.deepEqual(stack, ['Stack 3.jpg'])
+  assert.deepEqual(jpegSize(fs.readFileSync(path.join(library, day, 'Stack 3.jpg'))), { width: 1440, height: 1800 })
+
   // Back to Edit: the photo and editor are still there.
   await page.getByRole('radio', { name: 'Edit' }).click()
   await page.getByText('960×1200').waitFor()

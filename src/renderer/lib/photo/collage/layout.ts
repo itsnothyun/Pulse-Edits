@@ -44,3 +44,65 @@ export function frameNumber(index: number): string {
   const n = 12 + index * 2
   return `${n}  ▸  ${n}A`
 }
+
+/**
+ * How the user framed a photo inside a cell. Without one, the photo covers the cell centred on
+ * its focus (coverCrop). `zoom` is relative to that cover size: 1 fills the cell, below 1 shows
+ * more of the photo with the background around it.
+ */
+export interface CellAdjust {
+  /** The photo point (normalized 0..1) at the cell's centre. */
+  cx: number
+  cy: number
+  zoom: number
+  /** Degrees, clockwise. */
+  rotate: number
+  flip: boolean
+}
+
+export const MIN_CELL_ZOOM = 0.1
+export const MAX_CELL_ZOOM = 4
+
+/** The cover framing as an adjustment: what a cell shows before the user touches it. */
+export function defaultCellAdjust(imgW: number, imgH: number, cellW: number, cellH: number, focus?: { x: number; y: number }): CellAdjust {
+  const c = coverCrop(imgW, imgH, cellW, cellH, focus)
+  return { cx: (c.sx + c.sw / 2) / imgW, cy: (c.sy + c.sh / 2) / imgH, zoom: 1, rotate: 0, flip: false }
+}
+
+/** Zoom at which the whole photo fits inside the cell (contain). */
+export function fitZoom(imgW: number, imgH: number, cellW: number, cellH: number, rotate = 0): number {
+  const quarter = Math.round(rotate / 90) % 2 !== 0
+  const w = quarter ? imgH : imgW, h = quarter ? imgW : imgH
+  const cover = Math.max(cellW / imgW, cellH / imgH)
+  return Math.min(cellW / w, cellH / h) / cover
+}
+
+/**
+ * Keep the framing sensible: zoom within limits; with no rotation and zoom ≥ 1 the photo still
+ * covers the cell (no empty edges); otherwise the centre stays on the photo.
+ */
+export function clampCellAdjust(a: CellAdjust, imgW: number, imgH: number, cellW: number, cellH: number): CellAdjust {
+  const zoom = Math.min(MAX_CELL_ZOOM, Math.max(MIN_CELL_ZOOM, a.zoom))
+  const rotate = ((a.rotate % 360) + 540) % 360 - 180
+  let cx = Math.min(1, Math.max(0, a.cx)), cy = Math.min(1, Math.max(0, a.cy))
+  if (rotate === 0 && zoom >= 1) {
+    const scale = Math.max(cellW / imgW, cellH / imgH) * zoom
+    const halfW = cellW / 2 / scale / imgW, halfH = cellH / 2 / scale / imgH
+    cx = halfW >= 0.5 ? 0.5 : Math.min(1 - halfW, Math.max(halfW, cx))
+    cy = halfH >= 0.5 ? 0.5 : Math.min(1 - halfH, Math.max(halfH, cy))
+  }
+  return { cx, cy, zoom, rotate, flip: a.flip }
+}
+
+/**
+ * Move the framing by a drag of (dx, dy) canvas pixels: the photo follows the pointer,
+ * whatever its rotation or flip.
+ */
+export function panCellAdjust(a: CellAdjust, dx: number, dy: number, imgW: number, imgH: number, cellW: number, cellH: number): CellAdjust {
+  const scale = Math.max(cellW / imgW, cellH / imgH) * a.zoom
+  const t = (-a.rotate * Math.PI) / 180
+  let ix = (dx * Math.cos(t) - dy * Math.sin(t)) / scale
+  const iy = (dx * Math.sin(t) + dy * Math.cos(t)) / scale
+  if (a.flip) ix = -ix
+  return clampCellAdjust({ ...a, cx: a.cx - ix / imgW, cy: a.cy - iy / imgH }, imgW, imgH, cellW, cellH)
+}
