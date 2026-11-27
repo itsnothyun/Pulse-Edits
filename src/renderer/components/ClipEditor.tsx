@@ -5,6 +5,7 @@ import { cloneElement, isValidElement, useCallback, useEffect, useRef, useState,
 import { Aperture, Archive, Check, ChevronLeft, ChevronRight, ChevronDown, Download, Film, Loader2, Pause, Pencil, Play, Redo2, RotateCcw, Scissors, SkipBack, Undo2, X } from 'lucide-react'
 import { getApi } from '../lib/ipc'
 import { usePhotoEditorStore } from '../store/use-photo-editor-store'
+import { captureEditorStill } from '../lib/photo/frame-capture'
 import type { Page as AppPage } from './Sidebar'
 import { cn, errorMessage, formatTimecode, localFileUrl, parseTimecode } from '../lib/utils'
 import { EDITOR_REVISION_CONFLICT, cameraMarkers, snapFrame, stepFrame, candidateEdit, canAnimateScene, defaultCrop, editDuration, editSignature, editorProgress, framingAt, normalizeSceneTransitions, refineEdit, renderEditKey, resizeCrop, retimeScene, sceneAt, trimRange, type CandidateEdit, type Crop, type CropCorner, type EditorCandidate, type EditorQuestion, type EditorRange, type EditorScene, type EditorSession } from '../../shared/clip-editor'
@@ -552,17 +553,14 @@ export function ClipEditor({ outputDir, leading, onExports, onNavigate }: { outp
       </aside>
       <div className="editor-center">
         <div className="editor-monitors">
-          <div className="editor-source-monitor"><div className="editor-pane-heading">Source <span>{project.width} × {project.height}</span><div className="ml-auto flex items-center gap-1">{onNavigate && <Button size="sm" variant="ghost" icon={<Aperture size={13} />} tooltip="Capture the current video frame at full resolution and open it in the Photo Editor." onClick={() => {
+          <div className="editor-source-monitor"><div className="editor-pane-heading">Source <span>{project.width} × {project.height}</span><div className="ml-auto flex items-center gap-1">{onNavigate && <Button size="sm" variant="ghost" icon={<Aperture size={13} />} tooltip="Capture this frame from the original video at full resolution and open it in Photo." onClick={() => {
             const v = video.current
             if (!v || !v.videoWidth || !v.videoHeight) return
-            const snap = document.createElement('canvas')
-            snap.width = v.videoWidth
-            snap.height = v.videoHeight
-            const ctx = snap.getContext('2d')
-            if (!ctx) return
-            ctx.drawImage(v, 0, 0, snap.width, snap.height)
-            usePhotoEditorStore.getState().queuePhotoImport({ dataUrl: snap.toDataURL('image/png'), name: `${candidate.title || 'frame'}.png` })
-            onNavigate('photo')
+            v.pause()
+            void captureEditorStill(outputDir, v).then(({ dataUrl }) => {
+              usePhotoEditorStore.getState().queuePhotoImport({ dataUrl, name: `${candidate.title || 'frame'}.png` })
+              onNavigate('photo')
+            }, (error) => console.warn('[photo] frame capture failed', error))
           }}>Frame → Photo</Button>}<Button size="sm" variant="ghost" disabled={!!busy || saving} onClick={() => { void chooseReplacement() }}>Replace source video</Button></div></div>
             <div className="editor-source-frame" style={{ aspectRatio: project.width / project.height }}>
               <video ref={video} src={localFileUrl(session.previewPath)} crossOrigin="anonymous" preload="auto" playsInline

@@ -6,6 +6,7 @@ import { logger } from './logger'
 import { assertTrustedSender } from './security'
 import { loadSettings } from './settings-store'
 import { getBridgeRunnerPath, getEnginePath, resolvePythonPath, runtimeEnvironment } from './pipeline-runner'
+import { captureEditorFrame } from './clip-editor'
 import {
   PHOTO_ANALYSIS_MAX_BYTES,
   imageExtension,
@@ -119,5 +120,9 @@ export function registerPhotoAnalysisIpc(getMainWindow: () => BrowserWindow | nu
   ipcMain.handle('photo:analyze', (event, bytes: unknown) => {
     assertTrustedSender(event, getMainWindow())
     return analyzePhoto(bytes)
+  })
+  ipcMain.handle('photo:captureEditorFrame', (event, run: unknown, timeMs: unknown) => {
+    assertTrustedSender(event, getMainWindow())
+    return captureEditorFrame(run, timeMs)
   })
 }

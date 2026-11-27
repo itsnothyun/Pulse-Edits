@@ -92,6 +92,44 @@ export async function openEditor(path: unknown): Promise<EditorSession> {
   return { project, sourcePath, previewPath, mediaBytes: mediaSize([sourcePath, previewPath]), ...state }
 }
 
+const FRAME_LIMIT_BYTES = 96 * 1024 * 1024
+/**
+ * One full-resolution PNG frame of the editor's source at `timeMs` (the editor
+ * plays a <=720p preview proxy; stills for the photo editor come from the
+ * original). Accurate seek, one decoded frame, bounded output and time.
+ */
+export async function captureEditorFrame(path: unknown, timeMs: unknown): Promise<Uint8Array> {
+  const session = await openEditor(path)
+  if (session.project.media_freed || !session.sourcePath) throw new Error('Editor media was freed.')
+  if (typeof timeMs !== 'number' || !Number.isFinite(timeMs) || timeMs < 0 || timeMs > session.project.duration_ms + 1000) {
+    throw new Error('Invalid frame time')
+  }
+  const seconds = (Math.min(timeMs, Math.max(0, session.project.duration_ms - 1)) / 1000).toFixed(3)
+  return new Promise((resolve, reject) => {
+    const child = spawn(resolveBinary('ffmpeg'), ['-v', 'error', '-nostdin', '-ss', seconds, '-i', session.sourcePath,
+      '-frames:v', '1', '-an', '-sn', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+    const chunks: Buffer[] = []
+    let size = 0, settled = false
+    const finish = (error?: Error): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (error) { child.kill(); reject(error) } else resolve(new Uint8Array(Buffer.concat(chunks)))
+    }
+    const timer = setTimeout(() => finish(new Error('Frame capture timed out')), 30_000)
+    child.stdout.on('data', (chunk: Buffer) => {
+      size += chunk.length
+      if (size > FRAME_LIMIT_BYTES) return finish(new Error('Frame is too large'))
+      chunks.push(chunk)
+    })
+    child.on('error', () => finish(new Error('FFmpeg is unavailable')))
+    child.on('close', (code) => {
+      if (code === 0 && size > 8) finish()
+      else finish(new Error('Could not capture this frame'))
+    })
+  })
+}
+
 type ProgressCounts = Omit<EditorProgressSummary, 'operation' | 'batch' | 'progress'>
 const progressCache = new Map<string, { mtimeMs: number; size: number; ino: number; summary: ProgressCounts }>()
 /**

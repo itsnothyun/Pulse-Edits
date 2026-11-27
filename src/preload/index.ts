@@ -138,7 +138,11 @@ export interface BridgeClipAPI {
   }
   edits: { inspect: (outputDir: string) => Promise<EditAudit> }
   /** Faces, landmarks, skin and subject masks for the photo editor; runs locally. */
-  photoAnalysis: { analyze: (image: Uint8Array) => Promise<PhotoAnalysisResult> }
+  photoAnalysis: {
+    analyze: (image: Uint8Array) => Promise<PhotoAnalysisResult>
+    /** Full-resolution PNG of an editor project's source at a time (the editor plays a preview proxy). */
+    captureEditorFrame: (run: string, timeMs: number) => Promise<Uint8Array>
+  }
   models: { list: (refresh?: boolean) => Promise<OpenRouterCatalog> }
   automations: {
     reviewContent: (id: string, contentId: string, returnToQueue: boolean) => Promise<AutomationReviewResult>
@@ -331,7 +335,10 @@ const api: BridgeClipAPI = {
     closeReady: (saved) => ipcRenderer.invoke('editor:closeReady', saved)
   },
   edits: { inspect: (outputDir) => ipcRenderer.invoke('edits:inspect', outputDir) },
-  photoAnalysis: { analyze: (image) => ipcRenderer.invoke('photo:analyze', image) },
+  photoAnalysis: {
+    analyze: (image) => ipcRenderer.invoke('photo:analyze', image),
+    captureEditorFrame: (run, timeMs) => ipcRenderer.invoke('photo:captureEditorFrame', run, timeMs)
+  },
   models: { list: (refresh = false) => ipcRenderer.invoke('models:list', refresh) },
   automations: {
     reviewContent: (id, contentId, returnToQueue) => ipcRenderer.invoke('automations:reviewContent', id, contentId, returnToQueue),
