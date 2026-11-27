@@ -332,6 +332,39 @@ export function applySkinGamutProtection(
 }
 
 /**
+ * Strict subject-matte gating used by Pass 2 Spotlight/Key Light relighting.
+ * Mirrors PASS2_RELIGHT_FRAGMENT: zeros out outer low-alpha guided-filter matte bleed (<0.37)
+ * so foreground flash lift never creates a glowing halo in the dark background ring around silhouettes.
+ */
+export function computeFlashMatteGate(subjectMask: number, skinMask: number): number {
+  const matteGate = smoothstep(0.37, 0.68, clamp(subjectMask, 0, 1))
+  const innerSkinBoost = smoothstep(0.35, 0.60, clamp(subjectMask, 0, 1)) * smoothstep(0.25, 0.60, clamp(skinMask, 0, 1))
+  return Math.max(matteGate, innerSkinBoost)
+}
+
+/**
+ * Edge-aware luma-gradient protection factor used by Pass 3 gain-scaled night denoising.
+ * Mirrors PASS3_TONE_FRAGMENT: returns ~1.0 on flat noisy cheeks (full grain suppression) and drops
+ * sharply toward ~0.08 along strong luminance or matte boundaries (preserving jawlines & facial contours).
+ */
+export function computeEdgeAwareDenoiseProtect(
+  localLumaGrad: number,
+  subjectMatteGrad: number,
+  skinMaskGrad: number,
+  denoiseStrength: number
+): number {
+  const dn = clamp(denoiseStrength, 0, 1)
+  const gradLo = lerp(0.058, 0.094, dn)
+  const gradHi = lerp(0.160, 0.215, dn)
+  const contourEdge = Math.max(
+    smoothstep(gradLo, gradHi, Math.max(0, localLumaGrad)),
+    smoothstep(0.10, 0.32, Math.max(0, subjectMatteGrad)),
+    smoothstep(0.20, 0.48, Math.max(0, skinMaskGrad))
+  )
+  return 1 - contourEdge * 0.92
+}
+
+/**
  * Fast client-side multi-cue portrait/foreground subject analyzer (<10ms on 128x128 buffer).
  * Estimates:
  *  - dominant face/skin focus centroid (focusX, focusY) and spread radius

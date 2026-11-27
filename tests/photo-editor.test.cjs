@@ -336,6 +336,30 @@ test('measureFaceSkinLuminance separates dim night faces from bright studio face
   assert.ok(res.faceOkLumas[1] < 0.35, `dim face OkLab L expected < 0.35, got ${res.faceOkLumas[1]}`)
 })
 
+test('matte-gated flash lift and edge-aware night denoise protect silhouettes and jawlines', () => {
+  const { computeFlashMatteGate, computeEdgeAwareDenoiseProtect } = loadPhotoModules()
+
+  // Outer low-alpha matte skirt (< 0.35) receives zero flash lift -> no halo spill into dark background ring
+  assert.equal(computeFlashMatteGate(0.0, 0.0), 0)
+  assert.equal(computeFlashMatteGate(0.15, 0.0), 0)
+  assert.equal(computeFlashMatteGate(0.34, 0.0), 0)
+  // Core subject and skin inside the silhouette receive full lift
+  assert.equal(computeFlashMatteGate(0.85, 0.8), 1)
+  assert.ok(computeFlashMatteGate(0.52, 0.7) > computeFlashMatteGate(0.52, 0.0), 'inner skin stays smoothly supported near contour')
+
+  // Flat noisy night cheek (low coherent Sobel gradient & zero matte gradient) gets full grain denoising (~1.0)
+  const flatCheek = computeEdgeAwareDenoiseProtect(0.04, 0.0, 0.0, 1.0)
+  assert.ok(flatCheek > 0.95, `expected flat night cheek protection near 1.0 for full denoise, got ${flatCheek}`)
+
+  // Strong jawline / facial contour gradient attenuates luma smoothing sharply (< 0.2) to prevent plastic blur
+  const jawlineLumaEdge = computeEdgeAwareDenoiseProtect(0.24, 0.0, 0.0, 1.0)
+  assert.ok(jawlineLumaEdge < 0.15, `expected strong jawline luma edge protection < 0.15, got ${jawlineLumaEdge}`)
+
+  // Subject silhouette boundary also attenuates smoothing even when luma contrast is moderate
+  const matteBoundary = computeEdgeAwareDenoiseProtect(0.05, 0.35, 0.0, 1.0)
+  assert.ok(matteBoundary < 0.15, `expected matte boundary protection < 0.15, got ${matteBoundary}`)
+})
+
 test('photo editor store supports non-destructive undo/redo, section resets, custom presets, and frame handoff', () => {
   const { usePhotoEditorStore, getPresetById } = loadPhotoModules()
   const store = usePhotoEditorStore.getState()

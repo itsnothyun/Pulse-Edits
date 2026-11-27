@@ -5,6 +5,7 @@ import type { CandidateEdit, EditorProgressSummary, EditorSession } from '../sha
 import type { JobOutput } from '../shared/job-output'
 import type { EditAudit } from '../shared/editorial'
 import type { PhotoAnalysisResult } from '../shared/photo-analysis'
+import type { PostPhotosRequest } from '../shared/photo-posts'
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   ZernioConnectOptions,
@@ -155,6 +156,10 @@ export interface BridgeClipAPI {
     analyze: (image: Uint8Array) => Promise<PhotoAnalysisResult>
     /** Full-resolution PNG of an editor project's source at a time (the editor plays a preview proxy). */
     captureEditorFrame: (run: string, timeMs: number) => Promise<Uint8Array>
+    /** Save a still or a collage's slides (in order) to <library>/Stills/<date>/. */
+    saveStills: (request: { name: string; images: Uint8Array[] }) => Promise<{ paths: string[]; folder: string }>
+    /** Post a photo, carousel or Story to Instagram; progress arrives on zernio.posts.onProgress. */
+    publishPhotos: (request: PostPhotosRequest) => Promise<PostClipResult>
   }
   models: { list: (refresh?: boolean) => Promise<OpenRouterCatalog> }
   automations: {
@@ -362,7 +367,9 @@ const api: BridgeClipAPI = {
   edits: { inspect: (outputDir) => ipcRenderer.invoke('edits:inspect', outputDir) },
   photoAnalysis: {
     analyze: (image) => ipcRenderer.invoke('photo:analyze', image),
-    captureEditorFrame: (run, timeMs) => ipcRenderer.invoke('photo:captureEditorFrame', run, timeMs)
+    captureEditorFrame: (run, timeMs) => ipcRenderer.invoke('photo:captureEditorFrame', run, timeMs),
+    saveStills: (request) => ipcRenderer.invoke('stills:save', request),
+    publishPhotos: (request) => ipcRenderer.invoke('zernio:posts:publishPhotos', request)
   },
   models: { list: (refresh = false) => ipcRenderer.invoke('models:list', refresh) },
   automations: {

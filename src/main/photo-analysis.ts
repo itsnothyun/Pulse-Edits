@@ -7,6 +7,8 @@ import { assertTrustedSender } from './security'
 import { loadSettings } from './settings-store'
 import { getBridgeRunnerPath, getEnginePath, resolvePythonPath, runtimeEnvironment } from './pipeline-runner'
 import { captureEditorFrame } from './clip-editor'
+import { saveStills } from './stills-library'
+import { publishPhotos } from './zernio/posts'
 import {
   PHOTO_ANALYSIS_MAX_BYTES,
   imageExtension,
@@ -124,5 +126,16 @@ export function registerPhotoAnalysisIpc(getMainWindow: () => BrowserWindow | nu
   ipcMain.handle('photo:captureEditorFrame', (event, run: unknown, timeMs: unknown) => {
     assertTrustedSender(event, getMainWindow())
     return captureEditorFrame(run, timeMs)
+  })
+  ipcMain.handle('stills:save', (event, request: unknown) => {
+    assertTrustedSender(event, getMainWindow())
+    return saveStills(request)
+  })
+  // Progress shares the clip channel (zernio:postProgress), keyed by attemptId.
+  ipcMain.handle('zernio:posts:publishPhotos', (event, request: unknown) => {
+    assertTrustedSender(event, getMainWindow())
+    return publishPhotos(request, (progress) => {
+      if (!event.sender.isDestroyed()) event.sender.send('zernio:postProgress', progress)
+    })
   })
 }
