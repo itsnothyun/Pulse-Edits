@@ -1,37 +1,78 @@
-/* Scoped surface tokens for the Photo Editor, matching BridgeClip's Flat Glass & ClipEditor palette. */
+/* Stills shell. Built only from the shared glass materials (globals.css): the
+   page card is the surface, so the editor paints no opaque backgrounds of its
+   own and reads as part of the app in both flat and liquid glass. */
 .photo-editor {
-  --photo-stage: 4 5 7;
-  --photo-rail: 13 14 17;
-  --photo-inspector: 16 17 20;
-  --photo-well: 3 4 6;
-  --photo-divider: 255 255 255 / 0.09;
+  --photo-gutter: 12px;
+  /* Fill the page exactly: % height resolves against the scroll area's content
+     box, so nothing scrolls outside the editor. Only the inspector scrolls. */
+  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 40px);
-  min-height: 540px;
+  gap: 10px;
+  padding: 0 var(--photo-gutter) var(--photo-gutter);
   color: rgb(var(--ink));
-  background: rgb(var(--photo-rail));
+  container-type: inline-size;
+  container-name: stills;
 }
 
+/* One row, never wrapping: groups shrink their labels to icons when narrow. */
 .photo-editor-header {
-  min-height: 54px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 8px 16px;
-  border-bottom: 1px solid rgb(var(--photo-divider));
-  background: rgb(var(--photo-rail));
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.photo-tb-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.photo-tb-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: rgb(255 255 255 / 0.1);
+}
+
+.photo-tb-meta {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  font-size: 11px;
+}
+
+@container stills (max-width: 1060px) {
+  .photo-tb-label { display: none; }
+}
+@container stills (max-width: 900px) {
+  .photo-tb-dims, .photo-tb-status { display: none; }
 }
 
 .photo-editor-workspace {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(320px, 1fr) 332px;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 10px;
 }
 
+@container stills (max-width: 900px) {
+  .photo-editor-workspace { grid-template-columns: minmax(0, 1fr) 280px; }
+}
+
+/* The stage is a recessed well: photos are judged against neutral dark glass. */
 .photo-editor-stage {
   position: relative;
   min-width: 0;
@@ -40,8 +81,13 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgb(var(--photo-stage));
+  border-radius: 16px;
   user-select: none;
+}
+
+.photo-editor-stage.dragging {
+  outline: 2px dashed rgb(var(--accent) / 0.7);
+  outline-offset: -6px;
 }
 
 .photo-editor-canvas-wrap {
@@ -50,22 +96,32 @@
   align-items: center;
   justify-content: center;
   transform-origin: center center;
+  border-radius: 4px;
   box-shadow: 0 24px 64px -20px rgb(0 0 0 / 0.85), 0 0 0 1px rgb(255 255 255 / 0.08);
 }
 
+/* Sized in JS to fit the stage (see PhotoEditorPage fitCanvas). */
 .photo-editor-canvas-wrap canvas {
   display: block;
-  max-width: 100%;
-  max-height: 100%;
+  border-radius: 4px;
   background: #000;
 }
 
-.photo-editor-inspector {
-  border-left: 1px solid rgb(var(--photo-divider));
-  background: rgb(var(--photo-inspector));
+/* Floating inspector pane; PhotoInspector fills it and scrolls inside. */
+.photo-editor-inspector-pane {
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+  border-radius: 16px;
+}
+
+.photo-editor-inspector {
+  flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
 }
 
 .photo-inspector-tabs {
