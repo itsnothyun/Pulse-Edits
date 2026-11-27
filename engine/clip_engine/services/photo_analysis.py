@@ -70,6 +70,12 @@ class Face:
         return math.degrees(math.atan2(ly - ry, lx - rx))
 
     @property
+    def yaw(self) -> float:
+        """-1 (facing screen-left, profile) .. 0 (frontal) .. 1 (facing screen-right)."""
+        eyes_x = (self.landmarks[0][0] + self.landmarks[1][0]) / 2
+        return float(np.clip((self.landmarks[2][0] - eyes_x) / max(1e-6, self.w * 0.22), -1.0, 1.0))
+
+    @property
     def eye_distance(self) -> float:
         return float(np.linalg.norm(self.landmarks[1] - self.landmarks[0]))
 
@@ -214,28 +220,35 @@ def _seed_mask(shape: tuple[int, int], faces: list[Face]) -> np.ndarray:
         cx, cy = face.center
         fw, fh = face.w, face.h
         angle = face.roll_degrees
+        # In profile the neck and body sit behind the face, away from where the nose points.
+        yaw = face.yaw
+        bx = cx - yaw * 0.7 * fw
         probable = np.zeros((h, w), np.uint8)
         sure = np.zeros((h, w), np.uint8)
         # Head with hair room, neck, then shoulders widening to the frame bottom.
         cv2.ellipse(probable, (round(cx), round(cy - 0.12 * fh)), (round(0.85 * fw), round(1.05 * fh)), angle, 0, 360, 1, -1)
         torso = np.array([
-            (cx - 0.45 * fw, cy + 0.45 * fh), (cx + 0.45 * fw, cy + 0.45 * fh),
-            (cx + 1.75 * fw, cy + 1.45 * fh), (cx + 2.0 * fw, h + fh), (cx - 2.0 * fw, h + fh),
-            (cx - 1.75 * fw, cy + 1.45 * fh),
+            (bx - 0.45 * fw, cy + 0.45 * fh), (bx + 0.45 * fw, cy + 0.45 * fh),
+            (bx + 1.75 * fw, cy + 1.45 * fh), (bx + 2.0 * fw, h + fh), (bx - 2.0 * fw, h + fh),
+            (bx - 1.75 * fw, cy + 1.45 * fh),
         ], np.int32)
         cv2.fillPoly(probable, [torso], 1)
         cv2.ellipse(sure, (round(cx), round(cy + 0.05 * fh)), (max(1, round(0.3 * fw)), max(1, round(0.38 * fh))), angle, 0, 360, 1, -1)
         core = np.array([
-            (cx - 0.5 * fw, cy + 1.25 * fh), (cx + 0.5 * fw, cy + 1.25 * fh),
-            (cx + 0.6 * fw, min(h - 1, cy + 2.4 * fh)), (cx - 0.6 * fw, min(h - 1, cy + 2.4 * fh)),
+            (bx - 0.5 * fw, cy + 1.25 * fh), (bx + 0.5 * fw, cy + 1.25 * fh),
+            (bx + 0.6 * fw, min(h - 1, cy + 2.4 * fh)), (bx - 0.6 * fw, min(h - 1, cy + 2.4 * fh)),
         ], np.int32)
-        if cy + 1.25 * fh < h - 2:
+        # Only a near-frontal face says for certain where the chest is.
+        if cy + 1.25 * fh < h - 2 and abs(yaw) < 0.5:
             cv2.fillPoly(sure, [core], 1)
         # Anything well beside or above the person is background.
+        # In profile the head and hair reach far behind the face box: widen the
+        # reach with yaw, towards the back of the head only.
         reach = np.zeros((h, w), np.uint8)
-        cv2.ellipse(reach, (round(cx), round(cy - 0.2 * fh)), (round(1.6 * fw), round(1.8 * fh)), angle, 0, 360, 1, -1)
-        wide = np.array([(cx - 3.0 * fw, cy + 0.9 * fh), (cx + 3.0 * fw, cy + 0.9 * fh),
-                         (cx + 3.6 * fw, h + fh), (cx - 3.6 * fw, h + fh)], np.int32)
+        cv2.ellipse(reach, (round(cx - yaw * 0.55 * fw), round(cy - 0.15 * fh)),
+                    (round((1.6 + 0.8 * abs(yaw)) * fw), round(1.85 * fh)), angle, 0, 360, 1, -1)
+        wide = np.array([(bx - 3.0 * fw, cy + 0.9 * fh), (bx + 3.0 * fw, cy + 0.9 * fh),
+                         (bx + 3.6 * fw, h + fh), (bx - 3.6 * fw, h + fh)], np.int32)
         cv2.fillPoly(reach, [wide], 1)
         sure_bg &= reach == 0
         seeds[probable > 0] = np.where(seeds[probable > 0] == cv2.GC_FGD, cv2.GC_FGD, cv2.GC_PR_FGD)
