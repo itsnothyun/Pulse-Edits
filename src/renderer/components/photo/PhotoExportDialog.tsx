@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Download, X } from 'lucide-react'
+import { Download, Send, X } from 'lucide-react'
 import type { ExportOptions } from '../../lib/photo/types'
 import { Dialog, DialogFooter } from '../ui/Dialog'
 import { Button } from '../ui/Button'
@@ -17,6 +17,8 @@ interface PhotoExportDialogProps {
   exporting: boolean
   error: string | null
   onExport: (options: ExportOptions) => Promise<void>
+  /** Save this frame to the Stills folder and open Post to Instagram. */
+  onPost?: (options: ExportOptions) => Promise<void>
   onClose: () => void
 }
 
@@ -27,6 +29,7 @@ export function PhotoExportDialog({
   exporting,
   error,
   onExport,
+  onPost,
   onClose
 }: PhotoExportDialogProps): React.JSX.Element {
   const [format, setFormat] = useState<ExportOptions['format']>('image/jpeg')
@@ -136,6 +139,22 @@ export function PhotoExportDialog({
         <Button variant="ghost" disabled={exporting} onClick={onClose}>
           Cancel
         </Button>
+        {onPost && (
+          <Button
+            disabled={exporting}
+            icon={<Send className="h-3.5 w-3.5" />}
+            onClick={() =>
+              void onPost({
+                format: 'image/jpeg',
+                quality: 0.94,
+                fileName: `${fileName.trim() || defaultName}${plan.suffix}`,
+                ...(plan.box ? { crop: plan.box } : {})
+              })
+            }
+          >
+            Post to Instagram
+          </Button>
+        )}
         <Button
           variant="primary"
           loading={exporting}
