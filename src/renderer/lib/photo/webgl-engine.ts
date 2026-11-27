@@ -1,0 +1,1014 @@
+import type { ExportOptions, Lut3DData, PhotoEditState, SubjectAnalysisResult } from './types'
+import { clamp } from './types'
+import { getBuiltinLut } from './lut'
+import type { PhotoPresetDefinition } from './presets'
+import { buildStateFromPreset } from './presets'
+
+export interface RenderViewOptions {
+  /** Split compare divider position in [0, 1]. Null disables split mode. */
+  splitPosition: number | null
+  /** Show untouched original (Hold-to-compare). */
+  showOriginal: boolean
+  /** Visualize subject/foreground mask overlay (useful while brushing). */
+  showMaskOverlay: boolean
+}
+
+const VERTEX_SHADER = `#version 300 es
+in vec2 aPos;
+out vec2 vUv;
+void main() {
+  vUv = aPos * 0.5 + 0.5;
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}
+`
+
+// Pass 1: Subject / Foreground Mask, Smooth Skin-Tone Mask (YCbCr+HSV), Specular Hotspot Map, & Luma
+const PASS1_MASK_FRAGMENT = `#version 300 es
+precision highp float;
+
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uSourceTex;
+uniform sampler2D uAutoSubjectTex;
+uniform sampler2D uUserMaskTex;
+uniform vec2 uFocusPoint;   // GL UV space (0..1, origin bottom-left)
+uniform float uFocusRadius;
+uniform float uAspect;      // width / height
+
+vec3 rgbToHsv(vec3 c) {
+  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+  float d = q.x - min(q.w, q.y);
+  float e = 1.0e-6;
+  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
+}
+
+float computeSkinProb(vec3 rgb) {
+  vec3 c = clamp(rgb, 0.0, 1.0);
+  float y  = 16.0  + 65.481 * c.r + 128.553 * c.g + 24.966 * c.b;
+  float cb = 128.0 - 37.797 * c.r -  74.203 * c.g + 112.0  * c.b;
+  float cr = 128.0 + 112.0  * c.r -  93.786 * c.g -  18.214 * c.b;
+
+  float dCb = (cb - 104.0) / 22.0;
+  float dCr = (cr - 150.0) / 21.0;
+  float ycbcrScore = exp(-0.55 * (dCb * dCb + dCr * dCr));
+  float lumaGate = smoothstep(26.0, 56.0, y) * (1.0 - smoothstep(236.0, 252.0, y));
+
+  vec3 hsv = rgbToHsv(c);
+  float hDeg = hsv.x * 360.0;
+  float wrappedHue = hDeg > 300.0 ? hDeg - 360.0 : hDeg;
+  float hueScore = smoothstep(-18.0, 4.0, wrappedHue) * (1.0 - smoothstep(38.0, 56.0, wrappedHue));
+  float satScore = smoothstep(0.05, 0.14, hsv.y) * (1.0 - smoothstep(0.68, 0.88, hsv.y));
+  float rbGate = smoothstep(-0.02, 0.05, c.r - c.b);
+
+  return clamp(ycbcrScore * lumaGate * (0.45 + 0.55 * hueScore * satScore) * rbGate, 0.0, 1.0);
+}
+
+void main() {
+  vec3 src = texture(uSourceTex, vUv).rgb;
+  float luma = dot(src, vec3(0.2126, 0.7152, 0.0722));
+  float skinMask = computeSkinProb(src);
+
+  // Auto-analyzed subject mask from CPU multi-cue segmentation
+  float autoSubj = texture(uAutoSubjectTex, vUv).r;
+
+  // Interactive radial portrait falloff anchored at user/auto focus point
+  vec2 delta = vUv - uFocusPoint;
+  delta.x *= uAspect;
+  float rad = max(0.14, uFocusRadius);
+  float radialDist = length(delta) / rad;
+  float radialPrior = exp(-0.85 * radialDist * radialDist);
+
+  // Blend analyzed subject silhouette with interactive focus point falloff
+  float subjectMask = clamp(mix(autoSubj, max(autoSubj * 0.78 + 0.22 * radialPrior, radialPrior * (0.55 + 0.45 * skinMask)), 0.45), 0.0, 1.0);
+
+  // Apply user Mask Brush / Eraser overrides:
+  // uUserMaskTex.r = 0.5 neutral, < 0.5 erased toward 0, > 0.5 restored toward 1
+  float userDelta = (texture(uUserMaskTex, vUv).r - 0.5) * 2.0;
+  if (userDelta < -0.004) {
+    subjectMask *= clamp(1.0 + userDelta, 0.0, 1.0);
+  } else if (userDelta > 0.004) {
+    subjectMask = mix(subjectMask, 1.0, clamp(userDelta, 0.0, 1.0));
+  }
+
+  // Specular / oily highlight hotspot detection on bright low-saturation skin pixels
+  float maxC = max(src.r, max(src.g, src.b));
+  float minC = min(src.r, min(src.g, src.b));
+  float sat = maxC > 1e-4 ? (maxC - minC) / maxC : 0.0;
+  float specularMask = smoothstep(0.62, 0.92, luma) * (1.0 - smoothstep(0.18, 0.55, sat)) * (0.35 + 0.65 * skinMask);
+
+  fragColor = vec4(subjectMask, skinMask, specularMask, luma);
+}
+`
+
+// Pass 2: AI Flash / Directional Portrait Relighting with 3D-inspired Contour Relief & Edge Harmonization
+const PASS2_RELIGHT_FRAGMENT = `#version 300 es
+precision highp float;
+
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uSourceTex;
+uniform sampler2D uRelitTex;
+uniform sampler2D uMaskTex;
+uniform vec2 uTexelSize;
+uniform vec2 uFocusPoint;
+uniform float uFocusRadius;
+uniform float uAspect;
+uniform vec3 uBgAmbient;
+
+uniform float uFlashEnabled;      // 0 or 1
+uniform float uHasNeuralRelit;    // 0 or 1
+uniform float uFlashIntensity;    // 0..1
+uniform float uContourDepth;      // 0..1
+uniform float uAmbientRetention;  // 0..1
+uniform float uEdgeHarmonize;     // 0..1
+uniform float uFlashWarmth;       // -1..1
+
+void main() {
+  vec3 src = texture(uSourceTex, vUv).rgb;
+  if (uFlashEnabled < 0.5 || uFlashIntensity <= 0.001) {
+    fragColor = vec4(src, 1.0);
+    return;
+  }
+
+  vec4 mask = texture(uMaskTex, vUv);
+  float subjectMask = mask.r;
+  float skinMask = mask.g;
+  float luma = mask.a;
+
+  vec3 relit;
+  if (uHasNeuralRelit > 0.5) {
+    // External neural relighting pass (CFT / IC-Light) blended through subject mask
+    vec3 neural = texture(uRelitTex, vUv).rgb;
+    float neuralMask = mix(1.0, subjectMask, uAmbientRetention * 0.85);
+    relit = mix(src, neural, neuralMask);
+  } else {
+    // Local GPU Physics + 3D-Inspired Facial Contour Flash Relighting
+    // 1. Inverse-square radial flash beam centered at face/subject focus anchor
+    vec2 d = vUv - uFocusPoint;
+    d.x *= uAspect;
+    float rNorm = length(d) / max(0.16, uFocusRadius);
+    float invSquare = 1.0 / (1.0 + 1.35 * rNorm * rNorm);
+
+    // 2. Pseudo-3D surface normal estimation via multi-scale luminance gradients
+    vec2 step1 = uTexelSize * 2.0;
+    vec2 step2 = uTexelSize * 5.0;
+    float lL = 0.6 * texture(uMaskTex, vUv - vec2(step1.x, 0.0)).a + 0.4 * texture(uMaskTex, vUv - vec2(step2.x, 0.0)).a;
+    float lR = 0.6 * texture(uMaskTex, vUv + vec2(step1.x, 0.0)).a + 0.4 * texture(uMaskTex, vUv + vec2(step2.x, 0.0)).a;
+    float lD = 0.6 * texture(uMaskTex, vUv - vec2(0.0, step1.y)).a + 0.4 * texture(uMaskTex, vUv - vec2(0.0, step2.y)).a;
+    float lU = 0.6 * texture(uMaskTex, vUv + vec2(0.0, step1.y)).a + 0.4 * texture(uMaskTex, vUv + vec2(0.0, step2.y)).a;
+
+    vec3 surfNormal = normalize(vec3((lL - lR) * 2.6, (lD - lU) * 2.6, 0.72));
+    // Slight upper-frontal camera-mounted xenon flash direction
+    vec3 lightDir = normalize(vec3(-d.x * 0.25, -d.y * 0.22 + 0.14, 1.0));
+    float ndotl = clamp(dot(surfNormal, lightDir), 0.0, 1.0);
+    float contourFactor = mix(1.0, 0.62 + 0.56 * ndotl, uContourDepth);
+
+    // 3. Subject vs background separation (preserves dim ambient nightlife mood)
+    float bgLift = (1.0 - uAmbientRetention) * 0.35 * invSquare;
+    float flashWeight = clamp(subjectMask * (0.42 + 0.58 * invSquare) + (1.0 - subjectMask) * bgLift, 0.0, 1.0);
+
+    // 4. Adaptive exposure gain: rescues dim faces strongly without blowing out already-bright pixels
+    float shadowNeed = 1.0 - smoothstep(0.12, 0.85, luma);
+    float evBoost = (0.48 + 0.78 * shadowNeed) * contourFactor * (0.85 + 0.22 * skinMask);
+    float gain = exp2(evBoost * flashWeight);
+
+    // Flash color temperature tint (cool xenon vs warm bounce)
+    vec3 flashTint = vec3(
+      1.0 + uFlashWarmth * 0.09,
+      1.0 + uFlashWarmth * 0.02,
+      1.0 - uFlashWarmth * 0.11
+    );
+
+    // Soft additive frontal bounce + multiplicative illumination
+    vec3 lit = src * mix(vec3(1.0), flashTint * gain, flashWeight);
+    lit += flashTint * (0.045 * flashWeight * contourFactor * shadowNeed * (0.65 + 0.35 * skinMask));
+
+    // Preserve moody background depth when ambientRetention is high
+    float bgDarken = (1.0 - subjectMask) * uAmbientRetention * 0.16;
+    lit *= (1.0 - bgDarken);
+
+    // Gentle soft-shoulder compression inside relight pass so highlights stay clean
+    lit = lit / (1.0 + 0.22 * max(lit - 0.78, vec3(0.0)));
+
+    // 5. Edge harmonization along foreground silhouette to prevent cutout halos
+    float edgeBand = 4.0 * subjectMask * (1.0 - subjectMask);
+    vec3 ambientColor = normalize(max(uBgAmbient, vec3(0.05))) * length(lit) * 0.58;
+    lit = mix(lit, mix(lit, ambientColor, 0.22), edgeBand * uEdgeHarmonize);
+
+    relit = clamp(lit, 0.0, 1.0);
+  }
+
+  vec3 blended = mix(src, relit, uFlashIntensity);
+  fragColor = vec4(clamp(blended, 0.0, 1.0), 1.0);
+}
+`
+
+// Pass 3: Clean Skin (De-Yellow, Porcelain Balance, Soft-Knee Oil Roll-Off, Skin Clarity) + Full Pro Adjustments
+const PASS3_TONE_FRAGMENT = `#version 300 es
+precision highp float;
+
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uRelightTex;
+uniform sampler2D uMaskTex;
+uniform vec2 uTexelSize;
+
+// Clean Skin Controls
+uniform float uDeYellow;          // 0..1
+uniform float uPorcelainTone;     // -1..1
+uniform float uHighlightRollOff;  // 0..1
+uniform float uSkinClarity;       // 0..1
+
+// Pro Adjustments (-1..1 unless noted)
+uniform float uExposure;
+uniform float uContrast;
+uniform float uHighlights;
+uniform float uShadows;
+uniform float uWhites;
+uniform float uBlacks;
+uniform float uTemperature;
+uniform float uTint;
+uniform float uVibrance;
+uniform float uSaturation;
+uniform float uClarity;
+uniform float uSharpness;         // 0..1
+
+float getLuma(vec3 c) {
+  return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+vec3 applyDeYellowFn(vec3 rgb, float skinProb, float amount, float tone) {
+  if (amount <= 0.001 && abs(tone) <= 0.001) return rgb;
+  float luma = getLuma(rgb);
+  float midWeight = smoothstep(0.08, 0.30, luma) * (1.0 - smoothstep(0.84, 0.99, luma));
+  float mask = skinProb * midWeight;
+
+  float yellowExcess = max(0.0, 0.5 * (rgb.r + rgb.g) - rgb.b);
+  float greenExcess = max(0.0, rgb.g - (0.56 * rgb.r + 0.44 * rgb.b));
+
+  vec3 outC = rgb;
+  outC.r += mask * amount * (0.045 * yellowExcess);
+  outC.g -= mask * amount * (0.14 * yellowExcess + 0.22 * greenExcess);
+  outC.b += mask * amount * (0.28 * yellowExcess + 0.08 * greenExcess);
+
+  float cool = max(0.0, tone);
+  float warm = max(0.0, -tone);
+  outC += mask * vec3(
+    0.045 * warm + 0.025 * cool,
+    -0.018 * warm - 0.012 * cool,
+    -0.025 * warm + 0.055 * cool
+  );
+
+  float newLuma = getLuma(outC);
+  float targetLuma = clamp(luma + mask * amount * 0.032, 0.0, 1.0);
+  if (newLuma > 1e-4) {
+    float scale = mix(1.0, targetLuma / newLuma, 0.65);
+    outC *= scale;
+  }
+  return clamp(outC, 0.0, 1.0);
+}
+
+vec3 applyRollOffFn(vec3 rgb, float skinProb, float specMask, float amount) {
+  if (amount <= 0.001) return rgb;
+  float luma = getLuma(rgb);
+  float weight = 0.35 + 0.65 * max(skinProb, specMask);
+  float eff = amount * weight;
+  float knee = mix(0.84, 0.58, eff);
+  if (luma <= knee) return rgb;
+
+  float headroom = max(1e-4, 1.0 - knee);
+  float excess = (luma - knee) / headroom;
+  float k = 1.0 + eff * 1.65;
+  float compressed = knee + headroom * (tanh(excess * k) / k);
+  vec3 outC = rgb * (compressed / max(1e-4, luma));
+
+  float specW = smoothstep(knee, 0.98, luma) * eff * skinProb;
+  float outL = getLuma(outC);
+  outC = mix(outC, vec3(outL * 1.015, outL * 0.995, outL * 0.99), specW * 0.14);
+  return clamp(outC, 0.0, 1.0);
+}
+
+void main() {
+  vec3 c = texture(uRelightTex, vUv).rgb;
+  vec4 mask = texture(uMaskTex, vUv);
+  float skinProb = mask.g;
+  float specMask = mask.b;
+
+  // 1. Clean Skin Engine (runs before stylized contrast so casts & oily speculars are clean)
+  c = applyDeYellowFn(c, skinProb, uDeYellow, uPorcelainTone);
+  c = applyRollOffFn(c, skinProb, specMask, uHighlightRollOff);
+
+  if (uSkinClarity > 0.001) {
+    float l = getLuma(c);
+    float mid = smoothstep(0.12, 0.45, l) * (1.0 - smoothstep(0.75, 0.98, l));
+    c = clamp(c + vec3(0.065, 0.062, 0.068) * uSkinClarity * skinProb * mid, 0.0, 1.0);
+  }
+
+  // 2. Exposure (-2EV to +2EV)
+  if (abs(uExposure) > 0.001) {
+    c = clamp(c * exp2(uExposure * 2.0), 0.0, 1.0);
+  }
+
+  // 3. White Balance: Temperature & Tint
+  if (abs(uTemperature) > 0.001 || abs(uTint) > 0.001) {
+    vec3 wb = vec3(
+      1.0 + uTemperature * 0.16 + uTint * 0.07,
+      1.0 - uTint * 0.12,
+      1.0 - uTemperature * 0.18 + uTint * 0.07
+    );
+    c = clamp(c * wb, 0.0, 1.0);
+  }
+
+  // 4. Highlights, Shadows, Whites, Blacks
+  float luma = getLuma(c);
+  if (abs(uHighlights) > 0.001 || abs(uShadows) > 0.001 || abs(uWhites) > 0.001 || abs(uBlacks) > 0.001) {
+    float hiMask = smoothstep(0.45, 0.95, luma);
+    float shMask = 1.0 - smoothstep(0.05, 0.55, luma);
+    float whMask = smoothstep(0.72, 1.0, luma);
+    float blMask = 1.0 - smoothstep(0.0, 0.28, luma);
+    float delta = hiMask * uHighlights * 0.28 + shMask * uShadows * 0.32 + whMask * uWhites * 0.24 + blMask * uBlacks * 0.22;
+    c = clamp(c + delta * (0.45 + 0.55 * c), 0.0, 1.0);
+  }
+
+  // 5. Filmic Contrast around mid-grey
+  if (abs(uContrast) > 0.001) {
+    float k = 1.0 + uContrast * 0.72;
+    c = clamp((c - 0.5) * k + 0.5, 0.0, 1.0);
+  }
+
+  // 6. Clarity (midtone local contrast) & Sharpness (luminance-only unsharp mask)
+  if (abs(uClarity) > 0.001 || uSharpness > 0.001) {
+    vec2 t1 = uTexelSize * 1.25;
+    vec3 blurSmall = (
+      texture(uRelightTex, vUv + vec2(t1.x, 0.0)).rgb +
+      texture(uRelightTex, vUv - vec2(t1.x, 0.0)).rgb +
+      texture(uRelightTex, vUv + vec2(0.0, t1.y)).rgb +
+      texture(uRelightTex, vUv - vec2(0.0, t1.y)).rgb
+    ) * 0.25;
+    vec3 origSample = texture(uRelightTex, vUv).rgb;
+
+    if (uSharpness > 0.001) {
+      float sharpDelta = getLuma(origSample - blurSmall);
+      c = clamp(c + sharpDelta * uSharpness * 1.15, 0.0, 1.0);
+    }
+
+    if (abs(uClarity) > 0.001) {
+      vec2 t2 = uTexelSize * 4.5;
+      vec3 blurWide = (
+        texture(uRelightTex, vUv + vec2(t2.x, t2.y)).rgb +
+        texture(uRelightTex, vUv + vec2(-t2.x, t2.y)).rgb +
+        texture(uRelightTex, vUv + vec2(t2.x, -t2.y)).rgb +
+        texture(uRelightTex, vUv + vec2(-t2.x, -t2.y)).rgb
+      ) * 0.25;
+      float clLuma = getLuma(c);
+      float midGate = smoothstep(0.08, 0.35, clLuma) * (1.0 - smoothstep(0.70, 0.96, clLuma));
+      float detail = getLuma(origSample - blurWide);
+      // Reduce clarity slightly on skin to avoid exaggerating pores unless explicitly pushed
+      float skinSoft = 1.0 - 0.35 * skinProb;
+      c = clamp(c + detail * uClarity * 0.95 * midGate * skinSoft, 0.0, 1.0);
+    }
+  }
+
+  // 7. Vibrance (skin-aware) & Saturation
+  if (abs(uVibrance) > 0.001 || abs(uSaturation) > 0.001) {
+    float l = getLuma(c);
+    float maxC = max(c.r, max(c.g, c.b));
+    float minC = min(c.r, min(c.g, c.b));
+    float sat = maxC - minC;
+    float vibBoost = uVibrance * (1.0 - sat) * (1.0 - 0.55 * skinProb) * 0.65;
+    float satFactor = max(0.0, 1.0 + uSaturation * 0.85 + vibBoost);
+    c = clamp(mix(vec3(l), c, satFactor), 0.0, 1.0);
+  }
+
+  fragColor = vec4(c, 1.0);
+}
+`
+
+// Pass 4: 3D LUT Color Grading (trilinear + half-texel offset), Skin Gamut Protection, Halation, Grain, Vignette, Compare
+const PASS4_FINAL_FRAGMENT = `#version 300 es
+precision highp float;
+
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uToneTex;
+uniform sampler2D uSourceTex;
+uniform sampler2D uMaskTex;
+uniform sampler2D uLutTex;
+uniform vec2 uTexelSize;
+
+uniform float uLutSize;
+uniform float uLutCols;
+uniform float uLutRows;
+uniform float uLutIntensity;      // 0..1
+uniform float uSkinProtection;    // 0..1
+
+uniform float uHalation;          // 0..1
+uniform float uGrain;             // 0..1
+uniform float uVignette;          // -1..1
+
+uniform float uSplitPos;          // < 0 disables split compare; 0..1 active divider
+uniform float uShowOriginal;      // 0 or 1
+uniform float uShowMaskOverlay;   // 0 or 1
+
+float getLuma(vec3 c) {
+  return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// Trilinear 3D LUT lookup packed in 2D tiled texture with half-texel offset correction
+vec3 sampleLut3D(vec3 rgb) {
+  vec3 c = clamp(rgb, 0.0, 1.0);
+  float maxIdx = uLutSize - 1.0;
+  float bCoord = c.b * maxIdx;
+  float slice0 = floor(bCoord);
+  float slice1 = min(slice0 + 1.0, maxIdx);
+  float frac = bCoord - slice0;
+
+  float texW = uLutCols * uLutSize;
+  float texH = uLutRows * uLutSize;
+
+  float col0 = mod(slice0, uLutCols);
+  float row0 = floor(slice0 / uLutCols);
+  float col1 = mod(slice1, uLutCols);
+  float row1 = floor(slice1 / uLutCols);
+
+  float uOff = 0.5 + c.r * maxIdx;
+  float vOff = 0.5 + c.g * maxIdx;
+
+  vec2 uv0 = vec2((col0 * uLutSize + uOff) / texW, (row0 * uLutSize + vOff) / texH);
+  vec2 uv1 = vec2((col1 * uLutSize + uOff) / texW, (row1 * uLutSize + vOff) / texH);
+
+  vec3 s0 = texture(uLutTex, uv0).rgb;
+  vec3 s1 = texture(uLutTex, uv1).rgb;
+  return mix(s0, s1, frac);
+}
+
+// Fast deterministic fine luminance grain
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+void main() {
+  vec3 original = texture(uSourceTex, vUv).rgb;
+  if (uShowOriginal > 0.5 || (uSplitPos >= 0.0 && vUv.x < uSplitPos)) {
+    fragColor = vec4(original, 1.0);
+    return;
+  }
+
+  vec3 clean = texture(uToneTex, vUv).rgb;
+  vec4 mask = texture(uMaskTex, vUv);
+  float subjectMask = mask.r;
+  float skinProb = mask.g;
+
+  vec3 color = clean;
+
+  // 1. Apply 3D LUT + Skin-Tone Gamut Protection
+  if (uLutIntensity > 0.001) {
+    vec3 lutColor = sampleLut3D(clean);
+    vec3 graded = mix(clean, lutColor, uLutIntensity);
+
+    // Constrain skin chrominance toward clean pre-LUT skin gamut while keeping graded luminance contrast
+    float protect = clamp(uSkinProtection, 0.0, 1.0) * skinProb * uLutIntensity;
+    if (protect > 0.001) {
+      float cleanL = max(1e-4, getLuma(clean));
+      float gradedL = getLuma(graded);
+      float ratio = clamp(gradedL / cleanL, 0.45, 1.85);
+      vec3 skinPreserved = clamp(clean * ratio, 0.0, 1.0);
+      graded = mix(graded, skinPreserved, protect * 0.80);
+    }
+    color = graded;
+  }
+
+  // 2. Subtle Flash Halation / Bloom around bright highlights
+  if (uHalation > 0.001) {
+    vec3 bloom = vec3(0.0);
+    vec2 rad1 = uTexelSize * 5.0;
+    vec2 rad2 = uTexelSize * 11.0;
+    vec2 dirs[8];
+    dirs[0] = vec2( 1.0,  0.0);
+    dirs[1] = vec2(-1.0,  0.0);
+    dirs[2] = vec2( 0.0,  1.0);
+    dirs[3] = vec2( 0.0, -1.0);
+    dirs[4] = vec2( 0.707,  0.707);
+    dirs[5] = vec2(-0.707,  0.707);
+    dirs[6] = vec2( 0.707, -0.707);
+    dirs[7] = vec2(-0.707, -0.707);
+    for (int i = 0; i < 8; i++) {
+      vec3 s1 = texture(uToneTex, vUv + dirs[i] * rad1).rgb;
+      vec3 s2 = texture(uToneTex, vUv + dirs[i] * rad2).rgb;
+      bloom += max(s1 - 0.72, vec3(0.0)) * 0.65 + max(s2 - 0.76, vec3(0.0)) * 0.35;
+    }
+    bloom /= 8.0;
+    // Slight warm-pearl halation tint
+    color = clamp(color + bloom * vec3(1.06, 0.99, 0.94) * uHalation * 0.85, 0.0, 1.0);
+  }
+
+  // 3. Fine Luminance Grain (midtone-weighted like Ricoh GR / film)
+  if (uGrain > 0.001) {
+    vec2 px = vUv / max(uTexelSize, vec2(1e-5));
+    float n = (hash12(floor(px)) + hash12(floor(px) + 17.3) - 1.0);
+    float l = getLuma(color);
+    float midWeight = 0.35 + 0.65 * smoothstep(0.05, 0.35, l) * (1.0 - smoothstep(0.75, 1.0, l));
+    color = clamp(color + n * uGrain * 0.09 * midWeight, 0.0, 1.0);
+  }
+
+  // 4. Vignette
+  if (abs(uVignette) > 0.001) {
+    vec2 centered = (vUv - 0.5) * 2.0;
+    float dist2 = dot(centered, centered);
+    float vig = smoothstep(0.35, 1.85, dist2);
+    if (uVignette > 0.0) {
+      color *= (1.0 - vig * uVignette * 0.65);
+    } else {
+      color = mix(color, vec3(1.0), vig * (-uVignette) * 0.32);
+    }
+  }
+
+  // 5. Optional Subject Mask Overlay Preview (accent blue tint over active subject mask)
+  if (uShowMaskOverlay > 0.5) {
+    vec3 tint = vec3(0.16, 0.50, 0.98);
+    color = mix(color, tint, subjectMask * 0.42);
+  }
+
+  fragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
+}
+`
+
+interface PassTarget {
+  fbo: WebGLFramebuffer
+  tex: WebGLTexture
+  width: number
+  height: number
+}
+
+function compileShader(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
+  const shader = gl.createShader(type)
+  if (!shader) throw new Error('WebGL failed to allocate shader object')
+  gl.shaderSource(shader, source)
+  gl.compileShader(shader)
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(shader) ?? 'Unknown shader compile error'
+    gl.deleteShader(shader)
+    throw new Error(`Shader compilation failed: ${log}`)
+  }
+  return shader
+}
+
+function createProgram(gl: WebGL2RenderingContext, vsSource: string, fsSource: string): WebGLProgram {
+  const vs = compileShader(gl, gl.VERTEX_SHADER, vsSource)
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSource)
+  const program = gl.createProgram()
+  if (!program) {
+    gl.deleteShader(vs)
+    gl.deleteShader(fs)
+    throw new Error('WebGL failed to allocate program')
+  }
+  gl.attachShader(program, vs)
+  gl.attachShader(program, fs)
+  gl.linkProgram(program)
+  gl.deleteShader(vs)
+  gl.deleteShader(fs)
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    const log = gl.getProgramInfoLog(program) ?? 'Unknown program link error'
+    gl.deleteProgram(program)
+    throw new Error(`Shader link failed: ${log}`)
+  }
+  return program
+}
+
+function createTexture(gl: WebGL2RenderingContext, filter: number = gl.LINEAR): WebGLTexture {
+  const tex = gl.createTexture()
+  if (!tex) throw new Error('WebGL failed to allocate texture')
+  gl.bindTexture(gl.TEXTURE_2D, tex)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  return tex
+}
+
+/**
+ * 4-Pass WebGL2 FBO Photo Engine for BridgeClip's Meitu-style Photo Editor.
+ * Runs at 60fps for interactive editing and renders at full native image resolution for exports.
+ */
+export class MeituWebGLEngine {
+  private readonly canvas: HTMLCanvasElement
+  private readonly gl: WebGL2RenderingContext
+  private readonly vao: WebGLVertexArrayObject
+  private readonly quadVbo: WebGLBuffer
+
+  private readonly pass1Prog: WebGLProgram
+  private readonly pass2Prog: WebGLProgram
+  private readonly pass3Prog: WebGLProgram
+  private readonly pass4Prog: WebGLProgram
+
+  private readonly sourceTex: WebGLTexture
+  private readonly relitTex: WebGLTexture
+  private readonly autoSubjectTex: WebGLTexture
+  private readonly userMaskTex: WebGLTexture
+  private readonly lutTex: WebGLTexture
+
+  private maskTarget: PassTarget | null = null
+  private relightTarget: PassTarget | null = null
+  private toneTarget: PassTarget | null = null
+
+  private sourceWidth = 0
+  private sourceHeight = 0
+  private hasNeuralRelit = false
+  private bgAmbient: [number, number, number] = [0.12, 0.11, 0.14]
+  private activeLutMeta = { size: 32, cols: 6, rows: 6 }
+  private activeLutKey = ''
+  private customLut: Lut3DData | null = null
+  private readonly maxTexSize: number
+  private disposed = false
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas
+    const gl = canvas.getContext('webgl2', {
+      alpha: false,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      preserveDrawingBuffer: true,
+      premultipliedAlpha: false,
+      powerPreference: 'high-performance'
+    })
+    if (!gl) {
+      throw new Error('WebGL2 is not available in this graphics context.')
+    }
+    this.gl = gl
+    this.maxTexSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number
+
+    this.pass1Prog = createProgram(gl, VERTEX_SHADER, PASS1_MASK_FRAGMENT)
+    this.pass2Prog = createProgram(gl, VERTEX_SHADER, PASS2_RELIGHT_FRAGMENT)
+    this.pass3Prog = createProgram(gl, VERTEX_SHADER, PASS3_TONE_FRAGMENT)
+    this.pass4Prog = createProgram(gl, VERTEX_SHADER, PASS4_FINAL_FRAGMENT)
+
+    const vao = gl.createVertexArray()
+    const vbo = gl.createBuffer()
+    if (!vao || !vbo) throw new Error('WebGL2 failed to create fullscreen quad geometry')
+    this.vao = vao
+    this.quadVbo = vbo
+
+    gl.bindVertexArray(this.vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quadVbo)
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
+    gl.enableVertexAttribArray(0)
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
+    gl.bindVertexArray(null)
+
+    this.sourceTex = createTexture(gl)
+    this.relitTex = createTexture(gl)
+    this.autoSubjectTex = createTexture(gl)
+    this.userMaskTex = createTexture(gl)
+    this.lutTex = createTexture(gl)
+
+    // Initialize neutral 1x1 defaults so every sampler unit is valid immediately
+    this.uploadSolidTexture(this.sourceTex, [0, 0, 0, 255])
+    this.uploadSolidTexture(this.relitTex, [0, 0, 0, 255])
+    this.uploadSolidTexture(this.autoSubjectTex, [160, 0, 0, 255])
+    this.uploadSolidTexture(this.userMaskTex, [128, 128, 128, 255])
+    this.uploadLut(getBuiltinLut('none'))
+  }
+
+  private uploadSolidTexture(tex: WebGLTexture, rgba: [number, number, number, number]): void {
+    const { gl } = this
+    gl.bindTexture(gl.TEXTURE_2D, tex)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(rgba))
+  }
+
+  private ensureTarget(existing: PassTarget | null, width: number, height: number): PassTarget {
+    const { gl } = this
+    if (existing && existing.width === width && existing.height === height) return existing
+    if (existing) {
+      gl.deleteFramebuffer(existing.fbo)
+      gl.deleteTexture(existing.tex)
+    }
+    const tex = createTexture(gl, gl.LINEAR)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+    const fbo = gl.createFramebuffer()
+    if (!fbo) throw new Error('WebGL2 failed to allocate framebuffer')
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    return { fbo, tex, width, height }
+  }
+
+  private ensurePassTargets(width: number, height: number): void {
+    this.maskTarget = this.ensureTarget(this.maskTarget, width, height)
+    this.relightTarget = this.ensureTarget(this.relightTarget, width, height)
+    this.toneTarget = this.ensureTarget(this.toneTarget, width, height)
+  }
+
+  setSourceImage(source: TexImageSource, naturalWidth: number, naturalHeight: number): { width: number; height: number } {
+    const { gl } = this
+    // Respect GPU max texture size while keeping full native resolution whenever supported
+    const scale = Math.min(1, this.maxTexSize / Math.max(1, naturalWidth, naturalHeight))
+    const width = Math.max(1, Math.round(naturalWidth * scale))
+    const height = Math.max(1, Math.round(naturalHeight * scale))
+
+    this.sourceWidth = width
+    this.sourceHeight = height
+    this.hasNeuralRelit = false
+
+    gl.bindTexture(gl.TEXTURE_2D, this.sourceTex)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
+    if (scale < 1 && typeof document !== 'undefined') {
+      const tmp = document.createElement('canvas')
+      tmp.width = width
+      tmp.height = height
+      const ctx = tmp.getContext('2d')
+      if (ctx) {
+        ctx.drawImage(source as CanvasImageSource, 0, 0, width, height)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, tmp)
+      }
+    } else {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source)
+    }
+
+    // Also initialize relit texture with source as safe fallback
+    gl.bindTexture(gl.TEXTURE_2D, this.relitTex)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source)
+
+    return { width, height }
+  }
+
+  setSubjectAnalysis(analysis: SubjectAnalysisResult): void {
+    const { gl } = this
+    this.bgAmbient = [analysis.bgMeanR, analysis.bgMeanG, analysis.bgMeanB]
+    gl.bindTexture(gl.TEXTURE_2D, this.autoSubjectTex)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA8,
+      analysis.maskWidth,
+      analysis.maskHeight,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      analysis.maskRgba
+    )
+  }
+
+  setUserMaskCanvas(maskCanvas: HTMLCanvasElement): void {
+    const { gl } = this
+    gl.bindTexture(gl.TEXTURE_2D, this.userMaskTex)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, maskCanvas)
+  }
+
+  clearUserMask(): void {
+    this.uploadSolidTexture(this.userMaskTex, [128, 128, 128, 255])
+  }
+
+  setNeuralRelitImage(image: TexImageSource | null): void {
+    if (!image) {
+      this.hasNeuralRelit = false
+      return
+    }
+    const { gl } = this
+    gl.bindTexture(gl.TEXTURE_2D, this.relitTex)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, image)
+    this.hasNeuralRelit = true
+  }
+
+  setCustomLut(lut: Lut3DData | null): void {
+    this.customLut = lut
+    this.activeLutKey = ''
+  }
+
+  private uploadLut(lut: Lut3DData): void {
+    const { gl } = this
+    gl.bindTexture(gl.TEXTURE_2D, this.lutTex)
+    // 2D-tiled 3D LUT layout uses top-down rows directly in the shader
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, lut.width, lut.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, lut.data)
+    this.activeLutMeta = { size: lut.size, cols: lut.cols, rows: lut.rows }
+  }
+
+  private syncLut(state: PhotoEditState): void {
+    const isCustom = state.lut.presetId === 'custom' && this.customLut
+    const key = isCustom ? `custom:${this.customLut!.title}` : `builtin:${state.lut.presetId}`
+    if (key === this.activeLutKey) return
+    this.activeLutKey = key
+    if (isCustom) {
+      this.uploadLut(this.customLut!)
+    } else {
+      this.uploadLut(getBuiltinLut(state.lut.presetId))
+    }
+  }
+
+  /** Execute all 4 WebGL2 passes to the canvas at targetWidth x targetHeight. */
+  render(
+    state: PhotoEditState,
+    view: RenderViewOptions,
+    targetWidth?: number,
+    targetHeight?: number
+  ): void {
+    if (this.disposed || this.sourceWidth === 0 || this.sourceHeight === 0) return
+    const { gl } = this
+
+    const width = Math.max(1, Math.round(targetWidth ?? this.sourceWidth))
+    const height = Math.max(1, Math.round(targetHeight ?? this.sourceHeight))
+
+    if (this.canvas.width !== width || this.canvas.height !== height) {
+      this.canvas.width = width
+      this.canvas.height = height
+    }
+
+    this.ensurePassTargets(width, height)
+    this.syncLut(state)
+
+    const focusUvX = clamp(state.flash.focusX, 0, 1)
+    const focusUvY = 1.0 - clamp(state.flash.focusY, 0, 1)
+    const focusRadius = clamp(state.flash.focusRadius, 0.14, 0.95)
+    const aspect = width / Math.max(1, height)
+
+    gl.bindVertexArray(this.vao)
+    gl.viewport(0, 0, width, height)
+
+    // ─── PASS 1: Subject / Skin / Specular Mask ─────────────────────────────
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.maskTarget!.fbo)
+    gl.useProgram(this.pass1Prog)
+    this.bindSampler(this.pass1Prog, 'uSourceTex', 0, this.sourceTex)
+    this.bindSampler(this.pass1Prog, 'uAutoSubjectTex', 1, this.autoSubjectTex)
+    this.bindSampler(this.pass1Prog, 'uUserMaskTex', 2, this.userMaskTex)
+    gl.uniform2f(gl.getUniformLocation(this.pass1Prog, 'uFocusPoint'), focusUvX, focusUvY)
+    gl.uniform1f(gl.getUniformLocation(this.pass1Prog, 'uFocusRadius'), focusRadius)
+    gl.uniform1f(gl.getUniformLocation(this.pass1Prog, 'uAspect'), aspect)
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+
+    // ─── PASS 2: AI Flash / Directional Portrait Relighting ─────────────────
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.relightTarget!.fbo)
+    gl.useProgram(this.pass2Prog)
+    this.bindSampler(this.pass2Prog, 'uSourceTex', 0, this.sourceTex)
+    this.bindSampler(this.pass2Prog, 'uRelitTex', 1, this.relitTex)
+    this.bindSampler(this.pass2Prog, 'uMaskTex', 2, this.maskTarget!.tex)
+    gl.uniform2f(gl.getUniformLocation(this.pass2Prog, 'uTexelSize'), 1 / width, 1 / height)
+    gl.uniform2f(gl.getUniformLocation(this.pass2Prog, 'uFocusPoint'), focusUvX, focusUvY)
+    gl.uniform1f(gl.getUniformLocation(this.pass2Prog, 'uFocusRadius'), focusRadius)
+    gl.uniform1f(gl.getUniformLocation(this.pass2Prog, 'uAspect'), aspect)
+    gl.uniform3f(gl.getUniformLocation(this.pass2Prog, 'uBgAmbient'), this.bgAmbient[0], this.bgAmbient[1], this.bgAmbient[2])
+    gl.uniform1f(gl.getUniformLocation(this.pass2Prog, 'uFlashEnabled'), state.flash.enabled ? 1.0 : 0.0)
+    gl.uniform1f(gl.getUniformLocation(this.pass2Prog, 'uHasNeuralRelit'), this.hasNeuralRelit ? 1.0 : 0.0)
+    gl.uniform1f(gl.getUniformLocation(this.pass2Prog, 'uFlashIntensity'), clamp(state.flash.intensity, 0, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass2Prog, 'uContourDepth'), clamp(state.flash.contourDepth, 0, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass2Prog, 'uAmbientRetention'), clamp(state.flash.ambientRetention, 0, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass2Prog, 'uEdgeHarmonize'), clamp(state.flash.edgeHarmonize, 0, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass2Prog, 'uFlashWarmth'), clamp(state.flash.warmth, -50, 50) / 50)
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+
+    // ─── PASS 3: Clean Skin & Pro Tone Engine ───────────────────────────────
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.toneTarget!.fbo)
+    gl.useProgram(this.pass3Prog)
+    this.bindSampler(this.pass3Prog, 'uRelightTex', 0, this.relightTarget!.tex)
+    this.bindSampler(this.pass3Prog, 'uMaskTex', 1, this.maskTarget!.tex)
+    gl.uniform2f(gl.getUniformLocation(this.pass3Prog, 'uTexelSize'), 1 / width, 1 / height)
+    gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uDeYellow'), clamp(state.skin.deYellow, 0, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uPorcelainTone'), clamp(state.skin.porcelainTone, -50, 50) / 50)
+    gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uHighlightRollOff'), clamp(state.skin.highlightRollOff, 0, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uSkinClarity'), clamp(state.skin.skinClarity, 0, 100) / 100)
+
+    const adj = state.adjustments
+    gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uExposure'), clamp(adj.exposure, -100, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uContrast'), clamp(adj.contrast, -100, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uHighlights'), clamp(adj.highlights, -100, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uShadows'), clamp(adj.shadows, -100, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uWhites'), clamp(adj.whites, -100, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uBlacks'), clamp(adj.blacks, -100, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uTemperature'), clamp(adj.temperature, -100, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uTint'), clamp(adj.tint, -100, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uVibrance'), clamp(adj.vibrance, -100, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uSaturation'), clamp(adj.saturation, -100, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uClarity'), clamp(adj.clarity, -100, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uSharpness'), clamp(adj.sharpness, 0, 100) / 100)
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+
+    // ─── PASS 4: 3D LUT + Skin Gamut Protection + Finish + Compare ──────────
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.useProgram(this.pass4Prog)
+    this.bindSampler(this.pass4Prog, 'uToneTex', 0, this.toneTarget!.tex)
+    this.bindSampler(this.pass4Prog, 'uSourceTex', 1, this.sourceTex)
+    this.bindSampler(this.pass4Prog, 'uMaskTex', 2, this.maskTarget!.tex)
+    this.bindSampler(this.pass4Prog, 'uLutTex', 3, this.lutTex)
+    gl.uniform2f(gl.getUniformLocation(this.pass4Prog, 'uTexelSize'), 1 / width, 1 / height)
+    gl.uniform1f(gl.getUniformLocation(this.pass4Prog, 'uLutSize'), this.activeLutMeta.size)
+    gl.uniform1f(gl.getUniformLocation(this.pass4Prog, 'uLutCols'), this.activeLutMeta.cols)
+    gl.uniform1f(gl.getUniformLocation(this.pass4Prog, 'uLutRows'), this.activeLutMeta.rows)
+    const lutActive = state.lut.presetId !== 'none'
+    gl.uniform1f(gl.getUniformLocation(this.pass4Prog, 'uLutIntensity'), lutActive ? clamp(state.lut.intensity, 0, 100) / 100 : 0.0)
+    gl.uniform1f(gl.getUniformLocation(this.pass4Prog, 'uSkinProtection'), clamp(state.skin.skinProtection, 0, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass4Prog, 'uHalation'), clamp(adj.halation, 0, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass4Prog, 'uGrain'), clamp(adj.grain, 0, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass4Prog, 'uVignette'), clamp(adj.vignette, -100, 100) / 100)
+    gl.uniform1f(gl.getUniformLocation(this.pass4Prog, 'uSplitPos'), view.splitPosition === null ? -1.0 : clamp(view.splitPosition, 0, 1))
+    gl.uniform1f(gl.getUniformLocation(this.pass4Prog, 'uShowOriginal'), view.showOriginal ? 1.0 : 0.0)
+    gl.uniform1f(gl.getUniformLocation(this.pass4Prog, 'uShowMaskOverlay'), view.showMaskOverlay ? 1.0 : 0.0)
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+
+    gl.bindVertexArray(null)
+  }
+
+  /**
+   * Render at full native image resolution (never downscaled to viewport preview) and return
+   * an encoded data URL ready for native Save Dialog or browser download.
+   */
+  exportFullResolution(state: PhotoEditState, options: ExportOptions): { dataUrl: string; width: number; height: number } {
+    const prevWidth = this.canvas.width
+    const prevHeight = this.canvas.height
+
+    this.render(
+      state,
+      { splitPosition: null, showOriginal: false, showMaskOverlay: false },
+      this.sourceWidth,
+      this.sourceHeight
+    )
+
+    const quality = options.format === 'image/png' ? undefined : clamp(options.quality, 0.5, 1.0)
+    const dataUrl = this.canvas.toDataURL(options.format, quality)
+    const exportedWidth = this.sourceWidth
+    const exportedHeight = this.sourceHeight
+
+    // Restore preview canvas dimensions cleanly on next frame
+    if (prevWidth > 0 && prevHeight > 0 && (prevWidth !== exportedWidth || prevHeight !== exportedHeight)) {
+      this.canvas.width = prevWidth
+      this.canvas.height = prevHeight
+    }
+
+    return { dataUrl, width: exportedWidth, height: exportedHeight }
+  }
+
+  /**
+   * Generate live WebGL-graded thumbnail data URLs for the entire preset library using the user's current photo.
+   */
+  renderPresetThumbnails(
+    presets: readonly PhotoPresetDefinition[],
+    focus: { focusX: number; focusY: number; focusRadius: number },
+    thumbMaxDim = 136
+  ): Record<string, string> {
+    if (this.disposed || this.sourceWidth === 0 || this.sourceHeight === 0) return {}
+    const aspect = this.sourceWidth / Math.max(1, this.sourceHeight)
+    const tw = aspect >= 1 ? thumbMaxDim : Math.max(48, Math.round(thumbMaxDim * aspect))
+    const th = aspect >= 1 ? Math.max(48, Math.round(thumbMaxDim / aspect)) : thumbMaxDim
+
+    const prevW = this.canvas.width
+    const prevH = this.canvas.height
+    const results: Record<string, string> = {}
+
+    for (const preset of presets) {
+      const presetState = buildStateFromPreset(preset, focus)
+      this.render(presetState, { splitPosition: null, showOriginal: false, showMaskOverlay: false }, tw, th)
+      results[preset.id] = this.canvas.toDataURL('image/jpeg', 0.82)
+    }
+
+    if (prevW > 0 && prevH > 0) {
+      this.canvas.width = prevW
+      this.canvas.height = prevH
+    }
+    return results
+  }
+
+  getSourceDimensions(): { width: number; height: number } {
+    return { width: this.sourceWidth, height: this.sourceHeight }
+  }
+
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    const { gl } = this
+    for (const target of [this.maskTarget, this.relightTarget, this.toneTarget]) {
+      if (target) {
+        gl.deleteFramebuffer(target.fbo)
+        gl.deleteTexture(target.tex)
+      }
+    }
+    gl.deleteTexture(this.sourceTex)
+    gl.deleteTexture(this.relitTex)
+    gl.deleteTexture(this.autoSubjectTex)
+    gl.deleteTexture(this.userMaskTex)
+    gl.deleteTexture(this.lutTex)
+    gl.deleteProgram(this.pass1Prog)
+    gl.deleteProgram(this.pass2Prog)
+    gl.deleteProgram(this.pass3Prog)
+    gl.deleteProgram(this.pass4Prog)
+    gl.deleteBuffer(this.quadVbo)
+    gl.deleteVertexArray(this.vao)
+  }
+
+  private bindSampler(program: WebGLProgram, name: string, unit: number, texture: WebGLTexture): void {
+    const { gl } = this
+    gl.activeTexture(gl.TEXTURE0 + unit)
+    gl.bindTexture(gl.TEXTURE_2D, texture)
+    gl.uniform1i(gl.getUniformLocation(program, name), unit)
+  }
+}

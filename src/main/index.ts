@@ -16,6 +16,7 @@ import { cancelZernioConnect } from './zernio/service'
 import { isAutomationMedia, startAutomationScheduler } from './automations'
 import { sweepDeletingRuns } from './library-management'
 import { registerAssistant, type AssistantRuntime } from './assistant/ipc'
+import { registerPhotoEditorIpc } from './photo-editor'
 
 // Catch crashes anywhere in the main process so we get a log line instead
 // of a silent exit. Without these, an unhandled rejection in an IPC handler
@@ -274,6 +275,7 @@ app.whenReady().then(() => {
   })
 
   registerIpcHandlers(() => mainWindow)
+  registerPhotoEditorIpc(() => mainWindow)
   assistant = registerAssistant(() => mainWindow)
   const stopAutomations = startAutomationScheduler()
   void sweepDeletingRuns()

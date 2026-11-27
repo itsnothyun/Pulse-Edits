@@ -25,6 +25,12 @@ import type { UpdateState } from '../shared/updates'
 import type { OutputStorageUsage } from '../shared/output-storage'
 import type { YouTubePreview } from '../shared/youtube-preview'
 import type {
+  PhotoRelightRequest,
+  PhotoRelightResponse,
+  PhotoSaveExportRequest,
+  PhotoSaveExportResponse
+} from '../shared/photo-editor'
+import type {
   AppDataScope,
   AssistantConversation,
   AssistantConversationSummary,
@@ -268,6 +274,11 @@ export interface BridgeClipAPI {
     /** Help → Changelog asks the window to show the changelog. */
     onShow: (cb: () => void) => () => void
   }
+  photo: {
+    selectImage: () => Promise<string | null>
+    saveExport: (request: PhotoSaveExportRequest) => Promise<PhotoSaveExportResponse>
+    relight: (request: PhotoRelightRequest) => Promise<PhotoRelightResponse>
+  }
 }
 
 function subscribe<T>(channel: string, callback: (data: T) => void): () => void {
@@ -429,6 +440,11 @@ const api: BridgeClipAPI = {
   },
   changelog: {
     onShow: (callback) => subscribe('changelog:show', () => callback())
+  },
+  photo: {
+    selectImage: () => ipcRenderer.invoke('photo:selectImage'),
+    saveExport: (request) => ipcRenderer.invoke('photo:saveExport', request),
+    relight: (request) => ipcRenderer.invoke('photo:relight', request)
   }
 }
 
