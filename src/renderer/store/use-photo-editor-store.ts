@@ -16,6 +16,7 @@ import {
   type ToneAdjustments
 } from '../lib/photo/types'
 import { buildStateFromPreset, type PhotoPresetDefinition } from '../lib/photo/presets'
+import { applyPhotoEditRecipe, createPhotoEditRecipe, type PhotoEditRecipe } from '../lib/photo/recipe'
 
 const CUSTOM_PRESETS_KEY = 'bridgeclip.photo.customPresets.v1'
 const RELIGHT_CONFIG_KEY = 'bridgeclip.photo.relightConfig.v1'
@@ -41,6 +42,41 @@ function writeStorage(key: string, value: unknown): void {
   }
 }
 
+function loadSanitizedRelightConfig(): RelightProviderConfig {
+  const fallback: RelightProviderConfig = {
+    mode: 'local-gpu',
+    endpointUrl: '',
+    model: 'ic-light',
+    uploadConsent: false
+  }
+  const raw = readStorage<Record<string, unknown> | null>(RELIGHT_CONFIG_KEY, null)
+  if (!raw || typeof raw !== 'object') return fallback
+  const sanitized: RelightProviderConfig = {
+    mode: raw.mode === 'external-api' ? 'external-api' : 'local-gpu',
+    endpointUrl: typeof raw.endpointUrl === 'string' ? raw.endpointUrl : '',
+    model: raw.model === 'cft' || raw.model === 'ic-light' || raw.model === 'custom' ? raw.model : 'ic-light',
+    uploadConsent: raw.uploadConsent === true
+  }
+  // Scrub any legacy plaintext apiKey that older builds may have persisted in localStorage.
+  if (Object.hasOwn(raw, 'apiKey')) {
+    writeStorage(RELIGHT_CONFIG_KEY, sanitized)
+  }
+  return sanitized
+}
+
+function normalizeCustomPresets(presets: CustomPhotoPreset[]): CustomPhotoPreset[] {
+  const base = createDefaultEditState()
+  return presets.map((preset) => ({
+    ...preset,
+    state: {
+      flash: { ...base.flash, ...(preset.state?.flash ?? {}) },
+      skin: { ...base.skin, ...(preset.state?.skin ?? {}) },
+      adjustments: { ...base.adjustments, ...(preset.state?.adjustments ?? {}) },
+      lut: { ...base.lut, ...(preset.state?.lut ?? {}) }
+    }
+  }))
+}
+
 export interface PendingPhotoImport {
   dataUrl: string
   name: string
@@ -54,6 +90,7 @@ interface PhotoEditorStore {
   maskBrush: MaskBrushSettings
   customPresets: CustomPhotoPreset[]
   relightConfig: RelightProviderConfig
+  copiedRecipe: PhotoEditRecipe | null
   pendingImport: PendingPhotoImport | null
 
   // Direct updates (used during smooth 60fps slider dragging without spamming history)
@@ -78,6 +115,10 @@ interface PhotoEditorStore {
   resetSection: (section: 'flash' | 'skin' | 'adjustments' | 'lut') => void
   resetAll: (preserveFocus?: boolean) => void
 
+  // Portable Edit Recipes (Copy / Paste across photos)
+  copyRecipe: () => PhotoEditRecipe
+  pasteRecipe: (recipe?: PhotoEditRecipe | null) => boolean
+
   // External Neural Relight config & Video-to-Photo handoff
   setRelightConfig: (patch: Partial<RelightProviderConfig>) => void
   queuePhotoImport: (item: PendingPhotoImport) => void
@@ -100,13 +141,9 @@ export const usePhotoEditorStore = create<PhotoEditorStore>((set, get) => ({
     softness: 65,
     showOverlay: false
   },
-  customPresets: readStorage<CustomPhotoPreset[]>(CUSTOM_PRESETS_KEY, []),
-  relightConfig: readStorage<RelightProviderConfig>(RELIGHT_CONFIG_KEY, {
-    mode: 'local-gpu',
-    endpointUrl: '',
-    apiKey: '',
-    model: 'cft'
-  }),
+  customPresets: normalizeCustomPresets(readStorage<CustomPhotoPreset[]>(CUSTOM_PRESETS_KEY, [])),
+  relightConfig: loadSanitizedRelightConfig(),
+  copiedRecipe: null,
   pendingImport: null,
 
   pushHistorySnapshot: (snapshot) => {
@@ -310,9 +347,38 @@ export const usePhotoEditorStore = create<PhotoEditorStore>((set, get) => ({
     })
   },
 
+  copyRecipe: () => {
+    const { editState, activePresetId } = get()
+    const recipe = createPhotoEditRecipe(editState, activePresetId)
+    set({ copiedRecipe: recipe })
+    return recipe
+  },
+
+  pasteRecipe: (incoming) => {
+    const recipe = incoming ?? get().copiedRecipe
+    if (!recipe) return false
+    set((s) => {
+      const nextPast = [...s.past, cloneEditState(s.editState)].slice(-MAX_HISTORY)
+      const nextState = applyPhotoEditRecipe(s.editState, recipe)
+      return {
+        editState: nextState,
+        past: nextPast,
+        future: [],
+        activePresetId: recipe.activePresetId,
+        copiedRecipe: recipe
+      }
+    })
+    return true
+  },
+
   setRelightConfig: (patch) => {
     set((s) => {
-      const next = { ...s.relightConfig, ...patch }
+      const next: RelightProviderConfig = {
+        mode: patch.mode ?? s.relightConfig.mode,
+        endpointUrl: patch.endpointUrl ?? s.relightConfig.endpointUrl,
+        model: patch.model ?? s.relightConfig.model,
+        uploadConsent: patch.uploadConsent ?? s.relightConfig.uploadConsent
+      }
       writeStorage(RELIGHT_CONFIG_KEY, next)
       return { relightConfig: next }
     })

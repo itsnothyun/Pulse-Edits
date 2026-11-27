@@ -1,9 +1,7 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const path = require('node:path')
-const fs = require('node:fs')
 const vm = require('node:vm')
-const ts = require('typescript')
 const { buildSync } = require('esbuild')
 
 const bundled = buildSync({
@@ -13,6 +11,7 @@ const bundled = buildSync({
       export * from './src/renderer/lib/photo/color-science';
       export * from './src/renderer/lib/photo/lut';
       export * from './src/renderer/lib/photo/presets';
+      export * from './src/renderer/lib/photo/recipe';
       export { usePhotoEditorStore } from './src/renderer/store/use-photo-editor-store';
     `,
     resolveDir: path.resolve(__dirname, '..'),
@@ -25,8 +24,8 @@ const bundled = buildSync({
   write: false
 }).outputFiles[0].text
 
-function loadPhotoModules() {
-  const storage = new Map()
+function loadPhotoModules(initialStorage = {}) {
+  const storage = new Map(Object.entries(initialStorage))
   const localStorage = {
     getItem: (k) => (storage.has(k) ? storage.get(k) : null),
     setItem: (k, v) => { storage.set(k, String(v)) },
@@ -40,67 +39,47 @@ function loadPhotoModules() {
     localStorage,
     window: { bridgeclip: {} }
   })
-  return mod.exports
+  return { ...mod.exports, _storage: storage }
 }
 
-function loadMainPhotoModule(fetchImpl) {
-  const source = fs.readFileSync(path.join(__dirname, '../src/main/photo-editor.ts'), 'utf8')
-  const js = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
-  }).outputText
-  const securitySrc = fs.readFileSync(path.join(__dirname, '../src/main/security.ts'), 'utf8')
-  const securityJs = ts.transpileModule(securitySrc, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
-  }).outputText
-  const brandSrc = fs.readFileSync(path.join(__dirname, '../src/shared/brand.ts'), 'utf8')
-  const brandJs = ts.transpileModule(brandSrc, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
-  }).outputText
-  const jevSrc = fs.readFileSync(path.join(__dirname, '../src/shared/jev-settings.ts'), 'utf8')
-  const jevJs = ts.transpileModule(jevSrc, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
-  }).outputText
-
-  const brandMod = { exports: {} }
-  vm.runInNewContext(brandJs, { module: brandMod, exports: brandMod.exports, require })
-  const jevMod = { exports: {} }
-  vm.runInNewContext(jevJs, { module: jevMod, exports: jevMod.exports, require })
-  const securityMod = { exports: {} }
-  vm.runInNewContext(securityJs, {
-    module: securityMod,
-    exports: securityMod.exports,
-    require: (id) => {
-      if (id === 'electron') return {}
-      if (id === '../shared/brand') return brandMod.exports
-      if (id === '../shared/jev-settings') return jevMod.exports
-      return require(id)
+function loadMainPhotoModule(fetchImpl, { apiKey = '' } = {}) {
+  const code = buildSync({
+    stdin: {
+      contents: "export * from './src/main/photo-editor'",
+      resolveDir: path.resolve(__dirname, '..'),
+      loader: 'ts'
     },
-    URL,
-    Set,
-    Map
-  })
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    external: ['electron'],
+    write: false
+  }).outputFiles[0].text
 
   const mod = { exports: {} }
-  vm.runInNewContext(js, {
+  vm.runInNewContext(code, {
     module: mod,
     exports: mod.exports,
     require: (id) => {
-      if (id === 'electron') return { BrowserWindow: {}, dialog: {}, ipcMain: { handle() {} } }
-      if (id === './security') return securityMod.exports
-      if (id === './logger') return { logger: { info() {}, warn() {}, error() {} } }
-      if (id === '../shared/photo-analysis') {
-        const sharedMod = { exports: {} }
-        const sharedJs = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/shared/photo-analysis.ts'), 'utf8'), {
-          compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
-        }).outputText
-        vm.runInNewContext(sharedJs, { module: sharedMod, exports: sharedMod.exports, require })
-        return sharedMod.exports
+      if (id === 'electron') {
+        return {
+          app: { isReady: () => false },
+          BrowserWindow: {},
+          clipboard: { readText: () => '', writeText: () => {} },
+          dialog: {},
+          ipcMain: { handle() {} },
+          safeStorage: { isEncryptionAvailable: () => false }
+        }
       }
       return require(id)
     },
+    process: { ...process, env: { ...process.env, BRIDGECLIP_RELIGHT_API_KEY: apiKey } },
     URL,
     Buffer,
     AbortController,
+    Response,
+    Headers,
+    ReadableStream,
     setTimeout,
     clearTimeout,
     fetch: fetchImpl
@@ -362,22 +341,104 @@ test('photo editor store supports non-destructive undo/redo, section resets, cus
   assert.equal(usePhotoEditorStore.getState().consumePendingImport(), null)
 })
 
-test('external neural relight bridge validates URLs/payloads and returns sanitized fallback errors', async () => {
+test('portable photo edit recipes serialize, sanitize, copy/paste across photos, and undo in one step', () => {
+  const {
+    usePhotoEditorStore,
+    getPresetById,
+    createPhotoEditRecipe,
+    serializePhotoEditRecipe,
+    parsePhotoEditRecipe
+  } = loadPhotoModules({
+    'bridgeclip.photo.relightConfig.v1': JSON.stringify({
+      mode: 'external-api',
+      endpointUrl: 'http://127.0.0.1:8189/relight',
+      apiKey: 'leaked-legacy-key',
+      model: 'ic-light'
+    })
+  })
+
+  // Legacy plaintext apiKey is scrubbed out of renderer store state immediately
+  const initialConfig = usePhotoEditorStore.getState().relightConfig
+  assert.equal(Object.hasOwn(initialConfig, 'apiKey'), false)
+  assert.equal(initialConfig.uploadConsent, false)
+
+  // Dial in edits on Photo A (with Photo A's subject focus)
+  usePhotoEditorStore.getState().updateFlash({ focusX: 0.28, focusY: 0.31, focusRadius: 0.36 })
+  usePhotoEditorStore.getState().applyPreset(getPresetById('cool-white-flash'))
+  usePhotoEditorStore.getState().updateFlash({ lightX: -0.45, lightY: 0.52, catchlights: 40 })
+  usePhotoEditorStore.getState().updateSkin({ skinSmoothing: 42, underEyeLift: 35 })
+  usePhotoEditorStore.getState().updateAdjustments({ contrast: 24, exposure: 12 })
+
+  const copied = usePhotoEditorStore.getState().copyRecipe()
+  const serialized = serializePhotoEditRecipe(copied)
+  assert.equal(Object.hasOwn(copied.flash, 'focusX'), false, 'recipe excludes photo-specific focusX')
+  assert.equal(Object.hasOwn(copied.flash, 'focusY'), false, 'recipe excludes photo-specific focusY')
+  assert.equal(Object.hasOwn(copied.flash, 'focusRadius'), false, 'recipe excludes photo-specific focusRadius')
+
+  const parsed = parsePhotoEditRecipe(serialized)
+  assert.equal(parsed.ok, true)
+  assert.equal(parsed.recipe.flash.lightX, -0.45)
+  assert.equal(parsed.recipe.flash.catchlights, 40)
+  assert.equal(parsed.recipe.skin.skinSmoothing, 42)
+  assert.equal(parsed.recipe.skin.underEyeLift, 35)
+
+  // Simulate switching to Photo B with a different subject position and clean state
+  usePhotoEditorStore.getState().resetAll(false)
+  usePhotoEditorStore.getState().updateFlash({ focusX: 0.72, focusY: 0.44, focusRadius: 0.55 })
+  const pastLenBeforePaste = usePhotoEditorStore.getState().past.length
+
+  const pasted = usePhotoEditorStore.getState().pasteRecipe(parsed.recipe)
+  assert.equal(pasted, true)
+  const afterPaste = usePhotoEditorStore.getState()
+  assert.equal(afterPaste.past.length, pastLenBeforePaste + 1, 'paste pushes exactly one undo step')
+  assert.equal(afterPaste.editState.flash.focusX, 0.72, 'target photo focusX preserved')
+  assert.equal(afterPaste.editState.flash.focusY, 0.44, 'target photo focusY preserved')
+  assert.equal(afterPaste.editState.flash.focusRadius, 0.55, 'target photo focusRadius preserved')
+  assert.equal(afterPaste.editState.flash.lightX, -0.45)
+  assert.equal(afterPaste.editState.flash.lightY, 0.52)
+  assert.equal(afterPaste.editState.flash.catchlights, 40)
+  assert.equal(afterPaste.editState.skin.skinSmoothing, 42)
+  assert.equal(afterPaste.editState.skin.underEyeLift, 35)
+  assert.equal(afterPaste.editState.adjustments.contrast, 24)
+  assert.equal(afterPaste.activePresetId, 'cool-white-flash')
+
+  // Single Undo reverts the entire pasted recipe cleanly
+  usePhotoEditorStore.getState().undo()
+  assert.equal(usePhotoEditorStore.getState().editState.flash.enabled, false)
+  assert.equal(usePhotoEditorStore.getState().editState.skin.skinSmoothing, 0)
+
+  // Invalid clipboard text and out-of-range fields are rejected / clamped safely
+  assert.equal(parsePhotoEditRecipe('hello world').ok, false)
+  assert.equal(parsePhotoEditRecipe('{broken json').ok, false)
+  assert.equal(parsePhotoEditRecipe(JSON.stringify({ type: 'other', version: 1 })).ok, false)
+  const outOfRange = createPhotoEditRecipe(afterPaste.editState, 'cool-white-flash')
+  outOfRange.flash.intensity = 999
+  outOfRange.flash.lightX = -5
+  outOfRange.skin.skinSmoothing = -20
+  const sanitized = parsePhotoEditRecipe(JSON.stringify(outOfRange))
+  assert.equal(sanitized.ok, true)
+  assert.equal(sanitized.recipe.flash.intensity, 100)
+  assert.equal(sanitized.recipe.flash.lightX, -1)
+  assert.equal(sanitized.recipe.skin.skinSmoothing, 0)
+})
+
+test('external neural relight bridge validates URLs/payloads, uses main-process key, and returns sanitized fallback errors', async () => {
   let receivedHeaders = null
+  let receivedRedirect = null
   const mockFetch = async (_url, init) => {
     receivedHeaders = init.headers
-    return {
-      ok: true,
+    receivedRedirect = init.redirect
+    return new Response(JSON.stringify({ image: 'data:image/png;base64,iVBORw0KGgo=' }), {
       status: 200,
-      json: async () => ({ image: 'data:image/png;base64,iVBORw0KGgo=' })
-    }
+      headers: { 'Content-Type': 'application/json' }
+    })
   }
-  const { callExternalRelightEndpoint } = loadMainPhotoModule(mockFetch)
+  const { callExternalRelightEndpoint } = loadMainPhotoModule(mockFetch, { apiKey: 'main-env-secret' })
 
   // Reject unsafe schemes
   const badScheme = await callExternalRelightEndpoint({
     endpointUrl: 'file:///etc/passwd',
-    model: 'cft',
+    model: 'ic-light',
     imageDataUrl: 'data:image/png;base64,AAAA',
     strength: 0.7,
     preserveBackground: 0.8
@@ -385,21 +446,33 @@ test('external neural relight bridge validates URLs/payloads and returns sanitiz
   assert.equal(badScheme.ok, false)
   assert.match(badScheme.error, /HTTP or HTTPS/)
 
-  // Valid request succeeds and passes Bearer token cleanly
+  // Reject renderer-supplied apiKey
+  const rendererKey = await callExternalRelightEndpoint({
+    endpointUrl: 'http://127.0.0.1:8189/relight',
+    apiKey: 'should-not-come-from-renderer',
+    model: 'ic-light',
+    imageDataUrl: 'data:image/png;base64,AAAA',
+    strength: 0.7,
+    preserveBackground: 0.78
+  })
+  assert.equal(rendererKey.ok, false)
+  assert.match(rendererKey.error, /main process/)
+
+  // Valid request succeeds, disables redirects, and injects Bearer token from main process
   const ok = await callExternalRelightEndpoint({
     endpointUrl: 'http://127.0.0.1:8189/relight',
-    apiKey: 'secret-token',
-    model: 'cft',
+    model: 'ic-light',
     imageDataUrl: 'data:image/png;base64,AAAA',
     strength: 0.7,
     preserveBackground: 0.78
   })
   assert.equal(ok.ok, true)
   assert.equal(ok.relitImageDataUrl, 'data:image/png;base64,iVBORw0KGgo=')
-  assert.equal(receivedHeaders.Authorization, 'Bearer secret-token')
+  assert.equal(receivedHeaders.Authorization, 'Bearer main-env-secret')
+  assert.equal(receivedRedirect, 'error')
 
   // HTTP 500 returns clean sanitized error for automatic local GPU fallback
-  const failing = loadMainPhotoModule(async () => ({ ok: false, status: 500, json: async () => ({}) }))
+  const failing = loadMainPhotoModule(async () => new Response('{}', { status: 500 }))
   const errRes = await failing.callExternalRelightEndpoint({
     endpointUrl: 'http://127.0.0.1:8189/relight',
     model: 'ic-light',
