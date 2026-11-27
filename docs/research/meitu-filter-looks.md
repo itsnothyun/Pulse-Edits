@@ -56,3 +56,22 @@ Presets apply the grade at 70%, the natural strength the guides recommend (Noir 
 - **Neutral noir:** Noir output is neutral grey.
 - **Distinctness:** every look is distinct from the original and from every other look.
 - **LUT accuracy:** the baked 32³ LUTs match the grade.
+
+## Second set (more Looks and Spotlight presets)
+
+More Looks for popular families: Peach (蜜桃), Matcha, Golden Hour, Pastel (马卡龙), Neon City (夜景), Sepia (复古棕), Sakura (樱花) and Winter Clear. Sepia, like Noir, turns skin protection off because it is monochrome.
+
+Meitu also has a **Flash (闪光) filter category**. A creator tutorial describes its 理光 filter, used at about 90%, as giving a CCD-camera look where "the subject stands out and the background becomes clearer and airier" (通透). The same tutorial mentions a blue-toned flash filter (闪光蓝调) at about 70% ([Douyin tutorial](https://www.douyin.com/shipin/7328486580539377691), [beauty321](https://www.beauty321.com/post/67993)). The names 闪光冷白 and 闪光佳能 used in our first research draft could not be verified.
+
+Six more Spotlight presets combine a relight with a grade (`spotlight-looks.ts`, `spotlight-presets.ts`):
+
+| Preset | Built from |
+| --- | --- |
+| Airy Flash | The described 理光 behaviour: subject pops, background airy (low ambient retention lifts it), faint CCD cyan |
+| Blue Flash | The blue-toned flash family |
+| Party Flash | Direct on-camera flash at night: flat frontal light, dark room, punchy colour |
+| Daylight Fill | Fill for backlit outdoor portraits, sky kept |
+| Neon Night | Violet-and-pink city night (distinct from the teal/magenta Neon City look) |
+| Disposable | Film camera with flash: warm, contrasty, greenish faded shadows, heavy grain |
+
+**Street Flash is not Meitu's 理光.** Street Flash is a hard street-flash grade with crushed blacks, which leaves the background moody and dark. The published description of 理光 is the opposite treatment of the background (airy), so Airy Flash is the preset that follows it. Neither is, or can be, identical: Meitu publishes no colour data.

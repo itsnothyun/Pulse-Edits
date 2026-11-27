@@ -286,7 +286,7 @@ test('curated preset library covers all Flash and Editorial presets with valid d
   assert.equal(materialized.flash.focusY, 0.28)
   assert.equal(materialized.flash.focusRadius, 0.42)
   assert.equal(materialized.flash.intensity, 70)
-  assert.equal(PHOTO_PRESETS.filter((p) => p.category !== 'looks').length, expectedIds.length)
+  assert.equal(PHOTO_PRESETS.filter((p) => p.category !== 'looks' && !p.id.startsWith('spot-')).length, expectedIds.length)
 
   // Verify third-party camera/app brand names are removed from user-facing preset labels while IDs stay backward-compatible
   for (const preset of PHOTO_PRESETS) {
