@@ -248,6 +248,7 @@ export function PhotoEditorPage(): React.JSX.Element {
       setEngineError(null)
       setRelightStatus(null)
       setAiRelight({ busy: false, active: false, status: null })
+      setFaceStatus({ state: 'running', text: 'Finding faces…' })
       try {
         const img = await loadHtmlImage(src)
         const engine = ensureEngine()
@@ -376,6 +377,7 @@ export function PhotoEditorPage(): React.JSX.Element {
             }
           })
       } catch (error) {
+        setFaceStatus(null)
         setEngineError(errorMessage(error, 'Could not load photo into the editor.'))
       }
     },
@@ -485,8 +487,19 @@ export function PhotoEditorPage(): React.JSX.Element {
   const openPhotoPicker = async (): Promise<void> => {
     const api = getApi()
     if (api?.photo?.selectImage) {
-      const filePath = await api.photo.selectImage()
-      if (!filePath) return
+      const prevFaceStatus = faceStatus
+      setFaceStatus({ state: 'running', text: 'Finding faces…' })
+      let filePath: string | null = null
+      try {
+        filePath = await api.photo.selectImage()
+      } catch (error) {
+        setFaceStatus(prevFaceStatus)
+        throw error
+      }
+      if (!filePath) {
+        setFaceStatus(prevFaceStatus)
+        return
+      }
       const name = filePath.split(/[\\/]/).pop() ?? 'Photo'
       await loadPhotoFromSrc(localFileUrl(filePath), name)
       return

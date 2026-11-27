@@ -444,17 +444,25 @@ void main() {
     float headroom = clamp(targetOkL - localRefOkL, 0.0, 0.55);
 
     // 6. Strict Subject-Matte Gating (zero un-gated radial spill into background ring outside mask.r)
-    // Remap the outer low-alpha guided-filter tail (<0.37) cleanly to 0 while keeping the antialiased
-    // silhouette edge smooth so neither an outer glow halo nor a 1px cutout seam appears.
-    float matteGate = smoothstep(0.37, 0.68, subjectMask);
-    float innerSkinBoost = smoothstep(0.35, 0.60, subjectMask) * smoothstep(0.25, 0.60, skinMask);
-    float effectiveMatte = max(matteGate, innerSkinBoost);
-    float flashWeight = effectiveMatte * (0.55 + 0.45 * invSquare);
-
+    // Remap the outer low-alpha guided-filter tail (<0.42) cleanly to 0 on normal/well-lit photos to
+    // prevent outer glow halos, while allowing backlit dark subjects lifted toward/past a brighter
+    // background to blend monotonically across antialiased boundary pixels with zero dark "sticker" trough.
     vec3 srcLin = srgbToLinear(src);
     vec3 srcOk = linearToOklab(srcLin);
     float srcL = srcOk.x;
     vec2 srcAB = srcOk.yz;
+    float bgOkL = linearToOklab(srgbToLinear(uBgAmbient)).x;
+
+    float matteGate = smoothstep(0.44, 0.70, subjectMask);
+    float innerSkinBoost = smoothstep(0.38, 0.62, subjectMask) * smoothstep(0.25, 0.60, skinMask);
+    float fgDarkerThanBg = smoothstep(0.10, 0.28, bgOkL - localRefOkL);
+    float strongLift = smoothstep(0.18, 0.34, headroom);
+    float pxDarkerThanBg = smoothstep(0.015, 0.095, bgOkL - srcL);
+    float headProximity = clamp(faceLumaWeight, 0.0, 1.0);
+    float backlitAlpha = clamp((subjectMask - 0.02) / 0.90, 0.0, 1.0);
+    float backlitEdgeGate = backlitAlpha * fgDarkerThanBg * strongLift * pxDarkerThanBg * headProximity;
+    float effectiveMatte = max(max(matteGate, innerSkinBoost), backlitEdgeGate);
+    float flashWeight = effectiveMatte * (0.55 + 0.45 * invSquare);
 
     // Scale multiplicative OkLab L lift strictly by remaining per-face headroom
     float desiredRefL = localRefOkL + headroom * 1.08;
@@ -462,17 +470,35 @@ void main() {
     // Damp lift on pixels that are already bright so highlights keep smooth gradation
     float pxHeadroom = 1.0 - smoothstep(0.64, 0.88, srcL);
 
-    float baseLiftL = srcL * (liftRatio - 1.0) * contourFactor * (0.42 + 0.58 * pxHeadroom);
-    float fillFloor = headroom * 0.15 * (1.0 - smoothstep(0.06, 0.52, srcL)) * contourFactor * (0.55 + 0.45 * skinMask);
+    // On antialiased backlit boundary pixels around the head (0 < subjectMask < 0.88), srcL is mixed
+    // with the brighter background; lift only the foreground's own pre-flash luminance so the
+    // boundary transitions monotonically from background to lifted face with zero dark trough and zero bright rim.
+    float matteCore = smoothstep(0.62, 0.90, subjectMask);
+    float fgOnlyL = mix(min(srcL, localRefOkL * 1.12), srcL, matteCore);
+    float liftBaseL = mix(srcL, fgOnlyL, fgDarkerThanBg * strongLift * headProximity);
+
+    // Keep deep non-skin hair/clothing slightly gentler than face skin under heavy night gain so dark
+    // suits/hair stay rich (preserving silhouette contrast and avoiding chalky glowing hairlines).
+    float nonSkinLiftScale = mix(1.0, mix(0.62, 1.0, smoothstep(0.08, 0.45, skinMask)), smoothstep(0.10, 0.26, headroom));
+    float baseLiftL = liftBaseL * (liftRatio - 1.0) * contourFactor * (0.42 + 0.58 * pxHeadroom) * nonSkinLiftScale;
+    float fillFloor = headroom * 0.15 * (1.0 - smoothstep(0.06, 0.52, liftBaseL)) * contourFactor * (0.55 + 0.45 * skinMask) * nonSkinLiftScale;
+    // Softly cap positive per-pixel lift against remaining OkLab headroom so bright edges never overshoot
+    float rawPosLift = max(0.0, baseLiftL + fillFloor);
+    float maxPxLift = max(0.0, 0.77 - srcL);
+    float cappedPosLift = maxPxLift > 1.0e-4 ? maxPxLift * tanh(rawPosLift / maxPxLift) : 0.0;
+
     // Zero-centered subtle 3D diffuse contour modeling for already well-lit faces (damped on bright highlights)
     float wellLitWeight = 1.0 - smoothstep(0.06, 0.22, headroom);
     float studioContour = (diffuseTerm - 0.64) * uContourDepth * mix(0.045, 0.095, hasFaceHere) * wellLitWeight * (0.25 + 0.75 * pxHeadroom);
 
-    float deltaL = (baseLiftL + fillFloor + studioContour) * flashWeight;
+    float deltaL = (cappedPosLift + studioContour) * flashWeight;
     float liftedL = clamp(srcL + deltaL, 0.0, 0.94);
 
-    // Preserve moody background depth uniformly outside effectiveMatte
-    float bgDarken = (1.0 - effectiveMatte) * uAmbientRetention * 0.12;
+    // Preserve moody background depth uniformly outside effectiveMatte, easing on pure high-key
+    // skies (>0.84 OkLab L) and already well-lit studio scenes so silhouette contrast stays crisp without halos.
+    float skyEase = 1.0 - 0.62 * smoothstep(0.84, 0.95, srcL);
+    float wellLitBgEase = mix(0.68, 1.0, smoothstep(0.02, 0.18, headroom));
+    float bgDarken = (1.0 - effectiveMatte) * uAmbientRetention * 0.12 * skyEase * wellLitBgEase;
     liftedL *= (1.0 - bgDarken);
 
     // Hold chroma (a, b) constant during luminance lift so dim faces never turn orange
@@ -521,7 +547,7 @@ void main() {
   // Encode actual applied per-pixel flash luminance gain in alpha for Pass 3 gain-scaled skin denoising
   float srcY = dot(src, vec3(0.2126, 0.7152, 0.0722));
   float outY = dot(blended, vec3(0.2126, 0.7152, 0.0722));
-  float appliedRatio = outY / max(srcY, 0.05);
+  float appliedRatio = outY / max(srcY, 0.04);
   float gainNorm = clamp((appliedRatio - 1.06) / 1.65, 0.0, 1.0);
   fragColor = vec4(clamp(blended, 0.0, 1.0), gainNorm);
 }
@@ -834,12 +860,13 @@ void main() {
       float localGrad = length(vec2(sobelX, sobelY)) * 0.25;
 
       float skinGrad = length(vec2(mR.y - mL.y, mU.y - mD.y));
-      // Raise gradient threshold moderately under heavy night gain so amplified cheek grain doesn't defeat denoising
-      float gradLo = mix(0.058, 0.094, denoiseStrength);
-      float gradHi = mix(0.160, 0.215, denoiseStrength);
+      // Raise gradient threshold under heavy night gain so amplified cheek grain doesn't defeat denoising,
+      // while keeping strong jawlines and matte silhouette boundaries strictly protected.
+      float gradLo = mix(0.058, 0.115, denoiseStrength);
+      float gradHi = mix(0.160, 0.230, denoiseStrength);
       contourEdge = max(
         smoothstep(gradLo, gradHi, localGrad),
-        max(smoothstep(0.10, 0.32, subjGrad), smoothstep(0.20, 0.48, skinGrad))
+        max(smoothstep(0.10, 0.30, subjGrad), smoothstep(0.20, 0.48, skinGrad))
       );
       lumaEdgeProtect = 1.0 - contourEdge * 0.92;
     }
@@ -849,22 +876,22 @@ void main() {
 
   if (effectiveSmooth > 0.001 && skinProb > 0.004 && featureProtect > 0.004 && flashMatteStay > 0.004) {
     // All radii are fractions of image height / face inter-ocular distance (Preview == Full-Res Export)
-    float rLow = activeFaceIod > 0.0 ? clamp(activeFaceIod * 0.072, 0.0038, 0.0125) : 0.0068;
-    float rMid = activeFaceIod > 0.0 ? clamp(activeFaceIod * 0.032, 0.0022, 0.0054) : 0.0034;
-    float rNear = activeFaceIod > 0.0 ? clamp(activeFaceIod * 0.014, 0.0011, 0.0024) : 0.0016;
+    float rLow = activeFaceIod > 0.0 ? clamp(activeFaceIod * 0.078, 0.0044, 0.0130) : 0.0068;
+    float rMid = activeFaceIod > 0.0 ? clamp(activeFaceIod * 0.036, 0.0025, 0.0056) : 0.0034;
+    float rNear = activeFaceIod > 0.0 ? clamp(activeFaceIod * 0.016, 0.0012, 0.0025) : 0.0016;
     float rFine = rMid * 0.55;
 
     // Luma-guided range sigma: tight on contours to preserve jawlines, calibrated on flat night cheeks to crush grain
-    float baseSigmaL = 0.048 + 0.024 * uSkinSmoothing + 0.076 * denoiseStrength;
-    float sigmaL = mix(0.028, baseSigmaL, lumaEdgeProtect);
+    float baseSigmaL = 0.048 + 0.024 * uSkinSmoothing + 0.108 * denoiseStrength;
+    float sigmaL = mix(0.026, baseSigmaL, lumaEdgeProtect);
     float invTwoSigmaL2 = 1.0 / (2.0 * sigmaL * sigmaL);
-    float sigmaC = 0.075 + 0.045 * uSkinSmoothing + 0.105 * denoiseStrength;
+    float sigmaC = 0.075 + 0.045 * uSkinSmoothing + 0.125 * denoiseStrength;
     float invTwoSigmaC2 = 1.0 / (2.0 * sigmaC * sigmaC);
 
     float cY0 = getLuma(c);
     vec3 cChr0 = c - vec3(cY0);
 
-    float wCenter = mix(1.0, 0.08, denoiseStrength * lumaEdgeProtect);
+    float wCenter = mix(1.0, 0.04, denoiseStrength * lumaEdgeProtect);
     vec3 accum = c * wCenter;
     float wSum = wCenter;
 
@@ -899,8 +926,8 @@ void main() {
       vec3 dChr = (sCol - vec3(sY)) - cChr0;
       float dSubj = sSubj - mask.r;
       // Sharp luma + matte edge stop keeps jawlines, nose bridges & silhouettes intact
-      float rangeW = exp(-(dY * dY) * invTwoSigmaL2 - dot(dChr, dChr) * invTwoSigmaC2 - dSubj * dSubj * 16.0);
-      float spatialW = t < 4 ? (0.65 + 0.75 * denoiseStrength) : (t < 8 ? 0.80 : 0.42);
+      float rangeW = exp(-(dY * dY) * invTwoSigmaL2 - dot(dChr, dChr) * invTwoSigmaC2 - dSubj * dSubj * 22.0);
+      float spatialW = t < 4 ? (0.70 + 0.85 * denoiseStrength) : (t < 8 ? (0.85 + 0.25 * denoiseStrength) : 0.48);
       float sSkinGate = mix(sSkin, smoothstep(0.14, 0.48, sSkin), denoiseStrength);
       float maskW = 0.06 + 0.94 * sSkinGate;
       float w = spatialW * rangeW * maskW;
@@ -921,12 +948,12 @@ void main() {
     vec3 highFreq = clamp(c - microAvg, vec3(-0.075), vec3(0.075));
 
     // Suppress pore re-injection on heavily amplified flat night cheeks while keeping edge detail intact
-    float porePreserve = mix(0.56, 0.0, smoothstep(0.10, 0.50, denoiseStrength));
+    float porePreserve = mix(0.56, 0.0, smoothstep(0.10, 0.45, denoiseStrength));
     vec3 freqSeparated = clamp(bilatLow + highFreq * porePreserve, 0.0, 1.0);
     float smoothAlpha = clamp(
-      max(uSkinSmoothing * 0.88 * skinProb, denoiseStrength * 0.96 * skinMaskStrong) * featureProtect * lumaEdgeProtect * flashMatteStay,
+      max(uSkinSmoothing * 0.88 * skinProb, denoiseStrength * 0.98 * skinMaskStrong) * featureProtect * lumaEdgeProtect * flashMatteStay,
       0.0,
-      0.96
+      0.97
     );
     c = mix(c, freqSeparated, smoothAlpha);
 
@@ -989,40 +1016,62 @@ void main() {
     c = clamp(c + delta * (0.45 + 0.55 * c), 0.0, 1.0);
   }
 
-  // 5. Filmic Contrast around mid-grey
+  // 5. Filmic Contrast around mid-grey (keep full punch on flash-lit subject; gently ease
+  // background positive contrast expansion so backdrop vignettes never create ring/far halos)
   if (abs(uContrast) > 0.001) {
-    float k = 1.0 + uContrast * 0.72;
+    float bgContrastScale = uContrast > 0.0
+      ? mix(1.0, mix(0.45, 1.0, smoothstep(0.15, 0.65, mask.r)), step(0.001, uFlashActive))
+      : 1.0;
+    float k = 1.0 + uContrast * 0.72 * bgContrastScale;
     c = clamp((c - 0.5) * k + 0.5, 0.0, 1.0);
   }
 
-  // 6. Clarity (midtone local contrast) & Sharpness (masked off flash-lit skin while keeping eyes/brows/hair crisp)
+  // 6. Clarity (midtone local contrast) & Sharpness (masked off flash-lit skin & edge-stopped across silhouettes)
   if (abs(uClarity) > 0.001 || uSharpness > 0.001) {
     vec2 t1 = vec2(0.0012 / safeAspect, 0.0012);
-    vec3 blurSmall = (
-      texture(uRelightTex, vUv + vec2(t1.x, 0.0)).rgb +
-      texture(uRelightTex, vUv - vec2(t1.x, 0.0)).rgb +
-      texture(uRelightTex, vUv + vec2(0.0, t1.y)).rgb +
-      texture(uRelightTex, vUv - vec2(0.0, t1.y)).rgb
-    ) * 0.25;
     vec3 origSample = relightSample.rgb;
+    float origL = getLuma(origSample);
+    float flashOn = step(0.001, uFlashActive);
 
-    float seamSuppress = smoothstep(0.07, 0.25, subjGrad) * step(0.001, uFlashActive);
-    // On heavily lifted night skin, only allow sharpening/clarity on strong genuine edges (not amplified cheek noise)
-    float sharpEdgeGate = mix(lumaEdgeProtect, 1.0 - smoothstep(0.74, 0.96, contourEdge), smoothstep(0.20, 0.60, denoiseStrength));
+    // Matte- and luma-edge-aware small blur when flash is active so sharpening boosts fine detail
+    // without casting bright/dark unsharp-mask halos across high-contrast silhouette boundaries.
+    vec2 shOff[4];
+    shOff[0] = vec2( t1.x,  0.0);
+    shOff[1] = vec2(-t1.x,  0.0);
+    shOff[2] = vec2( 0.0,  t1.y);
+    shOff[3] = vec2( 0.0, -t1.y);
+    vec3 shAcc = origSample * mix(0.0, 0.15, flashOn);
+    float shW = mix(0.0, 0.15, flashOn);
+    for (int si = 0; si < 4; si++) {
+      vec2 sUv = clamp(vUv + shOff[si], vec2(0.0), vec2(1.0));
+      vec3 sRgb = texture(uRelightTex, sUv).rgb;
+      float mDiff = abs(texture(uMaskTex, sUv).r - mask.r);
+      float lDiff = getLuma(sRgb) - origL;
+      float w = mix(1.0, exp(-mDiff * mDiff * 48.0 - lDiff * lDiff * 24.0), flashOn);
+      shAcc += sRgb * w;
+      shW += w;
+    }
+    vec3 blurSmall = shW > 1.0e-4 ? (shAcc / shW) : origSample;
+
+    float seamSuppress = smoothstep(0.06, 0.22, subjGrad) * flashOn;
+    // On heavily lifted night skin, suppress sharpening/clarity across amplified cheek noise while preserving true contours
+    float sharpEdgeGate = mix(lumaEdgeProtect, 1.0 - smoothstep(0.84, 0.97, contourEdge), smoothstep(0.18, 0.55, denoiseStrength));
 
     if (uSharpness > 0.001) {
-      float sharpDelta = getLuma(origSample - blurSmall);
+      float rawSharpDelta = getLuma(origSample - blurSmall);
+      float sharpDelta = flashOn > 0.5 ? 0.055 * tanh(rawSharpDelta / 0.055) : rawSharpDelta;
       // Suppress sharpening on flash-lit skin cheeks & silhouette matte seams while keeping eyes, brows, lips & contours crisp
       float skinSharpSuppress = max(
-        skinMaskStrong * featureProtect * sharpEdgeGate * clamp(uFlashActive * 1.45 + flashGainNorm * 0.65, 0.0, 1.0),
-        seamSuppress * 0.90
+        skinMaskStrong * featureProtect * sharpEdgeGate * clamp(uFlashActive * 1.45 + flashGainNorm * 0.75, 0.0, 1.0),
+        seamSuppress * 0.92
       );
       c = clamp(c + sharpDelta * uSharpness * 1.15 * (1.0 - skinSharpSuppress), 0.0, 1.0);
     }
 
     if (abs(uClarity) > 0.001) {
       vec2 t2 = vec2(0.0045 / safeAspect, 0.0045);
-      // Matte-aware clarity blur so contrast never creates bright/dark silhouette halos around hair or jaws
+      // Edge-stopped matte- and luma-bilateral clarity blur so high-contrast dark objects (hair, helmet collars)
+      // never bleed into bright background rings and create unsharp clarity halos.
       vec2 clOff[4];
       clOff[0] = vec2( t2.x,  t2.y);
       clOff[1] = vec2(-t2.x,  t2.y);
@@ -1030,19 +1079,25 @@ void main() {
       clOff[3] = vec2(-t2.x, -t2.y);
       vec3 clAcc = origSample * 0.25;
       float clW = 0.25;
+      float maxClMaskDiff = 0.0;
       for (int ci = 0; ci < 4; ci++) {
         vec2 cUv = clamp(vUv + clOff[ci], vec2(0.0), vec2(1.0));
+        vec3 cRgb = texture(uRelightTex, cUv).rgb;
         float mDiff = abs(texture(uMaskTex, cUv).r - mask.r);
-        float w = exp(-mDiff * mDiff * 14.0);
-        clAcc += texture(uRelightTex, cUv).rgb * w;
+        float lDiff = getLuma(cRgb) - origL;
+        maxClMaskDiff = max(maxClMaskDiff, mDiff);
+        float w = mix(1.0, exp(-mDiff * mDiff * 48.0 - lDiff * lDiff * 28.0), flashOn);
+        clAcc += cRgb * w;
         clW += w;
       }
       vec3 blurWide = clAcc / max(clW, 1.0e-4);
       float clLuma = getLuma(c);
       float midGate = smoothstep(0.08, 0.35, clLuma) * (1.0 - smoothstep(0.70, 0.96, clLuma));
-      float detail = getLuma(origSample - blurWide);
+      float rawDetail = getLuma(origSample - blurWide);
+      float detail = flashOn > 0.5 ? 0.065 * tanh(rawDetail / 0.065) : rawDetail;
+      float wideSeamSuppress = max(seamSuppress, smoothstep(0.08, 0.28, maxClMaskDiff) * flashOn);
       float skinSoft = uClarity > 0.0
-        ? (1.0 - max(skinMaskStrong * featureProtect * sharpEdgeGate * clamp(0.35 + uFlashActive * 1.05 + flashGainNorm * 0.50, 0.0, 1.0), seamSuppress * 0.85))
+        ? (1.0 - max(skinMaskStrong * featureProtect * sharpEdgeGate * clamp(0.35 + uFlashActive * 1.05 + flashGainNorm * 0.65, 0.0, 1.0), wideSeamSuppress * 0.92))
         : (1.0 - 0.35 * skinProb);
       c = clamp(c + detail * uClarity * 0.95 * midGate * skinSoft, 0.0, 1.0);
     }
