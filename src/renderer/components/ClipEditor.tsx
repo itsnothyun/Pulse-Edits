@@ -565,7 +565,7 @@ export function ClipEditor({ outputDir, leading, onExports, onNavigate }: { outp
             onNavigate('photo')
           }}>Frame → Photo</Button>}<Button size="sm" variant="ghost" disabled={!!busy || saving} onClick={() => { void chooseReplacement() }}>Replace source video</Button></div></div>
             <div className="editor-source-frame" style={{ aspectRatio: project.width / project.height }}>
-              <video ref={video} src={localFileUrl(session.previewPath)} preload="auto" playsInline
+              <video ref={video} src={localFileUrl(session.previewPath)} crossOrigin="anonymous" preload="auto" playsInline
                 onLoadedMetadata={() => { seek(start); if (video.current) video.current.playbackRate = candidate.video_speed * reviewSpeed }}
                 onPlay={() => setPlaying(true)} onPause={() => {
                   setPlaying(false)
