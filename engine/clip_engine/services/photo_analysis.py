@@ -324,6 +324,58 @@ def texture_penalty(gray: np.ndarray, face_size: float) -> np.ndarray:
     return np.clip(1.0 - (energy - 0.05) / 0.10, 0.0, 1.0)
 
 
+# --------------------------------------------------------------- smart crops
+
+CROP_ASPECTS = {"9:16": 9 / 16, "4:5": 4 / 5, "1:1": 1.0, "16:9": 16 / 9}
+EYE_LINE = 1 / 3          # eyes on the upper third, the usual portrait composition
+FACE_MARGIN = 0.18        # keep this much of a face's height clear around it
+
+
+def smart_crops(width: int, height: int, faces: list[Face], subject: np.ndarray | None) -> dict:
+    """Largest crop per social aspect, composed around the faces.
+
+    Each crop keeps every face whole (with margin) when the aspect allows it,
+    centres the group horizontally and puts the eye line on the upper third,
+    shifting only as far as the frame allows. Without faces it centres on the
+    subject, or on the image.
+    """
+    crops = {}
+    if faces:
+        left = min(f.x - f.w * FACE_MARGIN for f in faces)
+        right = max(f.x + f.w * (1 + FACE_MARGIN) for f in faces)
+        top = min(f.y - f.h * FACE_MARGIN * 1.6 for f in faces)  # hair room
+        bottom = max(f.y + f.h * (1 + FACE_MARGIN) for f in faces)
+        weights = np.array([f.w * f.h for f in faces])
+        focus_x = float(np.average([f.center[0] for f in faces], weights=weights))
+        eye_y = float(np.average([(f.landmarks[0][1] + f.landmarks[1][1]) / 2 for f in faces], weights=weights))
+        basis = "faces"
+    elif subject is not None and (subject > 0.5).any():
+        ys, xs = np.nonzero(subject > 0.5)
+        left, right, top, bottom = xs.min(), xs.max(), ys.min(), ys.max()
+        focus_x, eye_y = (left + right) / 2, top + (bottom - top) * 0.25
+        basis = "subject"
+    else:
+        left, right, top, bottom = 0, width, 0, height
+        focus_x, eye_y = width / 2, height * EYE_LINE
+        basis = "center"
+    for name, aspect in CROP_ASPECTS.items():
+        cw = min(width, height * aspect)
+        ch = cw / aspect
+        x = focus_x - cw / 2
+        y = eye_y - ch * EYE_LINE
+        # Never cut a face: pull the window over the face group where it fits.
+        if right - left <= cw:
+            x = min(max(x, right - cw), left)
+        if bottom - top <= ch:
+            y = min(max(y, bottom - ch), top)
+        x = min(max(0.0, x), width - cw)
+        y = min(max(0.0, y), height - ch)
+        fits = basis != "faces" or (x <= left + 1 and x + cw >= right - 1 and y <= max(0, top) + 1 and y + ch >= min(height, bottom) - 1)
+        crops[name] = {"box": [round(x / width, 5), round(y / height, 5), round(cw / width, 5), round(ch / height, 5)],
+                       "all_faces_inside": bool(fits)}
+    return {"basis": basis, "crops": crops}
+
+
 # ------------------------------------------------------------------ analysis
 
 @dataclass
@@ -347,7 +399,8 @@ class PhotoAnalysis:
                               for name, p in zip(LANDMARK_NAMES, f.landmarks)},
             })
         return {"width": w, "height": h, "faces": faces, "skin_model": self.skin_model,
-                "has_subject": self.subject is not None}
+                "has_subject": self.subject is not None,
+                "smart_crops": smart_crops(w, h, self.faces, self.subject)}
 
 
 def analyze_image(image: np.ndarray, detector=None) -> PhotoAnalysis:

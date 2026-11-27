@@ -178,3 +178,40 @@ def test_real_detector_loads_and_handles_a_faceless_image():
         pytest.skip('YuNet model not present')
     a = pa.analyze_image(np.full((240, 320, 3), 90, np.uint8))
     assert a.faces == [] and a.subject is None
+
+
+def _px(box):
+    x, y, w, h = box
+    return x * W, y * H, w * W, h * H
+
+
+def test_smart_crops_keep_the_face_whole_and_eyes_high():
+    a = analyze(portrait(), [yunet_row(*FACE)])
+    result = a.summary()['smart_crops']
+    assert result['basis'] == 'faces'
+    assert set(result['crops']) == {'9:16', '4:5', '1:1', '16:9'}
+    fx, fy, fw, fh = FACE
+    for name, crop in result['crops'].items():
+        x, y, w, h = _px(crop['box'])
+        ratio = {'9:16': 9 / 16, '4:5': 4 / 5, '1:1': 1, '16:9': 16 / 9}[name]
+        assert abs(w / h - ratio) < 0.01, name
+        assert x >= -0.5 and y >= -0.5 and x + w <= W + 0.5 and y + h <= H + 0.5, name
+        assert crop['all_faces_inside'], name
+        assert x <= fx and x + w >= fx + fw and y <= fy and y + h >= fy + fh, name
+    # Tall crops are full width here, so composition shows in y: eyes near the upper third.
+    x, y, w, h = _px(result['crops']['4:5']['box'])
+    eyes = FACE[1] + 0.38 * FACE[3]
+    assert abs((eyes - y) / h - 1 / 3) < 0.08
+
+
+def test_smart_crops_without_faces_are_centred():
+    result = analyze(portrait(), None).summary()['smart_crops']
+    assert result['basis'] == 'center'
+    x, y, w, h = _px(result['crops']['1:1']['box'])
+    assert abs((x + w / 2) - W / 2) < 1
+
+
+def test_smart_crops_report_when_a_group_cannot_fit():
+    rows = [yunet_row(10, 200, 60, 80), yunet_row(330, 200, 60, 80)]
+    crop = analyze(portrait(), rows).summary()['smart_crops']['crops']['9:16']
+    assert crop['all_faces_inside'] is False
