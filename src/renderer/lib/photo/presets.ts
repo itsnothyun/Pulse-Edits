@@ -11,7 +11,7 @@ import { LOOK_PRESETS } from './look-presets'
 export interface PhotoPresetDefinition {
   id: string
   name: string
-  /** Optional secondary tag (e.g., Meitu style name like 闪光冷白 / 闪光佳能). */
+  /** Optional secondary style tag displayed beneath the preset name. */
   subtitle: string
   category: Exclude<PhotoPresetCategory, 'custom'>
   description: string
@@ -23,7 +23,7 @@ export interface PhotoPresetDefinition {
 }
 
 export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
-  // ─── Flash Category (闪光灯) ──────────────────────────────────────────────
+  // ─── Flash Category ───────────────────────────────────────────────────────
   {
     id: 'ai-flash',
     name: 'AI Flash',
@@ -91,7 +91,7 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
   {
     id: 'cool-white-flash',
     name: 'Cool White Flash',
-    subtitle: '闪光冷白',
+    subtitle: 'Porcelain Cool',
     category: 'flash',
     description: 'Neutralizes muddy yellow-green casts for clean luminous cool-porcelain skin and crisp highlights.',
     lutId: 'cool-white-flash',
@@ -124,8 +124,8 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
   },
   {
     id: 'canon-flash',
-    name: 'Canon Flash',
-    subtitle: '闪光佳能',
+    name: 'Rosy Direct Flash',
+    subtitle: 'Warm Bloom',
     category: 'flash',
     description: 'Translucent rosy warmth, balanced saturation, and nostalgic Y2K digital-camera direct flash bloom.',
     lutId: 'canon-flash',
@@ -157,8 +157,8 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
   },
   {
     id: 'ricoh-flash',
-    name: 'Ricoh Flash',
-    subtitle: '理光闪光',
+    name: 'Street Flash',
+    subtitle: 'High Contrast',
     category: 'flash',
     description: 'High tonal contrast, deep nocturnal blacks, crisp micro-contrast, and fine street-flash grain.',
     lutId: 'ricoh-flash',

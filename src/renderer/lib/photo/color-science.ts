@@ -11,6 +11,124 @@ export function rgbLuma(r: number, g: number, b: number): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
+/** Convert sRGB channel [0, 1] to linear light [0, 1]. */
+export function srgbToLinear(c: number): number {
+  const v = clamp(c, 0, 1)
+  return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+}
+
+/** Compute perceptual OkLab lightness L in [0, 1] from normalized sRGB [0, 1]. */
+export function rgbToOklabL(r: number, g: number, b: number): number {
+  const lr = srgbToLinear(r)
+  const lg = srgbToLinear(g)
+  const lb = srgbToLinear(b)
+  const l = Math.cbrt(Math.max(0, 0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb))
+  const m = Math.cbrt(Math.max(0, 0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb))
+  const s = Math.cbrt(Math.max(0, 0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb))
+  return clamp(0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 0, 1)
+}
+
+export interface FaceSkinLuminanceResult {
+  /** Per-face median OkLab lightness L (sorted largest face box first, matching WebGL uFaceBox order). */
+  faceOkLumas: number[]
+  /** Overall median OkLab lightness L over detected skin (or subject fallback). */
+  globalSkinOkLuma: number
+}
+
+function medianOf(values: number[], fallback: number): number {
+  if (values.length === 0) return fallback
+  values.sort((a, b) => a - b)
+  const mid = values.length >> 1
+  return values.length % 2 === 1 ? values[mid] : 0.5 * (values[mid - 1] + values[mid])
+}
+
+/**
+ * Measure per-face and global skin OkLab lightness L directly from image pixels + subject/skin mask.
+ * Runs in <1ms on a 256px-max-dim sample buffer so Pass 2 flash gain adapts to each face's true exposure.
+ */
+export function measureFaceSkinLuminance(
+  photoRgba: Uint8ClampedArray | Uint8Array,
+  photoWidth: number,
+  photoHeight: number,
+  maskRgba: Uint8ClampedArray | Uint8Array,
+  maskWidth: number,
+  maskHeight: number,
+  faces: readonly { box: readonly [number, number, number, number] }[],
+  maxFaces = 8
+): FaceSkinLuminanceResult {
+  const globalSkin: number[] = []
+  const globalSubject: number[] = []
+
+  const sampleSkinAt = (x: number, y: number): { subj: number; skin: number } => {
+    const mx = Math.min(maskWidth - 1, Math.max(0, Math.floor(((x + 0.5) / Math.max(1, photoWidth)) * maskWidth)))
+    const my = Math.min(maskHeight - 1, Math.max(0, Math.floor(((y + 0.5) / Math.max(1, photoHeight)) * maskHeight)))
+    const mp = (my * maskWidth + mx) * 4
+    return { subj: maskRgba[mp] ?? 0, skin: maskRgba[mp + 1] ?? 0 }
+  }
+
+  for (let y = 0; y < photoHeight; y++) {
+    for (let x = 0; x < photoWidth; x++) {
+      const { subj, skin } = sampleSkinAt(x, y)
+      if (skin >= 128 || subj >= 128) {
+        const p = (y * photoWidth + x) * 4
+        const okL = rgbToOklabL(photoRgba[p] / 255, photoRgba[p + 1] / 255, photoRgba[p + 2] / 255)
+        if (skin >= 128) globalSkin.push(okL)
+        if (subj >= 128) globalSubject.push(okL)
+      }
+    }
+  }
+
+  const globalSkinOkLuma = globalSkin.length >= 12
+    ? medianOf(globalSkin, 0.55)
+    : globalSubject.length >= 12
+      ? medianOf(globalSubject, 0.55)
+      : 0.55
+
+  const primary = [...faces]
+    .sort((a, b) => b.box[2] * b.box[3] - a.box[2] * a.box[3])
+    .slice(0, maxFaces)
+
+  const faceOkLumas: number[] = []
+  for (const face of primary) {
+    const [bx, by, bw, bh] = face.box
+    const x0 = Math.max(0, Math.floor(bx * photoWidth))
+    const y0 = Math.max(0, Math.floor(by * photoHeight))
+    const x1 = Math.min(photoWidth, Math.ceil((bx + bw) * photoWidth))
+    const y1 = Math.min(photoHeight, Math.ceil((by + bh) * photoHeight))
+
+    const strongSkin: number[] = []
+    const softSkin: number[] = []
+    const innerBox: number[] = []
+    const ix0 = x0 + Math.floor((x1 - x0) * 0.2)
+    const ix1 = x1 - Math.floor((x1 - x0) * 0.2)
+    const iy0 = y0 + Math.floor((y1 - y0) * 0.2)
+    const iy1 = y1 - Math.floor((y1 - y0) * 0.2)
+
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const { skin } = sampleSkinAt(x, y)
+        const p = (y * photoWidth + x) * 4
+        const okL = rgbToOklabL(photoRgba[p] / 255, photoRgba[p + 1] / 255, photoRgba[p + 2] / 255)
+        if (skin >= 128) strongSkin.push(okL)
+        else if (skin >= 64) softSkin.push(okL)
+        if (x >= ix0 && x < ix1 && y >= iy0 && y < iy1) innerBox.push(okL)
+      }
+    }
+
+    if (strongSkin.length >= 8) {
+      faceOkLumas.push(medianOf(strongSkin, globalSkinOkLuma))
+    } else if (strongSkin.length + softSkin.length >= 8) {
+      faceOkLumas.push(medianOf([...strongSkin, ...softSkin], globalSkinOkLuma))
+    } else if (innerBox.length >= 4) {
+      faceOkLumas.push(medianOf(innerBox, globalSkinOkLuma))
+    } else {
+      faceOkLumas.push(globalSkinOkLuma)
+    }
+  }
+
+  return { faceOkLumas, globalSkinOkLuma }
+}
+
 /**
  * Convert normalized RGB [0, 1] to HSV (h in [0, 360), s in [0, 1], v in [0, 1]).
  */

@@ -118,7 +118,7 @@ void main() {
 }
 `
 
-// Pass 2: AI Flash / Face-Normal 3D Portrait Relighting, Interactive Direction, Edge Harmonization & Eye Catchlights
+// Pass 2: AI Flash / Exposure-Adaptive OkLab 3D Portrait Relighting, Interactive Direction, Edge Harmonization & Catchlights
 const PASS2_RELIGHT_FRAGMENT = `#version 300 es
 precision highp float;
 
@@ -146,17 +146,94 @@ uniform float uFlashWarmth;       // -1..1
 uniform vec3 uFlashLightDir;      // Normalized 3D flash light vector
 uniform float uCatchlights;       // 0..1
 
-// Detected face geometry in GL UV space (origin bottom-left)
+// Detected face geometry in GL UV space (origin bottom-left) + measured OkLab skin lightness
 uniform int uFaceCount;
 uniform vec4 uFaceBox[MAX_FACES];      // (cx, cy, w, h)
 uniform vec4 uFaceEyes[MAX_FACES];     // (rightEyeX, rightEyeY, leftEyeX, leftEyeY)
 uniform vec4 uFaceNoseRoll[MAX_FACES]; // (noseX, noseY, cosRoll, sinRoll)
 uniform vec4 uFaceMouth[MAX_FACES];    // (mouthRightX, mouthRightY, mouthLeftX, mouthLeftY)
+uniform float uFaceLuma[MAX_FACES];    // Per-face median OkLab lightness L (0..1)
+uniform float uGlobalSkinLuma;         // Overall skin/subject median OkLab lightness L (0..1)
+
+vec3 srgbToLinear(vec3 c) {
+  vec3 cc = clamp(c, 0.0, 1.0);
+  vec3 lo = cc / 12.92;
+  vec3 hi = pow((cc + 0.055) / 1.055, vec3(2.4));
+  return mix(lo, hi, step(vec3(0.04045), cc));
+}
+
+vec3 linearToSrgb(vec3 c) {
+  vec3 cc = max(c, vec3(0.0));
+  vec3 lo = cc * 12.92;
+  vec3 hi = 1.055 * pow(cc, vec3(1.0 / 2.4)) - 0.055;
+  return clamp(mix(lo, hi, step(vec3(0.0031308), cc)), 0.0, 1.0);
+}
+
+vec3 linearToOklab(vec3 c) {
+  float l = 0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b;
+  float m = 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b;
+  float s = 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b;
+
+  float l_ = pow(max(l, 0.0), 1.0 / 3.0);
+  float m_ = pow(max(m, 0.0), 1.0 / 3.0);
+  float s_ = pow(max(s, 0.0), 1.0 / 3.0);
+
+  return vec3(
+    0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
+    1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
+    0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_
+  );
+}
+
+vec3 oklabToLinearRaw(vec3 lab) {
+  float l_ = lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z;
+  float m_ = lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z;
+  float s_ = lab.x - 0.0894841775 * lab.y - 1.2914855480 * lab.z;
+
+  float l = l_ * l_ * l_;
+  float m = m_ * m_ * m_;
+  float s = s_ * s_ * s_;
+
+  return vec3(
+    +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+  );
+}
+
+// Smoothly maps OkLab (L, a, b) into non-negative linear RGB gamut by reducing chroma only when a channel goes negative.
+vec3 oklabToLinearGamutSafe(vec3 lab) {
+  vec3 lin = oklabToLinearRaw(lab);
+  float minC = min(lin.r, min(lin.g, lin.b));
+  if (minC < 0.0) {
+    float gray = lab.x * lab.x * lab.x;
+    float s = clamp(gray / max(gray - minC, 1.0e-5), 0.0, 1.0);
+    vec3 safeLab = vec3(lab.x, lab.yz * s);
+    lin = oklabToLinearRaw(safeLab);
+    float minC2 = min(lin.r, min(lin.g, lin.b));
+    if (minC2 < 0.0) {
+      float s2 = clamp(gray / max(gray - minC2, 1.0e-5), 0.0, 1.0);
+      lin = oklabToLinearRaw(vec3(lab.x, safeLab.yz * s2));
+    }
+  }
+  return max(lin, vec3(0.0));
+}
+
+// Channel-ratio-preserving soft-knee: scales R, G, B uniformly so the Red channel never clips alone.
+vec3 softKneePreserveRatio(vec3 rgb, float knee, float ceiling) {
+  float peak = max(rgb.r, max(rgb.g, rgb.b));
+  if (peak <= knee) return rgb;
+  float span = max(1.0e-4, ceiling - knee);
+  float excess = (peak - knee) / span;
+  float compressedPeak = knee + span * (excess / (1.0 + excess));
+  return rgb * (compressedPeak / max(peak, 1.0e-5));
+}
 
 void main() {
   vec3 src = texture(uSourceTex, vUv).rgb;
   if (uFlashEnabled < 0.5 || uFlashIntensity <= 0.001) {
-    fragColor = vec4(src, 1.0);
+    // Alpha channel carries normalized applied flash gain (0 when flash is off)
+    fragColor = vec4(src, 0.0);
     return;
   }
 
@@ -165,11 +242,11 @@ void main() {
   float skinMask = mask.g;
   float luma = mask.a;
 
-  // Flash color temperature tint (cool xenon vs warm bounce)
+  // Subtle flash tint for catchlights / specular glints
   vec3 flashTint = vec3(
-    1.0 + uFlashWarmth * 0.09,
+    1.0 + uFlashWarmth * 0.08,
     1.0 + uFlashWarmth * 0.02,
-    1.0 - uFlashWarmth * 0.11
+    1.0 - uFlashWarmth * 0.09
   );
 
   vec3 relit;
@@ -179,7 +256,7 @@ void main() {
     float neuralMask = mix(1.0, subjectMask, uAmbientRetention * 0.85);
     relit = mix(src, neural, neuralMask);
   } else {
-    // Local GPU Physics + Analytical 3D Face-Normal Flash Relighting (resolution-independent)
+    // Local GPU Physics + Analytical 3D Face-Normal Exposure-Adaptive OkLab Flash Relighting
     vec2 p = vec2(vUv.x * uAspect, vUv.y);
     vec3 baseLightDir = normalize(uFlashLightDir);
 
@@ -199,9 +276,11 @@ void main() {
     float lU = 0.6 * texture(uMaskTex, vUv + vec2(0.0, step1.y)).a + 0.4 * texture(uMaskTex, vUv + vec2(0.0, step2.y)).a;
     vec3 gradNormal = normalize(vec3((lL - lR) * 2.6, (lD - lU) * 2.6, 0.72));
 
-    // 3. Analytical 3D face normal reconstruction aligned to detected face boxes & 5 landmarks
+    // 3. Analytical 3D face normal reconstruction & per-face exposure lookup
     vec3 faceNormalAccum = vec3(0.0);
     float faceWeightAccum = 0.0;
+    float faceLumaAccum = 0.0;
+    float faceLumaWeight = 0.0;
     float catchlightSum = 0.0;
 
     for (int i = 0; i < MAX_FACES; i++) {
@@ -236,6 +315,12 @@ void main() {
       float ny = ly / ry;
       float rEllip = length(vec2(nx, ny));
       float wFace = 1.0 - smoothstep(0.70, 1.38, rEllip);
+      float wFaceWide = 1.0 - smoothstep(0.95, 2.05, rEllip);
+
+      if (wFaceWide > 0.001) {
+        faceLumaAccum += uFaceLuma[i] * wFaceWide;
+        faceLumaWeight += wFaceWide;
+      }
 
       if (wFace > 0.001) {
         // Tapered 3D head ellipsoid normal (forehead wider, chin softly tapered)
@@ -324,38 +409,78 @@ void main() {
     // 4. Physically motivated Lambertian wrap + soft Blinn-Phong specular from controllable 3D flash direction
     vec3 lightDir = normalize(baseLightDir + vec3(-d.x * 0.16, -d.y * 0.14, 0.0));
     float rawNdotL = dot(surfNormal, lightDir);
-    // Soft wrap diffuse prevents harsh CG terminators while sculpting cheeks/nose/jaw cleanly
     float wrapDiffuse = clamp((rawNdotL + 0.34) / 1.34, 0.0, 1.0);
     float ndotl = clamp(rawNdotL, 0.0, 1.0);
     float diffuseTerm = mix(ndotl, wrapDiffuse, 0.65);
 
     vec3 halfVec = normalize(lightDir + vec3(0.0, 0.0, 1.0));
-    float specHighlight = pow(clamp(dot(surfNormal, halfVec), 0.0, 1.0), 18.0) * 0.14 * uContourDepth * (0.35 + 0.65 * skinMask);
+    float specHighlight = pow(clamp(dot(surfNormal, halfVec), 0.0, 1.0), 18.0) * 0.10 * uContourDepth * (0.35 + 0.65 * skinMask);
 
-    // Stronger directional contour response inside detected 3D faces, smooth fallback outside
-    float contourLow = mix(0.62, 0.48, hasFaceHere);
-    float contourSpan = mix(0.56, 0.72, hasFaceHere);
+    float contourLow = mix(0.64, 0.54, hasFaceHere);
+    float contourSpan = mix(0.48, 0.62, hasFaceHere);
     float contourFactor = mix(1.0, contourLow + contourSpan * diffuseTerm, uContourDepth);
 
     // 5. Subject vs background separation (preserves dim ambient nightlife mood)
-    float bgLift = (1.0 - uAmbientRetention) * 0.35 * invSquare;
-    float flashWeight = clamp(subjectMask * (0.42 + 0.58 * invSquare) + (1.0 - subjectMask) * bgLift, 0.0, 1.0);
+    float bgLift = (1.0 - uAmbientRetention) * 0.32 * invSquare;
+    float flashWeight = clamp(subjectMask * (0.45 + 0.55 * invSquare) + (1.0 - subjectMask) * bgLift, 0.0, 1.0);
 
-    // 6. Adaptive exposure gain: rescues dim faces strongly without blowing out already-bright pixels
-    float shadowNeed = 1.0 - smoothstep(0.12, 0.85, luma);
-    float evBoost = (0.48 + 0.78 * shadowNeed) * contourFactor * (0.85 + 0.22 * skinMask);
-    float gain = exp2(evBoost * flashWeight);
+    // 6. Exposure-Adaptive Per-Face OkLab Pure-Luminance Flash Lift (chroma held, headroom-scaled)
+    float localRefOkL = faceLumaWeight > 0.001
+      ? mix(uGlobalSkinLuma, faceLumaAccum / faceLumaWeight, clamp(faceLumaWeight, 0.0, 1.0))
+      : uGlobalSkinLuma;
+    // Target natural skin lightness (~0.58-0.61 perceptual sRGB luma -> ~0.675 OkLab L)
+    float targetOkL = 0.675;
+    float headroom = clamp(targetOkL - localRefOkL, 0.0, 0.55);
 
-    // Soft additive frontal bounce + directional specular + multiplicative illumination
-    vec3 lit = src * mix(vec3(1.0), flashTint * gain, flashWeight);
-    lit += flashTint * ((0.045 * shadowNeed + specHighlight) * flashWeight * contourFactor * (0.65 + 0.35 * skinMask));
+    vec3 srcLin = srgbToLinear(src);
+    vec3 srcOk = linearToOklab(srcLin);
+    float srcL = srcOk.x;
+    vec2 srcAB = srcOk.yz;
+
+    // Scale multiplicative OkLab L lift strictly by remaining per-face headroom
+    float desiredRefL = localRefOkL + headroom * 1.08;
+    float liftRatio = clamp(desiredRefL / max(localRefOkL, 0.16), 1.0, 2.70);
+    // Damp lift on pixels that are already bright so highlights keep smooth gradation
+    float pxHeadroom = 1.0 - smoothstep(0.64, 0.88, srcL);
+
+    float baseLiftL = srcL * (liftRatio - 1.0) * contourFactor * (0.42 + 0.58 * pxHeadroom);
+    float fillFloor = headroom * 0.15 * (1.0 - smoothstep(0.06, 0.52, srcL)) * contourFactor * (0.55 + 0.45 * skinMask);
+    // Zero-centered subtle 3D contour modeling for already well-lit faces (adds depth without blowing highlights)
+    float wellLitWeight = 1.0 - smoothstep(0.06, 0.22, headroom);
+    float studioContour = (diffuseTerm - 0.62) * uContourDepth * mix(0.05, 0.12, hasFaceHere) * wellLitWeight;
+    float specLift = specHighlight * (0.20 + 0.80 * pxHeadroom) * 0.45;
+
+    float deltaL = (baseLiftL + fillFloor + specLift + studioContour) * flashWeight;
+    float liftedL = clamp(srcL + deltaL, 0.0, 0.94);
 
     // Preserve moody background depth when ambientRetention is high
-    float bgDarken = (1.0 - subjectMask) * uAmbientRetention * 0.16;
-    lit *= (1.0 - bgDarken);
+    float bgDarken = (1.0 - subjectMask) * uAmbientRetention * 0.14;
+    liftedL *= (1.0 - bgDarken);
 
-    // Gentle soft-shoulder compression inside relight pass so highlights stay clean
-    lit = lit / (1.0 + 0.22 * max(lit - 0.78, vec3(0.0)));
+    // Hold chroma (a, b) constant during luminance lift so dim faces never turn orange
+    vec2 litAB = srcAB * (1.0 - bgDarken * 0.60);
+    // Optional gentle color temperature bias only when warmth slider is non-zero
+    vec2 warmthShift = vec2(uFlashWarmth * 0.008, uFlashWarmth * 0.022)
+      * flashWeight
+      * smoothstep(0.05, 0.32, liftedL)
+      * (1.0 - smoothstep(0.76, 0.94, liftedL));
+    litAB += warmthShift;
+
+    // Cap skin OkLab chroma in Pass 2 so flash lift never inflates chroma above source
+    float srcChroma = length(srcAB);
+    float litChroma = length(litAB);
+    float pass2ChromaLimit = max(srcChroma * (1.03 + max(0.0, uFlashWarmth) * 0.25), 0.015);
+    if (skinMask > 0.004 && litChroma > pass2ChromaLimit) {
+      vec2 cappedAB = litAB * (pass2ChromaLimit / max(litChroma, 1.0e-5));
+      litAB = mix(litAB, cappedAB, skinMask);
+    }
+
+    vec3 lit = linearToSrgb(oklabToLinearGamutSafe(vec3(liftedL, litAB)));
+
+    // Channel-ratio-preserving soft-knee before 1.0 so Red never clips alone
+    float knee = mix(0.84, 0.77, skinMask);
+    float ceiling = mix(0.97, 0.92, skinMask);
+    lit = softKneePreserveRatio(lit, knee, ceiling);
 
     // 7. Edge harmonization along foreground silhouette to prevent cutout halos
     float edgeBand = 4.0 * subjectMask * (1.0 - subjectMask);
@@ -372,11 +497,16 @@ void main() {
   }
 
   vec3 blended = mix(src, relit, uFlashIntensity);
-  fragColor = vec4(clamp(blended, 0.0, 1.0), 1.0);
+  // Encode actual applied per-pixel flash luminance gain in alpha for Pass 3 gain-scaled skin denoising
+  float srcY = dot(src, vec3(0.2126, 0.7152, 0.0722));
+  float outY = dot(blended, vec3(0.2126, 0.7152, 0.0722));
+  float appliedRatio = outY / max(srcY, 0.05);
+  float gainNorm = clamp((appliedRatio - 1.06) / 1.65, 0.0, 1.0);
+  fragColor = vec4(clamp(blended, 0.0, 1.0), gainNorm);
 }
 `
 
-// Pass 3: Frequency-Separated Skin Smoothing, Landmark Under-Eye Lift, Clean Skin & Pro Adjustments
+// Pass 3: Frequency-Separated Skin Smoothing, Gain-Scaled Night Denoise, Landmark Under-Eye Lift, Clean Skin & Pro Adjustments
 const PASS3_TONE_FRAGMENT = `#version 300 es
 precision highp float;
 
@@ -387,8 +517,10 @@ out vec4 fragColor;
 
 uniform sampler2D uRelightTex;
 uniform sampler2D uMaskTex;
+uniform sampler2D uSourceTex;
 uniform vec2 uTexelSize;
 uniform float uAspect;
+uniform float uFlashActive;       // 0..1 (flash intensity when enabled, else 0)
 
 // Clean Skin Controls
 uniform float uDeYellow;          // 0..1
@@ -421,6 +553,78 @@ uniform float uSharpness;         // 0..1
 
 float getLuma(vec3 c) {
   return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+vec3 srgbToLinear(vec3 c) {
+  vec3 cc = clamp(c, 0.0, 1.0);
+  vec3 lo = cc / 12.92;
+  vec3 hi = pow((cc + 0.055) / 1.055, vec3(2.4));
+  return mix(lo, hi, step(vec3(0.04045), cc));
+}
+
+vec3 linearToSrgb(vec3 c) {
+  vec3 cc = max(c, vec3(0.0));
+  vec3 lo = cc * 12.92;
+  vec3 hi = 1.055 * pow(cc, vec3(1.0 / 2.4)) - 0.055;
+  return clamp(mix(lo, hi, step(vec3(0.0031308), cc)), 0.0, 1.0);
+}
+
+vec3 linearToOklab(vec3 c) {
+  float l = 0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b;
+  float m = 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b;
+  float s = 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b;
+
+  float l_ = pow(max(l, 0.0), 1.0 / 3.0);
+  float m_ = pow(max(m, 0.0), 1.0 / 3.0);
+  float s_ = pow(max(s, 0.0), 1.0 / 3.0);
+
+  return vec3(
+    0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
+    1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
+    0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_
+  );
+}
+
+vec3 oklabToLinearRaw(vec3 lab) {
+  float l_ = lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z;
+  float m_ = lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z;
+  float s_ = lab.x - 0.0894841775 * lab.y - 1.2914855480 * lab.z;
+
+  float l = l_ * l_ * l_;
+  float m = m_ * m_ * m_;
+  float s = s_ * s_ * s_;
+
+  return vec3(
+    +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+  );
+}
+
+vec3 oklabToLinearGamutSafe(vec3 lab) {
+  vec3 lin = oklabToLinearRaw(lab);
+  float minC = min(lin.r, min(lin.g, lin.b));
+  if (minC < 0.0) {
+    float gray = lab.x * lab.x * lab.x;
+    float s = clamp(gray / max(gray - minC, 1.0e-5), 0.0, 1.0);
+    vec3 safeLab = vec3(lab.x, lab.yz * s);
+    lin = oklabToLinearRaw(safeLab);
+    float minC2 = min(lin.r, min(lin.g, lin.b));
+    if (minC2 < 0.0) {
+      float s2 = clamp(gray / max(gray - minC2, 1.0e-5), 0.0, 1.0);
+      lin = oklabToLinearRaw(vec3(lab.x, safeLab.yz * s2));
+    }
+  }
+  return max(lin, vec3(0.0));
+}
+
+vec3 softKneePreserveRatio(vec3 rgb, float knee, float ceiling) {
+  float peak = max(rgb.r, max(rgb.g, rgb.b));
+  if (peak <= knee) return rgb;
+  float span = max(1.0e-4, ceiling - knee);
+  float excess = (peak - knee) / span;
+  float compressedPeak = knee + span * (excess / (1.0 + excess));
+  return rgb * (compressedPeak / max(peak, 1.0e-5));
 }
 
 vec3 applyDeYellowFn(vec3 rgb, float skinProb, float amount, float tone) {
@@ -457,25 +661,30 @@ vec3 applyDeYellowFn(vec3 rgb, float skinProb, float amount, float tone) {
 vec3 applyRollOffFn(vec3 rgb, float skinProb, float specMask, float amount) {
   if (amount <= 0.001) return rgb;
   float luma = getLuma(rgb);
+  float peak = max(rgb.r, max(rgb.g, rgb.b));
+  // Channel-ratio-preserving driver: protect peak channel (Red on skin) as well as luminance
+  float driver = mix(luma, max(luma, peak), skinProb);
   float weight = 0.35 + 0.65 * max(skinProb, specMask);
   float eff = amount * weight;
   float knee = mix(0.84, 0.58, eff);
-  if (luma <= knee) return rgb;
+  if (driver <= knee) return rgb;
 
   float headroom = max(1e-4, 1.0 - knee);
-  float excess = (luma - knee) / headroom;
+  float excess = (driver - knee) / headroom;
   float k = 1.0 + eff * 1.65;
   float compressed = knee + headroom * (tanh(excess * k) / k);
-  vec3 outC = rgb * (compressed / max(1e-4, luma));
+  vec3 outC = rgb * (compressed / max(1e-4, driver));
 
-  float specW = smoothstep(knee, 0.98, luma) * eff * skinProb;
+  float specW = smoothstep(knee, 0.98, driver) * eff * skinProb;
   float outL = getLuma(outC);
   outC = mix(outC, vec3(outL * 1.015, outL * 0.995, outL * 0.99), specW * 0.14);
   return clamp(outC, 0.0, 1.0);
 }
 
 void main() {
-  vec3 c = texture(uRelightTex, vUv).rgb;
+  vec4 relightSample = texture(uRelightTex, vUv);
+  vec3 c = relightSample.rgb;
+  float flashGainNorm = relightSample.a * step(0.001, uFlashActive);
   vec4 mask = texture(uMaskTex, vUv);
   // mask.g is authoritative from Pass 1 (fitted per-face skin mask or 0 when uSkinFromMask == 1).
   float skinProb = mask.g;
@@ -487,7 +696,7 @@ void main() {
   float underEyeMask = 0.0;
   float activeFaceIod = 0.0;
 
-  if (uFaceCount > 0 && (uSkinSmoothing > 0.001 || uUnderEyeLift > 0.001)) {
+  if (uFaceCount > 0 && (uSkinSmoothing > 0.001 || uUnderEyeLift > 0.001 || uFlashActive > 0.001)) {
     vec2 p = vec2(vUv.x * safeAspect, vUv.y);
     for (int i = 0; i < MAX_FACES; i++) {
       if (i >= uFaceCount) break;
@@ -554,49 +763,62 @@ void main() {
     }
   }
 
-  // 0a. Resolution-independent Frequency-Separated Skin Smoothing (strictly gated by Pass 1 mask.g)
-  if (uSkinSmoothing > 0.001 && skinProb > 0.004 && featureProtect > 0.004) {
-    // Smoothing radius as a fraction of image height / face inter-ocular distance (Preview == 48 MP Export)
-    float rLow = activeFaceIod > 0.0 ? clamp(activeFaceIod * 0.13, 0.0045, 0.020) : 0.0085;
-    float rMid = rLow * 0.54;
-    float rFine = rLow * 0.24;
-    float sigmaR = 0.085 + 0.055 * uSkinSmoothing;
+  // 0a. Resolution-independent Frequency-Separated Skin Smoothing + Gain-Scaled Night Denoising (strictly gated by mask.g)
+  // Soft-saturated skin gate ensures noisy night cheek pixels (mask.g ~0.50-0.80) receive full gain-scaled denoising
+  // and full sharpening suppression, while non-skin (<0.15) and landmark features (eyes/brows/lips) stay untouched.
+  float skinMaskStrong = smoothstep(0.15, 0.48, skinProb);
+  float denoiseStrength = clamp(flashGainNorm * 1.15, 0.0, 1.0);
+  float effectiveSmooth = max(uSkinSmoothing, denoiseStrength * 0.96);
+
+  if (effectiveSmooth > 0.001 && skinProb > 0.004 && featureProtect > 0.004) {
+    // All radii are fractions of image height / face inter-ocular distance (Preview == Full-Res Export)
+    float rLow = activeFaceIod > 0.0 ? clamp(activeFaceIod * 0.11, 0.0045, 0.018) : 0.0080;
+    float rMid = rLow * 0.40;
+    float rNear = activeFaceIod > 0.0 ? clamp(activeFaceIod * 0.015, 0.0012, 0.0026) : 0.0018;
+    float rFine = rLow * 0.22;
+    float sigmaR = 0.085 + 0.055 * uSkinSmoothing + 0.175 * denoiseStrength;
     float invTwoSigmaR2 = 1.0 / (2.0 * sigmaR * sigmaR);
 
-    vec3 accum = c;
-    float wSum = 1.0;
+    float wCenter = mix(1.0, 0.08, denoiseStrength);
+    vec3 accum = c * wCenter;
+    float wSum = wCenter;
 
-    // 12-tap two-ring bilateral low-pass filter (edge- & skin-mask-preserving)
-    vec2 taps[12];
-    taps[0]  = vec2( 0.707,  0.707) * rMid;
-    taps[1]  = vec2(-0.707,  0.707) * rMid;
-    taps[2]  = vec2( 0.707, -0.707) * rMid;
-    taps[3]  = vec2(-0.707, -0.707) * rMid;
-    taps[4]  = vec2( 1.000,  0.000) * rLow;
-    taps[5]  = vec2(-1.000,  0.000) * rLow;
-    taps[6]  = vec2( 0.000,  1.000) * rLow;
-    taps[7]  = vec2( 0.000, -1.000) * rLow;
-    taps[8]  = vec2( 0.707,  0.707) * rLow;
-    taps[9]  = vec2(-0.707,  0.707) * rLow;
-    taps[10] = vec2( 0.707, -0.707) * rLow;
-    taps[11] = vec2(-0.707, -0.707) * rLow;
+    // 16-tap three-ring bilateral low-pass filter (inner ring crushes amplified night grain; outer rings smooth blotches)
+    vec2 taps[16];
+    taps[0]  = vec2( 1.000,  0.000) * rNear;
+    taps[1]  = vec2(-1.000,  0.000) * rNear;
+    taps[2]  = vec2( 0.000,  1.000) * rNear;
+    taps[3]  = vec2( 0.000, -1.000) * rNear;
+    taps[4]  = vec2( 0.707,  0.707) * rMid;
+    taps[5]  = vec2(-0.707,  0.707) * rMid;
+    taps[6]  = vec2( 0.707, -0.707) * rMid;
+    taps[7]  = vec2(-0.707, -0.707) * rMid;
+    taps[8]  = vec2( 1.000,  0.000) * rLow;
+    taps[9]  = vec2(-1.000,  0.000) * rLow;
+    taps[10] = vec2( 0.000,  1.000) * rLow;
+    taps[11] = vec2( 0.000, -1.000) * rLow;
+    taps[12] = vec2( 0.707,  0.707) * rLow;
+    taps[13] = vec2(-0.707,  0.707) * rLow;
+    taps[14] = vec2( 0.707, -0.707) * rLow;
+    taps[15] = vec2(-0.707, -0.707) * rLow;
 
-    for (int t = 0; t < 12; t++) {
+    for (int t = 0; t < 16; t++) {
       vec2 uvOff = vec2(taps[t].x / safeAspect, taps[t].y);
       vec2 sampleUv = clamp(vUv + uvOff, vec2(0.0), vec2(1.0));
       vec3 sCol = texture(uRelightTex, sampleUv).rgb;
       float sSkin = texture(uMaskTex, sampleUv).g;
       vec3 diff = sCol - c;
       float rangeW = exp(-dot(diff, diff) * invTwoSigmaR2);
-      float spatialW = t < 4 ? 0.85 : 0.55;
-      float maskW = 0.10 + 0.90 * sSkin;
+      float spatialW = t < 4 ? (0.50 + 0.75 * denoiseStrength) : (t < 8 ? 0.85 : 0.52);
+      float sSkinGate = mix(sSkin, smoothstep(0.12, 0.48, sSkin), denoiseStrength);
+      float maskW = 0.08 + 0.92 * sSkinGate;
       float w = spatialW * rangeW * maskW;
       accum += sCol * w;
       wSum += w;
     }
     vec3 bilatLow = accum / max(wSum, 1.0e-4);
 
-    // Extract high-frequency micro-texture (natural skin pores) at fine resolution-independent scale
+    // Extract fine micro-texture (natural skin pores) at resolution-independent scale
     vec2 fineX = vec2(rFine / safeAspect, 0.0);
     vec2 fineY = vec2(0.0, rFine);
     vec3 microAvg = (
@@ -607,10 +829,21 @@ void main() {
     ) * 0.25;
     vec3 highFreq = clamp(c - microAvg, vec3(-0.075), vec3(0.075));
 
-    // Recombine smoothed low-frequency skin tone with preserved micro-texture
-    vec3 freqSeparated = clamp(bilatLow + highFreq * 0.54, 0.0, 1.0);
-    float smoothAlpha = clamp(uSkinSmoothing * skinProb * featureProtect * 0.88, 0.0, 1.0);
+    // When heavy flash lift amplified night sensor noise, suppress pore re-injection so grain doesn't return
+    float porePreserve = mix(0.54, 0.0, smoothstep(0.08, 0.55, denoiseStrength));
+    vec3 freqSeparated = clamp(bilatLow + highFreq * porePreserve, 0.0, 1.0);
+    float smoothAlpha = clamp(max(uSkinSmoothing * 0.88 * skinProb, denoiseStrength * 0.96 * skinMaskStrong) * featureProtect, 0.0, 0.96);
     c = mix(c, freqSeparated, smoothAlpha);
+
+    // Extra chroma-noise suppression on heavily lifted night skin (removes color speckle while keeping luma relief)
+    if (denoiseStrength > 0.08) {
+      float cY = getLuma(c);
+      float bY = getLuma(bilatLow);
+      vec3 cChroma = c - vec3(cY);
+      vec3 bChroma = bilatLow - vec3(bY);
+      float chromaSmoothW = clamp(denoiseStrength * 0.92 * skinMaskStrong * featureProtect, 0.0, 0.94);
+      c = clamp(vec3(cY) + mix(cChroma, bChroma, chromaSmoothW), 0.0, 1.0);
+    }
   }
 
   // 0b. Landmark-Guided Under-Eye Lift (lifts & de-darkens tear trough while preserving micro-texture)
@@ -665,7 +898,7 @@ void main() {
     c = clamp((c - 0.5) * k + 0.5, 0.0, 1.0);
   }
 
-  // 6. Clarity (midtone local contrast) & Sharpness (resolution-independent luminance unsharp mask)
+  // 6. Clarity (midtone local contrast) & Sharpness (masked off flash-lit skin while keeping eyes/brows/hair crisp)
   if (abs(uClarity) > 0.001 || uSharpness > 0.001) {
     vec2 t1 = vec2(0.0012 / safeAspect, 0.0012);
     vec3 blurSmall = (
@@ -674,11 +907,13 @@ void main() {
       texture(uRelightTex, vUv + vec2(0.0, t1.y)).rgb +
       texture(uRelightTex, vUv - vec2(0.0, t1.y)).rgb
     ) * 0.25;
-    vec3 origSample = texture(uRelightTex, vUv).rgb;
+    vec3 origSample = relightSample.rgb;
 
     if (uSharpness > 0.001) {
       float sharpDelta = getLuma(origSample - blurSmall);
-      c = clamp(c + sharpDelta * uSharpness * 1.15, 0.0, 1.0);
+      // Suppress sharpening on flash-lit skin cheeks (featureProtect keeps eyes, lashes, brows & lips crisp!)
+      float skinSharpSuppress = skinMaskStrong * featureProtect * clamp(uFlashActive * 1.45 + flashGainNorm * 0.65, 0.0, 1.0);
+      c = clamp(c + sharpDelta * uSharpness * 1.15 * (1.0 - skinSharpSuppress), 0.0, 1.0);
     }
 
     if (abs(uClarity) > 0.001) {
@@ -692,8 +927,9 @@ void main() {
       float clLuma = getLuma(c);
       float midGate = smoothstep(0.08, 0.35, clLuma) * (1.0 - smoothstep(0.70, 0.96, clLuma));
       float detail = getLuma(origSample - blurWide);
-      // Reduce clarity slightly on skin to avoid exaggerating pores unless explicitly pushed
-      float skinSoft = 1.0 - 0.35 * skinProb;
+      float skinSoft = uClarity > 0.0
+        ? (1.0 - skinMaskStrong * featureProtect * clamp(0.35 + uFlashActive * 1.05 + flashGainNorm * 0.50, 0.0, 1.0))
+        : (1.0 - 0.35 * skinProb);
       c = clamp(c + detail * uClarity * 0.95 * midGate * skinSoft, 0.0, 1.0);
     }
   }
@@ -709,7 +945,26 @@ void main() {
     c = clamp(mix(vec3(l), c, satFactor), 0.0, 1.0);
   }
 
-  fragColor = vec4(c, 1.0);
+  // 8. Flash Skin Guard: cap OkLab skin chroma against source pixel & apply final channel-ratio-preserving soft-knee
+  if (uFlashActive > 0.001 && skinProb > 0.004) {
+    float flashGuard = skinMaskStrong * clamp(uFlashActive * 1.35, 0.0, 1.0);
+    vec3 srcOk = linearToOklab(srgbToLinear(texture(uSourceTex, vUv).rgb));
+    vec3 curOk = linearToOklab(srgbToLinear(c));
+    float srcChroma = length(srcOk.yz);
+    float curChroma = length(curOk.yz);
+    // Keep pre-LUT skin chroma <= 1.03x source (so even after Pass 4 LUT contrast/sat, final chroma stays <= 1.12x)
+    float chromaCap = max(srcChroma * (1.03 + max(0.0, uSaturation) * 0.65 + max(0.0, uVibrance) * 0.35), 0.018);
+    if (curChroma > chromaCap) {
+      vec3 capped = linearToSrgb(oklabToLinearGamutSafe(vec3(curOk.x, curOk.yz * (chromaCap / max(curChroma, 1.0e-5)))));
+      c = mix(c, capped, flashGuard);
+    }
+
+    // Channel-ratio-preserving soft-knee after contrast/tone so Pass 4 LUT never clips Red on well-lit faces
+    vec3 kneeSafe = softKneePreserveRatio(c, 0.77, 0.915);
+    c = mix(c, kneeSafe, flashGuard);
+  }
+
+  fragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }
 `
 
@@ -919,10 +1174,10 @@ function createTexture(gl: WebGL2RenderingContext, filter: number = gl.LINEAR): 
 }
 
 /**
- * 4-Pass WebGL2 FBO Photo Engine for BridgeClip's Meitu-style Photo Editor.
+ * 4-Pass WebGL2 FBO Photo Engine for BridgeClip's Photo & Flash Studio.
  * Runs at 60fps for interactive editing and renders at full native image resolution for exports.
  */
-export class MeituWebGLEngine {
+export class PhotoWebGLEngine {
   private readonly canvas: HTMLCanvasElement
   private readonly gl: WebGL2RenderingContext
   private readonly vao: WebGLVertexArrayObject
@@ -954,6 +1209,8 @@ export class MeituWebGLEngine {
   private readonly faceEyes = new Float32Array(MAX_SHADER_FACES * 4)
   private readonly faceNoseRoll = new Float32Array(MAX_SHADER_FACES * 4)
   private readonly faceMouth = new Float32Array(MAX_SHADER_FACES * 4)
+  private readonly faceLumas = new Float32Array(MAX_SHADER_FACES).fill(0.55)
+  private globalSkinLuma = 0.55
   private activeLutMeta = { size: 32, cols: 6, rows: 6 }
   private activeLutKey = ''
   private customLut: Lut3DData | null = null
@@ -1050,6 +1307,8 @@ export class MeituWebGLEngine {
     this.sourceHeight = height
     this.hasNeuralRelit = false
     this.faceCount = 0
+    this.faceLumas.fill(0.55)
+    this.globalSkinLuma = 0.55
 
     gl.bindTexture(gl.TEXTURE_2D, this.sourceTex)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
@@ -1142,14 +1401,33 @@ export class MeituWebGLEngine {
     }
   }
 
-  private uploadFaceUniforms(program: WebGLProgram): void {
+  /**
+   * Upload measured per-face and global skin OkLab lightness L (0..1) so Pass 2 flash
+   * gain scales strictly by each face's remaining exposure headroom.
+   */
+  setFaceLumas(faceOkLumas: readonly number[], globalSkinOkLuma: number): void {
+    const safeGlobal = clamp(globalSkinOkLuma, 0.04, 0.95)
+    this.globalSkinLuma = safeGlobal
+    this.faceLumas.fill(safeGlobal)
+    for (let i = 0; i < Math.min(faceOkLumas.length, MAX_SHADER_FACES); i++) {
+      this.faceLumas[i] = clamp(faceOkLumas[i], 0.04, 0.95)
+    }
+  }
+
+  private uploadFaceUniforms(program: WebGLProgram, includeLumas = false): void {
     const { gl } = this
     gl.uniform1i(gl.getUniformLocation(program, 'uFaceCount'), this.faceCount)
+    if (includeLumas) {
+      gl.uniform1f(gl.getUniformLocation(program, 'uGlobalSkinLuma'), this.globalSkinLuma)
+    }
     if (this.faceCount > 0) {
       gl.uniform4fv(gl.getUniformLocation(program, 'uFaceBox[0]'), this.faceBoxes)
       gl.uniform4fv(gl.getUniformLocation(program, 'uFaceEyes[0]'), this.faceEyes)
       gl.uniform4fv(gl.getUniformLocation(program, 'uFaceNoseRoll[0]'), this.faceNoseRoll)
       gl.uniform4fv(gl.getUniformLocation(program, 'uFaceMouth[0]'), this.faceMouth)
+      if (includeLumas) {
+        gl.uniform1fv(gl.getUniformLocation(program, 'uFaceLuma[0]'), this.faceLumas)
+      }
     }
   }
 
@@ -1270,7 +1548,7 @@ export class MeituWebGLEngine {
     const lLen = Math.hypot(lx, ly, lz) || 1
     gl.uniform3f(gl.getUniformLocation(this.pass2Prog, 'uFlashLightDir'), lx / lLen, ly / lLen, lz / lLen)
     gl.uniform1f(gl.getUniformLocation(this.pass2Prog, 'uCatchlights'), clamp(state.flash.catchlights, 0, 100) / 100)
-    this.uploadFaceUniforms(this.pass2Prog)
+    this.uploadFaceUniforms(this.pass2Prog, true)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
 
     // ─── PASS 3: Clean Skin & Pro Tone Engine ───────────────────────────────
@@ -1278,8 +1556,11 @@ export class MeituWebGLEngine {
     gl.useProgram(this.pass3Prog)
     this.bindSampler(this.pass3Prog, 'uRelightTex', 0, this.relightTarget!.tex)
     this.bindSampler(this.pass3Prog, 'uMaskTex', 1, this.maskTarget!.tex)
+    this.bindSampler(this.pass3Prog, 'uSourceTex', 2, this.sourceTex)
     gl.uniform2f(gl.getUniformLocation(this.pass3Prog, 'uTexelSize'), 1 / width, 1 / height)
     gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uAspect'), aspect)
+    const flashActive = state.flash.enabled ? clamp(state.flash.intensity, 0, 100) / 100 : 0.0
+    gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uFlashActive'), flashActive)
     gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uDeYellow'), clamp(state.skin.deYellow, 0, 100) / 100)
     gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uPorcelainTone'), clamp(state.skin.porcelainTone, -50, 50) / 50)
     gl.uniform1f(gl.getUniformLocation(this.pass3Prog, 'uHighlightRollOff'), clamp(state.skin.highlightRollOff, 0, 100) / 100)
@@ -1472,3 +1753,5 @@ export class MeituWebGLEngine {
     gl.uniform1i(gl.getUniformLocation(program, name), unit)
   }
 }
+
+export { PhotoWebGLEngine as MeituWebGLEngine }

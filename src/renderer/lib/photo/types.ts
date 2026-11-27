@@ -6,7 +6,7 @@ export type RelightModelKind = 'cft' | 'ic-light' | 'custom'
 
 export interface FlashSettings {
   enabled: boolean
-  /** Overall original-vs-relit blend (0–100). Meitu sweet spot defaults to 70. */
+  /** Overall original-vs-relit blend (0–100). Defaults to 70 for balanced natural depth. */
   intensity: number
   /** 3D-inspired directional facial contour relief (0–100). */
   contourDepth: number
@@ -35,7 +35,7 @@ export interface FlashSettings {
 export interface CleanSkinSettings {
   /** Anti-yellowing / de-yellowing strength in skin midtones (0–100). */
   deYellow: number
-  /** Undertone balance: negative = warm rosy (Canon), positive = cool porcelain (冷白) (-50 to +50). */
+  /** Undertone balance: negative = warm rosy glow, positive = cool porcelain (-50 to +50). */
   porcelainTone: number
   /** Soft-knee HDR highlight roll-off / specular oil control on skin (0–100). */
   highlightRollOff: number

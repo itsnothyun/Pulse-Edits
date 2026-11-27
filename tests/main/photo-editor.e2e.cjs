@@ -28,7 +28,7 @@ test('Photo Editor renders WebGL2 4-pass Flash filters, presets, compare, and fu
 
   // Navigate to Photo Editor via sidebar
   await page.getByRole('button', { name: 'Photo', exact: true }).click()
-  await page.getByRole('heading', { name: /Meitu-Style Photo & Flash Studio/i }).waitFor({ state: 'visible' })
+  await page.getByRole('heading', { name: /Photo & Flash Studio/i }).waitFor({ state: 'visible' })
 
   // Load built-in procedural Night Portrait sample into WebGL2 engine
   await page.getByRole('button', { name: /Try Sample Night Portrait/i }).click()
@@ -94,7 +94,7 @@ test('Photo Editor renders WebGL2 4-pass Flash filters, presets, compare, and fu
     `AI Flash should illuminate subject face: before=${originalStats.faceR.toFixed(1)}, after=${aiFlashStats.faceR.toFixed(1)}`
   )
 
-  // Switch to Cool White Flash (闪光冷白) & verify cooler blue lift vs original
+  // Switch to Cool White Flash & verify cooler blue lift vs original
   await page.getByRole('button', { name: /Cool White Flash/i }).click()
   await page.waitForTimeout(150)
   const coolStats = await sampleCanvasPixelStats()
@@ -103,10 +103,10 @@ test('Photo Editor renders WebGL2 4-pass Flash filters, presets, compare, and fu
     `Cool White Flash should lift cool porcelain clarity: before=${originalStats.faceB.toFixed(1)}, after=${coolStats.faceB.toFixed(1)}`
   )
 
-  // Switch to Canon Flash & Ricoh Flash to confirm zero shader/runtime errors across presets
-  await page.getByRole('button', { name: /Canon Flash/i }).click()
+  // Switch to Rosy Direct Flash & Street Flash to confirm zero shader/runtime errors across presets
+  await page.getByRole('button', { name: /Rosy Direct Flash/i }).click()
   await page.waitForTimeout(100)
-  await page.getByRole('button', { name: /Ricoh Flash/i }).click()
+  await page.getByRole('button', { name: /Street Flash/i }).click()
   await page.waitForTimeout(100)
 
   // Switch to Flash tab, verify Flash Intensity, Catchlights, and interactive 3D Flash Direction Handle

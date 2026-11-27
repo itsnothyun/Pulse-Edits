@@ -756,7 +756,7 @@ export function PhotoInspector({
                         {keyMessage && <p className="text-2xs text-ink-muted">{keyMessage}</p>}
                       </div>
                       <p className="text-2xs leading-relaxed text-ink-subtle">
-                        Calls your HTTPS or local loopback worker via Electron main-process IPC with redirects disabled. MT Lab CFT weights are not publicly released yet; use IC-Light or a compatible HTTP worker, or rely on Local GPU.
+                        Calls your HTTPS or local loopback worker via Electron main-process IPC with redirects disabled. Use a compatible local HTTP relighting worker, or rely on Local GPU.
                       </p>
                     </>
                   ) : (
@@ -770,7 +770,7 @@ export function PhotoInspector({
           </>
         )}
 
-        {/* ─── TAB 3: CLEAN SKIN ENGINE (MEITU CLEAN LOOK) ──────────────── */}
+        {/* ─── TAB 3: CLEAN SKIN ENGINE ──────────────────────────────────── */}
         {tab === 'clean' && (
           <>
             <div className="flex items-center justify-between">
@@ -816,7 +816,7 @@ export function PhotoInspector({
                 onChange={(underEyeLift) => updateSkin({ underEyeLift })}
               />
               <PhotoSlider
-                label="Anti-Yellowing (去黄)"
+                label="Anti-Yellowing"
                 hint="Neutralizes muddy yellow-green indoor casts in skin midtones"
                 value={editState.skin.deYellow}
                 min={0}
@@ -829,7 +829,7 @@ export function PhotoInspector({
               />
               <PhotoSlider
                 label="Rosy ↔ Porcelain Tone"
-                hint="Negative = Canon rosy warmth · Positive = Cool White porcelain clarity"
+                hint="Negative = Warm rosy glow · Positive = Cool porcelain clarity"
                 value={editState.skin.porcelainTone}
                 min={-50}
                 max={50}
@@ -851,7 +851,7 @@ export function PhotoInspector({
                 onChange={(highlightRollOff) => updateSkin({ highlightRollOff })}
               />
               <PhotoSlider
-                label="Skin-Tone Protection (肤色保护)"
+                label="Skin-Tone Protection"
                 hint="Keeps skin inside a natural gamut under aggressive stylized 3D LUTs"
                 value={editState.skin.skinProtection}
                 min={0}

@@ -287,6 +287,49 @@ test('curated preset library covers all Flash and Editorial presets with valid d
   assert.equal(materialized.flash.focusRadius, 0.42)
   assert.equal(materialized.flash.intensity, 70)
   assert.equal(PHOTO_PRESETS.filter((p) => p.category !== 'looks').length, expectedIds.length)
+
+  // Verify third-party camera/app brand names are removed from user-facing preset labels while IDs stay backward-compatible
+  for (const preset of PHOTO_PRESETS) {
+    assert.doesNotMatch(`${preset.name} ${preset.subtitle} ${preset.description}`, /\b(meitu|canon|ricoh)\b/i, `brand name leaked in preset ${preset.id}`)
+  }
+  assert.equal(getPresetById('canon-flash').name, 'Rosy Direct Flash')
+  assert.equal(getPresetById('ricoh-flash').name, 'Street Flash')
+})
+
+test('measureFaceSkinLuminance separates dim night faces from bright studio faces in OkLab L', () => {
+  const { measureFaceSkinLuminance, rgbToOklabL } = loadPhotoModules()
+  assert.ok(rgbToOklabL(0, 0, 0) === 0)
+  assert.ok(Math.abs(rgbToOklabL(1, 1, 1) - 1) < 1e-4)
+
+  const w = 64
+  const h = 64
+  const photo = new Uint8Array(w * h * 4)
+  const mask = new Uint8Array(w * h * 4)
+
+  // Left face box (dim night skin) vs right face box (bright studio skin)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const p = (y * w + x) * 4
+      photo[p + 3] = 255
+      mask[p + 3] = 255
+      if (x >= 4 && x < 28 && y >= 12 && y < 44) {
+        photo[p] = 72; photo[p + 1] = 44; photo[p + 2] = 28
+        mask[p] = 255; mask[p + 1] = 240
+      } else if (x >= 36 && x < 60 && y >= 12 && y < 44) {
+        photo[p] = 220; photo[p + 1] = 178; photo[p + 2] = 148
+        mask[p] = 255; mask[p + 1] = 240
+      }
+    }
+  }
+
+  // Right face box slightly larger -> sorted index 0; left face -> index 1
+  const res = measureFaceSkinLuminance(photo, w, h, mask, w, h, [
+    { box: [4 / w, 12 / h, 24 / w, 32 / h] },
+    { box: [36 / w, 12 / h, 25 / w, 32 / h] }
+  ])
+  assert.equal(res.faceOkLumas.length, 2)
+  assert.ok(res.faceOkLumas[0] > 0.70, `bright face OkLab L expected > 0.70, got ${res.faceOkLumas[0]}`)
+  assert.ok(res.faceOkLumas[1] < 0.35, `dim face OkLab L expected < 0.35, got ${res.faceOkLumas[1]}`)
 })
 
 test('photo editor store supports non-destructive undo/redo, section resets, custom presets, and frame handoff', () => {
