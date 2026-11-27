@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, FolderOpen, ImageOff, ListPlus, Play, Send, Trash2, TrendingUp, TriangleAlert, Undo2 } from 'lucide-react'
+import { Aperture, Check, FolderOpen, ImageOff, ListPlus, Play, Send, Trash2, TrendingUp, TriangleAlert, Undo2 } from 'lucide-react'
 import { cn, formatTimecode, isMac, localFileUrl } from '../lib/utils'
 import { getApi } from '../lib/ipc'
 import { clipFilePath, loadThumbnail } from '../lib/thumbnails'
@@ -33,6 +33,7 @@ interface ClipCardProps {
   /** Opens the post dialog for this clip. */
   onPost?: () => void
   onAddToAutomation?: () => void
+  onEditStill?: (thumbnailUrl: string, title: string) => void
   onSetPosted?: (posted: boolean) => Promise<void>
   onDelete?: () => void
   actionsDisabled?: boolean
@@ -49,6 +50,7 @@ export function ClipCard({
   onAspect,
   onPost,
   onAddToAutomation,
+  onEditStill,
   onSetPosted,
   onDelete,
   actionsDisabled
@@ -211,6 +213,7 @@ export function ClipCard({
             <ActionMenu label={`Actions for “${title}”`} disabled={markingPosted || actionsDisabled} actions={[
               ...(onPost ? [{ label: 'Post or schedule', icon: <Send className="h-3.5 w-3.5" />, onSelect: onPost }] : []),
               ...(onAddToAutomation ? [{ label: 'Add to automation', icon: <ListPlus className="h-3.5 w-3.5" />, onSelect: onAddToAutomation }] : []),
+              ...(onEditStill && thumb ? [{ label: 'Edit still in Photo', icon: <Aperture className="h-3.5 w-3.5" />, onSelect: () => onEditStill(localFileUrl(thumb), `${title}.jpg`) }] : []),
               ...(onSetPosted && postingStatus && (postingStatus.state !== 'posted' || postingStatus.manuallyPosted) ? [postingStatus.manuallyPosted
                 ? { label: 'Undo manual posted mark', icon: <Undo2 className="h-3.5 w-3.5" />, onSelect: () => { void setPosted(false) } }
                 : { label: 'Mark as posted', icon: <Check className="h-3.5 w-3.5" />, onSelect: () => { void setPosted(true) } }] : []),
