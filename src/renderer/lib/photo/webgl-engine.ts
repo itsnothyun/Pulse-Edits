@@ -35,6 +35,9 @@ uniform sampler2D uUserMaskTex;
 uniform vec2 uFocusPoint;   // GL UV space (0..1, origin bottom-left)
 uniform float uFocusRadius;
 uniform float uAspect;      // width / height
+// 1 when uAutoSubjectTex holds the local face analysis (R = person matte,
+// G = skin fitted to the detected faces); 0 for the colour-only estimate.
+uniform float uFaceAware;
 
 vec3 rgbToHsv(vec3 c) {
   vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
@@ -69,10 +72,11 @@ float computeSkinProb(vec3 rgb) {
 void main() {
   vec3 src = texture(uSourceTex, vUv).rgb;
   float luma = dot(src, vec3(0.2126, 0.7152, 0.0722));
-  float skinMask = computeSkinProb(src);
+  vec4 autoTex = texture(uAutoSubjectTex, vUv);
+  float skinMask = mix(computeSkinProb(src), autoTex.g, uFaceAware);
 
   // Auto-analyzed subject mask from CPU multi-cue segmentation
-  float autoSubj = texture(uAutoSubjectTex, vUv).r;
+  float autoSubj = autoTex.r;
 
   // Interactive radial portrait falloff anchored at user/auto focus point
   vec2 delta = vUv - uFocusPoint;
@@ -82,7 +86,11 @@ void main() {
   float radialPrior = exp(-0.85 * radialDist * radialDist);
 
   // Blend analyzed subject silhouette with interactive focus point falloff
-  float subjectMask = clamp(mix(autoSubj, max(autoSubj * 0.78 + 0.22 * radialPrior, radialPrior * (0.55 + 0.45 * skinMask)), 0.45), 0.0, 1.0);
+  float heuristicMask = clamp(mix(autoSubj, max(autoSubj * 0.78 + 0.22 * radialPrior, radialPrior * (0.55 + 0.45 * skinMask)), 0.45), 0.0, 1.0);
+  // With a real matte the person is lit edge to edge and the background is not;
+  // the radial term only grades flash falloff down the body, as a real flash does.
+  float faceAwareMask = autoSubj * (0.72 + 0.28 * radialPrior);
+  float subjectMask = mix(heuristicMask, faceAwareMask, uFaceAware);
 
   // Apply user Mask Brush / Eraser overrides:
   // uUserMaskTex.r = 0.5 neutral, < 0.5 erased toward 0, > 0.5 restored toward 1
@@ -623,6 +631,7 @@ export class MeituWebGLEngine {
   private sourceHeight = 0
   private hasNeuralRelit = false
   private bgAmbient: [number, number, number] = [0.12, 0.11, 0.14]
+  private faceAware = false
   private activeLutMeta = { size: 32, cols: 6, rows: 6 }
   private activeLutKey = ''
   private customLut: Lut3DData | null = null
@@ -741,8 +750,10 @@ export class MeituWebGLEngine {
     return { width, height }
   }
 
-  setSubjectAnalysis(analysis: SubjectAnalysisResult): void {
+  /** `faceAware`: the mask came from the local face analysis (see face-analysis.ts). */
+  setSubjectAnalysis(analysis: SubjectAnalysisResult, faceAware = false): void {
     const { gl } = this
+    this.faceAware = faceAware
     this.bgAmbient = [analysis.bgMeanR, analysis.bgMeanG, analysis.bgMeanB]
     gl.bindTexture(gl.TEXTURE_2D, this.autoSubjectTex)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
@@ -846,6 +857,7 @@ export class MeituWebGLEngine {
     gl.uniform2f(gl.getUniformLocation(this.pass1Prog, 'uFocusPoint'), focusUvX, focusUvY)
     gl.uniform1f(gl.getUniformLocation(this.pass1Prog, 'uFocusRadius'), focusRadius)
     gl.uniform1f(gl.getUniformLocation(this.pass1Prog, 'uAspect'), aspect)
+    gl.uniform1f(gl.getUniformLocation(this.pass1Prog, 'uFaceAware'), this.faceAware ? 1 : 0)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
 
     // ─── PASS 2: AI Flash / Directional Portrait Relighting ─────────────────
