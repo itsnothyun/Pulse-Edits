@@ -51,7 +51,7 @@ test('Open Photo renders a real file from disk and runs local face analysis', { 
   execFileSync(tools.ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=0xE07020:s=640x400', '-frames:v', '1', photo])
   const { app, page, errors } = await launch(t, userDataDir, root, tools)
 
-  await page.getByRole('button', { name: /^(Stills|Photo)$/ }).click()
+  await page.getByRole('button', { name: 'Stills', exact: true }).click()
   await app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }) }, photo)
   await page.getByRole('button', { name: 'Open Photo' }).first().click()
   await page.getByText('640×400').waitFor()
@@ -121,7 +121,7 @@ test('a 48 MP photo exports at its native size (past the WebGL canvas cap)', { t
   execFileSync(tools.ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=6000x8000', '-frames:v', '1', '-q:v', '5', photo])
   const { app, page, errors } = await launch(t, userDataDir, root, tools)
 
-  await page.getByRole('button', { name: /^(Stills|Photo)$/ }).click()
+  await page.getByRole('button', { name: 'Stills', exact: true }).click()
   await app.evaluate(({ dialog }, [open, save]) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [open] })
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: save })
@@ -150,7 +150,7 @@ test('Auto corrects a dark, warm photo and a 9:16 export has the story shape', {
     '-frames:v', '1', '-q:v', '2', photo])
   const { app, page, errors } = await launch(t, userDataDir, root, tools)
 
-  await page.getByRole('button', { name: /^(Stills|Photo)$/ }).click()
+  await page.getByRole('button', { name: 'Stills', exact: true }).click()
   await app.evaluate(({ dialog }, [open, save]) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [open] })
     dialog.showSaveDialog = async (_w, options) => ({ canceled: false, filePath: save, requested: options.defaultPath })
