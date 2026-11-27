@@ -215,3 +215,23 @@ def test_smart_crops_report_when_a_group_cannot_fit():
     rows = [yunet_row(10, 200, 60, 80), yunet_row(330, 200, 60, 80)]
     crop = analyze(portrait(), rows).summary()['smart_crops']['crops']['9:16']
     assert crop['all_faces_inside'] is False
+
+
+def test_yaw_from_landmarks_and_profile_torso_sits_behind_the_face():
+    frontal = pa.detect_faces(portrait(), StubDetector([yunet_row(*FACE)]))[0]
+    assert abs(frontal.yaw) < 0.1
+    row = yunet_row(*FACE)
+    row[8] -= 30  # nose well left of the eyes: facing screen-left, profile
+    profile = pa.detect_faces(portrait(), StubDetector([row]))[0]
+    assert profile.yaw < -0.9
+    seeds = pa._seed_mask((H, W), [profile])
+    frontal_seeds = pa._seed_mask((H, W), [frontal])
+
+    def body_left(s):
+        rows = s[FACE[1] + int(1.4 * FACE[3]):H]
+        return np.nonzero(np.isin(rows, (cv2.GC_FGD, cv2.GC_PR_FGD)).any(axis=0))[0].min()
+    # The body template shifts towards the back of the head (screen-right here).
+    assert body_left(seeds) >= body_left(frontal_seeds) + 0.5 * FACE[2]
+    # No certain chest is claimed for a profile; a frontal face gets one.
+    assert not (seeds[FACE[1] + int(1.6 * FACE[3]):, :] == cv2.GC_FGD).any()
+    assert (frontal_seeds[FACE[1] + int(1.6 * FACE[3]):, :] == cv2.GC_FGD).any()
