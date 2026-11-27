@@ -50,6 +50,15 @@ export const externalNeuralRelightProvider: RelightProvider = {
       }
     }
 
+    if (!input.config.uploadConsent) {
+      return {
+        provider: 'local-gpu',
+        relitImageDataUrl: null,
+        fallbackUsed: true,
+        message: 'Confirm the external upload disclosure in Relighting Engine before uploading a photo. Using local GPU flash.'
+      }
+    }
+
     const bridgePhoto = typeof window !== 'undefined' ? window.bridgeclip?.photo : undefined
     if (!bridgePhoto?.relight) {
       return {
@@ -63,7 +72,6 @@ export const externalNeuralRelightProvider: RelightProvider = {
     try {
       const response = await bridgePhoto.relight({
         endpointUrl: endpoint,
-        apiKey: input.config.apiKey.trim() || undefined,
         model: input.config.model,
         imageDataUrl: input.imageDataUrl,
         strength: input.strength,

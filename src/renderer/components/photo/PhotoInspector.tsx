@@ -1,18 +1,23 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
+  AlertTriangle,
   BookmarkPlus,
   Crosshair,
   Eraser,
   FileUp,
+  KeyRound,
   Paintbrush,
   RotateCcw,
   Server,
   Sparkles,
+  Sun,
   Trash2,
   Zap,
   Wand2
 } from 'lucide-react'
+import type { PhotoRelightKeyStatus } from '../../../shared/photo-editor'
 import { cn } from '../../lib/utils'
+import { getApi } from '../../lib/ipc'
 import { PHOTO_PRESETS, type PhotoPresetDefinition } from '../../lib/photo/presets'
 import type { PhotoPresetCategory } from '../../lib/photo/types'
 import { usePhotoEditorStore } from '../../store/use-photo-editor-store'
@@ -36,9 +41,18 @@ interface PhotoInspectorProps {
   pickingFocus: boolean
   onTogglePickFocus: () => void
   onResetFocus: () => void
+  onResetFlashDirection: () => void
   onRunFlashAnalysis: () => void
   onClearMask: () => void
   onImportCube: () => void
+}
+
+function describeFlashDirection(lightX: number, lightY: number): string {
+  const horiz = lightX < -0.22 ? 'Left' : lightX > 0.22 ? 'Right' : ''
+  const vert = lightY > 0.35 ? 'High' : lightY < -0.2 ? 'Low' : ''
+  if (!horiz && !vert) return 'Frontal'
+  if (horiz && vert) return `${vert}-${horiz}`
+  return horiz ? `Side ${horiz}` : `${vert} Frontal`
 }
 
 export function PhotoInspector({
@@ -51,6 +65,7 @@ export function PhotoInspector({
   pickingFocus,
   onTogglePickFocus,
   onResetFocus,
+  onResetFlashDirection,
   onRunFlashAnalysis,
   onClearMask,
   onImportCube
@@ -59,6 +74,50 @@ export function PhotoInspector({
   const [savingPreset, setSavingPreset] = useState(false)
   const [presetName, setPresetName] = useState('')
   const [showProviderPanel, setShowProviderPanel] = useState(false)
+  const [keyStatus, setKeyStatus] = useState<PhotoRelightKeyStatus>({ hasApiKey: false, source: 'none' })
+  const [draftApiKey, setDraftApiKey] = useState('')
+  const [keyMessage, setKeyMessage] = useState<string | null>(null)
+  const [savingKey, setSavingKey] = useState(false)
+
+  useEffect(() => {
+    if (!showProviderPanel) return
+    const api = getApi()
+    if (!api?.photo?.relightKeyStatus) return
+    let active = true
+    void api.photo
+      .relightKeyStatus()
+      .then((status) => {
+        if (active) setKeyStatus(status)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [showProviderPanel])
+
+  const handleSaveRelightKey = async (value: string): Promise<void> => {
+    const api = getApi()
+    if (!api?.photo?.setRelightApiKey) {
+      setKeyMessage('Secure key storage requires the BridgeClip desktop app.')
+      return
+    }
+    setSavingKey(true)
+    setKeyMessage(null)
+    try {
+      const res = await api.photo.setRelightApiKey(value)
+      if (res.ok && res.status) {
+        setKeyStatus(res.status)
+        setDraftApiKey('')
+        setKeyMessage(value.trim() ? 'API key saved in OS keychain (main process only).' : 'Saved API key cleared.')
+      } else {
+        setKeyMessage(res.error ?? 'Could not update API key.')
+      }
+    } catch {
+      setKeyMessage('Could not update API key.')
+    } finally {
+      setSavingKey(false)
+    }
+  }
 
   const editState = usePhotoEditorStore((s) => s.editState)
   const activePresetId = usePhotoEditorStore((s) => s.activePresetId)
@@ -436,6 +495,46 @@ export function PhotoInspector({
                 onChangeStart={beginDrag}
                 onChange={(val) => updateFlash({ focusRadius: val / 100 })}
               />
+              <PhotoSlider
+                label="Eye Catchlights"
+                hint="Subtle specular glint inside detected eyes aligned to the active flash angle"
+                value={editState.flash.catchlights}
+                min={0}
+                max={100}
+                defaultValue={0}
+                unit="%"
+                disabled={!hasImage || !editState.flash.enabled}
+                onChangeStart={beginDrag}
+                onChange={(catchlights) => updateFlash({ catchlights })}
+              />
+            </div>
+
+            {/* Interactive 3D Flash Light Direction */}
+            <div className="glass-tile space-y-2 rounded-xl p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="eyebrow inline-flex items-center gap-1">
+                  <Sun className="h-3 w-3" />
+                  3D Flash Angle
+                </span>
+                <span className="font-mono text-2xs tabular text-ink-subtle" data-testid="flash-direction-readout">
+                  {describeFlashDirection(editState.flash.lightX, editState.flash.lightY)} ({editState.flash.lightX >= 0 ? '+' : ''}
+                  {Math.round(editState.flash.lightX * 100)}, {editState.flash.lightY >= 0 ? '+' : ''}
+                  {Math.round(editState.flash.lightY * 100)})
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-2xs leading-relaxed text-ink-subtle">
+                  Drag the light handle on the canvas to steer 3D face shading.
+                </p>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!hasImage || !editState.flash.enabled}
+                  onClick={onResetFlashDirection}
+                >
+                  Center
+                </Button>
+              </div>
             </div>
 
             {/* Interactive Face Focus Point */}
@@ -572,15 +671,36 @@ export function PhotoInspector({
                   />
                   {relightConfig.mode === 'external-api' ? (
                     <>
-                      <Segmented<'cft' | 'ic-light' | 'custom'>
+                      <div className="rounded-lg border border-amber-400/25 bg-amber-500/10 p-2.5 text-2xs leading-relaxed text-ink">
+                        <div className="flex items-start gap-2">
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                          <div>
+                            <p className="font-medium text-ink">External Upload Notice</p>
+                            <p className="mt-0.5 text-ink-muted">
+                              Running Neural API uploads a downscaled copy of your current photo to the configured endpoint URL. Keep{' '}
+                              <span className="text-ink">Local GPU</span> active for 100% offline editing.
+                            </p>
+                          </div>
+                        </div>
+                        <label className="mt-2 flex cursor-pointer items-center gap-2 text-2xs text-ink">
+                          <input
+                            type="checkbox"
+                            className="h-3.5 w-3.5 rounded border-white/25 bg-black/40 accent-[rgb(var(--accent))]"
+                            checked={relightConfig.uploadConsent}
+                            onChange={(e) => setRelightConfig({ uploadConsent: e.target.checked })}
+                          />
+                          <span>I understand my photo will be uploaded to this endpoint</span>
+                        </label>
+                      </div>
+                      <Segmented<'ic-light' | 'custom' | 'cft'>
                         label="Neural relighting model"
                         size="sm"
                         value={relightConfig.model}
                         onChange={(model) => setRelightConfig({ model })}
                         options={[
-                          { value: 'cft', label: 'MT Lab CFT' },
                           { value: 'ic-light', label: 'IC-Light' },
-                          { value: 'custom', label: 'Custom' }
+                          { value: 'custom', label: 'Custom' },
+                          { value: 'cft', label: 'CFT' }
                         ]}
                       />
                       <TextInput
@@ -591,21 +711,57 @@ export function PhotoInspector({
                         value={relightConfig.endpointUrl}
                         onChange={(e) => setRelightConfig({ endpointUrl: e.target.value })}
                       />
-                      <TextInput
-                        inputSize="sm"
-                        type="password"
-                        aria-label="Optional bearer token"
-                        placeholder="Optional API token"
-                        value={relightConfig.apiKey}
-                        onChange={(e) => setRelightConfig({ apiKey: e.target.value })}
-                      />
+                      <div className="space-y-1.5 rounded-lg border border-white/[0.07] bg-black/25 p-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 text-2xs font-medium text-ink-muted">
+                            <KeyRound className="h-3 w-3" />
+                            Bearer Token (Main Keychain)
+                          </span>
+                          <Badge tone={keyStatus.hasApiKey ? 'success' : 'neutral'}>
+                            {keyStatus.source === 'saved'
+                              ? 'Saved'
+                              : keyStatus.source === 'env'
+                                ? 'Env'
+                                : 'None'}
+                          </Badge>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <TextInput
+                            inputSize="sm"
+                            type="password"
+                            aria-label="Set relighting API token"
+                            placeholder={keyStatus.hasApiKey ? 'Replace saved token…' : 'Optional API token'}
+                            value={draftApiKey}
+                            onChange={(e) => setDraftApiKey(e.target.value)}
+                          />
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={savingKey || !draftApiKey.trim()}
+                            onClick={() => void handleSaveRelightKey(draftApiKey)}
+                          >
+                            Save
+                          </Button>
+                          {keyStatus.source === 'saved' && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={savingKey}
+                              onClick={() => void handleSaveRelightKey('')}
+                            >
+                              Clear
+                            </Button>
+                          )}
+                        </div>
+                        {keyMessage && <p className="text-2xs text-ink-muted">{keyMessage}</p>}
+                      </div>
                       <p className="text-2xs leading-relaxed text-ink-subtle">
-                        Calls your GPU server via Electron main-process IPC and falls back automatically to Local GPU if offline.
+                        Calls your HTTPS or local loopback worker via Electron main-process IPC with redirects disabled. MT Lab CFT weights are not publicly released yet; use IC-Light or a compatible HTTP worker, or rely on Local GPU.
                       </p>
                     </>
                   ) : (
                     <p className="text-2xs leading-relaxed text-ink-subtle">
-                      Zero-config 4-pass WebGL2 subject &amp; contour relighting runs locally at 60fps.
+                      Zero-download 4-pass WebGL2 analytical 3D face-normal relighting runs locally at 60fps.
                     </p>
                   )}
                 </div>
@@ -635,6 +791,30 @@ export function PhotoInspector({
             </div>
 
             <div className="space-y-3.5">
+              <PhotoSlider
+                label="Skin Smooth"
+                hint="Frequency-separated smoothing that evens blotchiness while keeping pores, eyes, brows, and lips razor sharp"
+                value={editState.skin.skinSmoothing}
+                min={0}
+                max={100}
+                defaultValue={0}
+                unit="%"
+                disabled={!hasImage}
+                onChangeStart={beginDrag}
+                onChange={(skinSmoothing) => updateSkin({ skinSmoothing })}
+              />
+              <PhotoSlider
+                label="Under-Eye Lift"
+                hint="Gently lifts and de-darkens the crescent zone below detected eyes while preserving natural skin texture"
+                value={editState.skin.underEyeLift}
+                min={0}
+                max={100}
+                defaultValue={0}
+                unit="%"
+                disabled={!hasImage}
+                onChangeStart={beginDrag}
+                onChange={(underEyeLift) => updateSkin({ underEyeLift })}
+              />
               <PhotoSlider
                 label="Anti-Yellowing (去黄)"
                 hint="Neutralizes muddy yellow-green indoor casts in skin midtones"

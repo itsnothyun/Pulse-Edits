@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Check,
+  ClipboardPaste,
   Columns2,
+  Copy,
   Download,
   Eye,
   FolderOpen,
@@ -12,10 +14,12 @@ import {
   Redo2,
   RotateCcw,
   Sparkles,
+  Sun,
   Undo2,
   ZoomIn,
   ZoomOut
 } from 'lucide-react'
+import type { PhotoFace } from '../../shared/photo-analysis'
 import { cn, errorMessage, localFileUrl } from '../lib/utils'
 import { getApi } from '../lib/ipc'
 import { analyzeImageSubject } from '../lib/photo/color-science'
@@ -23,9 +27,10 @@ import { runFaceAnalysis, withoutSkin } from '../lib/photo/face-analysis'
 import { usePhotoAnalysisStore } from '../store/use-photo-analysis-store'
 import { parseCubeLut } from '../lib/photo/lut'
 import { PHOTO_PRESETS } from '../lib/photo/presets'
+import { parsePhotoEditRecipe, serializePhotoEditRecipe } from '../lib/photo/recipe'
 import { runRelightPass } from '../lib/photo/relight-provider'
 import { createSampleNightPortrait } from '../lib/photo/sample-portrait'
-import { clamp, type ExportOptions, type SubjectAnalysisResult } from '../lib/photo/types'
+import { clamp, DEFAULT_FLASH_SETTINGS, type ExportOptions, type SubjectAnalysisResult } from '../lib/photo/types'
 import { MeituWebGLEngine } from '../lib/photo/webgl-engine'
 import { usePhotoEditorStore } from '../store/use-photo-editor-store'
 import { Button } from '../components/ui/Button'
@@ -77,6 +82,7 @@ export function PhotoEditorPage(): React.JSX.Element {
   const sourceImgRef = useRef<HTMLImageElement | null>(null)
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const autoAnalysisRef = useRef<SubjectAnalysisResult | null>(null)
+  const facesRef = useRef<PhotoFace[]>([])
 
   const [tab, setTab] = useState<PhotoInspectorTab>('presets')
   const [photo, setPhoto] = useState<LoadedPhotoMeta | null>(null)
@@ -115,6 +121,8 @@ export function PhotoEditorPage(): React.JSX.Element {
   })
   const paintingRef = useRef(false)
   const splitDragRef = useRef(false)
+  const flashHandleDragRef = useRef(false)
+  const [draggingFlashHandle, setDraggingFlashHandle] = useState(false)
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const editState = usePhotoEditorStore((s) => s.editState)
@@ -122,14 +130,18 @@ export function PhotoEditorPage(): React.JSX.Element {
   const future = usePhotoEditorStore((s) => s.future)
   const maskBrush = usePhotoEditorStore((s) => s.maskBrush)
   const relightConfig = usePhotoEditorStore((s) => s.relightConfig)
+  const copiedRecipe = usePhotoEditorStore((s) => s.copiedRecipe)
   const pendingImport = usePhotoEditorStore((s) => s.pendingImport)
 
   const updateFlash = usePhotoEditorStore((s) => s.updateFlash)
   const updateLut = usePhotoEditorStore((s) => s.updateLut)
   const updateMaskBrush = usePhotoEditorStore((s) => s.updateMaskBrush)
+  const pushHistorySnapshot = usePhotoEditorStore((s) => s.pushHistorySnapshot)
   const undo = usePhotoEditorStore((s) => s.undo)
   const redo = usePhotoEditorStore((s) => s.redo)
   const resetAll = usePhotoEditorStore((s) => s.resetAll)
+  const copyRecipe = usePhotoEditorStore((s) => s.copyRecipe)
+  const pasteRecipe = usePhotoEditorStore((s) => s.pasteRecipe)
   const consumePendingImport = usePhotoEditorStore((s) => s.consumePendingImport)
 
   const showToast = useCallback((msg: string): void => {
@@ -210,9 +222,11 @@ export function PhotoEditorPage(): React.JSX.Element {
         if (!engine) return
 
         sourceImgRef.current = img
+        facesRef.current = []
         const token = ++loadTokenRef.current
         usePhotoAnalysisStore.getState().setAnalysis(null)
         const dims = engine.setSourceImage(img, img.naturalWidth, img.naturalHeight)
+        engine.setFaces([])
 
         // Downsample into 128px analysis buffer for fast subject & skin centroid estimation
         const analyzeCanvas = document.createElement('canvas')
@@ -265,7 +279,9 @@ export function PhotoEditorPage(): React.JSX.Element {
             if (outcome.kind === 'faces') {
               const { subject, analysis } = outcome.result
               autoAnalysisRef.current = subject
+              facesRef.current = analysis.faces
               engine.setSubjectAnalysis(subject, true)
+              engine.setFaces(analysis.faces)
               const focus = { focusX: subject.focusX, focusY: subject.focusY, focusRadius: subject.focusRadius }
               // Move the flash anchor only if the user has not placed it by hand meanwhile.
               const current = usePhotoEditorStore.getState().editState.flash
@@ -275,6 +291,8 @@ export function PhotoEditorPage(): React.JSX.Element {
               setAnalysisVersion((v) => v + 1)
               setFaceStatus({ state: 'faces', text: `${count} face${count === 1 ? '' : 's'} · subject mask` })
             } else if (outcome.kind === 'no-faces') {
+              facesRef.current = []
+              engine.setFaces([])
               if (autoAnalysisRef.current) {
                 engine.setSubjectAnalysis(withoutSkin(autoAnalysisRef.current), false, true)
                 setThumbnails(engine.renderPresetThumbnails(PHOTO_PRESETS, usePhotoEditorStore.getState().editState.flash, 136))
@@ -282,12 +300,18 @@ export function PhotoEditorPage(): React.JSX.Element {
               }
               setFaceStatus({ state: 'none', text: 'No people · full-strength filters' })
             } else {
+              facesRef.current = []
+              engine.setFaces([])
               setFaceStatus({ state: 'unavailable', text: 'Colour mask' })
               console.warn('[photo] face analysis unavailable:', outcome.message)
             }
           })
           .catch(() => {
-            if (token === loadTokenRef.current) setFaceStatus({ state: 'unavailable', text: 'Colour mask' })
+            if (token === loadTokenRef.current) {
+              facesRef.current = []
+              engine.setFaces([])
+              setFaceStatus({ state: 'unavailable', text: 'Colour mask' })
+            }
           })
       } catch (error) {
         setEngineError(errorMessage(error, 'Could not load photo into the editor.'))
@@ -305,15 +329,78 @@ export function PhotoEditorPage(): React.JSX.Element {
     }
   }, [pendingImport, consumePendingImport, loadPhotoFromSrc])
 
-  // Keyboard shortcuts: Undo/Redo, Hold-to-Compare (\), Fit (0)
+  const handleCopyRecipe = useCallback(async (): Promise<void> => {
+    if (!photo) return
+    const recipe = copyRecipe()
+    const serialized = serializePhotoEditRecipe(recipe)
+    const api = getApi()
+    try {
+      if (api?.photo?.copyRecipeText) {
+        await api.photo.copyRecipeText(serialized)
+      } else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(serialized)
+      }
+    } catch {
+      // In-app recipe clipboard remains available even if system clipboard is unavailable
+    }
+    showToast('Recipe copied')
+  }, [copyRecipe, photo, showToast])
+
+  const handlePasteRecipe = useCallback(async (): Promise<void> => {
+    if (!photo) return
+    let clipboardText: string | null = null
+    const api = getApi()
+    try {
+      if (api?.photo?.readRecipeText) {
+        clipboardText = await api.photo.readRecipeText()
+      } else if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
+        clipboardText = await navigator.clipboard.readText()
+      }
+    } catch {
+      clipboardText = null
+    }
+
+    if (clipboardText && clipboardText.trim().length > 0) {
+      const parsed = parsePhotoEditRecipe(clipboardText)
+      if (parsed.ok) {
+        pasteRecipe(parsed.recipe)
+        showToast('Recipe pasted')
+        return
+      }
+      if (clipboardText.trim().startsWith('{') || !copiedRecipe) {
+        showToast(parsed.error)
+        return
+      }
+    }
+
+    if (copiedRecipe && pasteRecipe(copiedRecipe)) {
+      showToast('Recipe pasted')
+      return
+    }
+    showToast('Clipboard does not contain a valid photo recipe.')
+  }, [copiedRecipe, pasteRecipe, photo, showToast])
+
+  // Keyboard shortcuts: Undo/Redo, Copy/Paste Recipe (⇧⌘C / ⇧⌘V), Hold-to-Compare (\), Fit (0)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
       const target = e.target as HTMLElement | null
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
+      ) {
+        return
+      }
+      const key = e.key.toLowerCase()
+      if ((e.metaKey || e.ctrlKey) && key === 'z') {
         e.preventDefault()
         if (e.shiftKey) redo()
         else undo()
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && key === 'c' && photo) {
+        e.preventDefault()
+        void handleCopyRecipe()
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && key === 'v' && photo) {
+        e.preventDefault()
+        void handlePasteRecipe()
       } else if (e.key === '\\' && !e.metaKey && !e.ctrlKey && photo) {
         setHoldingOriginal(true)
       } else if (e.key === '0' && (e.metaKey || e.ctrlKey) && photo) {
@@ -331,7 +418,7 @@ export function PhotoEditorPage(): React.JSX.Element {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
     }
-  }, [photo, redo, undo])
+  }, [handleCopyRecipe, handlePasteRecipe, photo, redo, undo])
 
   const openPhotoPicker = async (): Promise<void> => {
     const api = getApi()
@@ -501,6 +588,19 @@ export function PhotoEditorPage(): React.JSX.Element {
     }
   }
 
+  const updateFlashDirectionFromClientPoint = (clientX: number, clientY: number): void => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const rect = canvas.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return
+    const nx = clamp((clientX - rect.left) / rect.width, 0.04, 0.96)
+    const ny = clamp((clientY - rect.top) / rect.height, 0.04, 0.96)
+    const { focusX, focusY } = usePhotoEditorStore.getState().editState.flash
+    const lightX = clamp(Number(((nx - focusX) / 0.34).toFixed(2)), -1, 1)
+    const lightY = clamp(Number(((focusY - ny) / 0.34).toFixed(2)), -1, 1)
+    updateFlash({ lightX, lightY })
+  }
+
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
     const canvas = canvasRef.current
     if (maskBrush.active && canvas) {
@@ -509,6 +609,11 @@ export function PhotoEditorPage(): React.JSX.Element {
       setBrushCursor({ x: e.clientX, y: e.clientY, radiusPx })
     } else if (brushCursor) {
       setBrushCursor(null)
+    }
+
+    if (flashHandleDragRef.current) {
+      updateFlashDirectionFromClientPoint(e.clientX, e.clientY)
+      return
     }
 
     if (paintingRef.current) {
@@ -533,6 +638,8 @@ export function PhotoEditorPage(): React.JSX.Element {
   const handleCanvasPointerUp = (): void => {
     paintingRef.current = false
     splitDragRef.current = false
+    flashHandleDragRef.current = false
+    setDraggingFlashHandle(false)
     panStateRef.current.active = false
   }
 
@@ -741,7 +848,7 @@ export function PhotoEditorPage(): React.JSX.Element {
             icon={<Paintbrush className="h-3.5 w-3.5" />}
             onClick={() => {
               const next = !maskBrush.active
-              updateMaskBrush({ active: next, showOverlay: next ? true : maskBrush.showOverlay })
+              updateMaskBrush({ active: next, showOverlay: next })
               if (next) setTab('flash')
             }}
           >
@@ -750,6 +857,27 @@ export function PhotoEditorPage(): React.JSX.Element {
         </div>
 
         <div className="flex items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="ghost"
+            iconOnly
+            aria-label="Copy Recipe"
+            tooltip="Copy edit recipe (⇧⌘C)"
+            disabled={!photo}
+            onClick={() => void handleCopyRecipe()}
+            icon={<Copy className="h-3.5 w-3.5" />}
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            iconOnly
+            aria-label="Paste Recipe"
+            tooltip="Paste edit recipe (⇧⌘V)"
+            disabled={!photo}
+            onClick={() => void handlePasteRecipe()}
+            icon={<ClipboardPaste className="h-3.5 w-3.5" />}
+          />
+          <span aria-hidden className="mx-0.5 h-4 w-px bg-white/10" />
           <Button
             size="sm"
             variant="ghost"
@@ -882,6 +1010,90 @@ export function PhotoEditorPage(): React.JSX.Element {
               </>
             )}
 
+            {/* Interactive On-Canvas Flash Direction Handle */}
+            {photo && editState.flash.enabled && !maskBrush.active && !pickingFocus && !holdingOriginal && (() => {
+              const handleX = clamp(editState.flash.focusX + editState.flash.lightX * 0.34, 0.06, 0.94) * 100
+              const handleY = clamp(editState.flash.focusY - editState.flash.lightY * 0.34, 0.06, 0.94) * 100
+              const anchorX = clamp(editState.flash.focusX, 0.05, 0.95) * 100
+              const anchorY = clamp(editState.flash.focusY, 0.05, 0.95) * 100
+              return (
+                <>
+                  <svg
+                    aria-hidden
+                    className={cn('photo-flash-guide-svg', draggingFlashHandle && 'active')}
+                    viewBox="0 0 100 100"
+                    preserveAspectRatio="none"
+                  >
+                    <line
+                      x1={anchorX}
+                      y1={anchorY}
+                      x2={handleX}
+                      y2={handleY}
+                      stroke="currentColor"
+                      strokeWidth="0.35"
+                      strokeDasharray="1.4 1.2"
+                    />
+                    <circle cx={anchorX} cy={anchorY} r="0.6" fill="currentColor" />
+                  </svg>
+                  <button
+                    type="button"
+                    data-testid="flash-direction-handle"
+                    aria-label="Drag flash light direction"
+                    title="Drag to adjust 3D flash direction (double-click to center)"
+                    className={cn('photo-flash-handle', draggingFlashHandle && 'dragging')}
+                    style={{ left: `${handleX}%`, top: `${handleY}%` }}
+                    onPointerDown={(e) => {
+                      e.stopPropagation()
+                      pushHistorySnapshot()
+                      flashHandleDragRef.current = true
+                      setDraggingFlashHandle(true)
+                      stageRef.current?.setPointerCapture(e.pointerId)
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation()
+                      updateFlash(
+                        {
+                          lightX: DEFAULT_FLASH_SETTINGS.lightX,
+                          lightY: DEFAULT_FLASH_SETTINGS.lightY,
+                          lightZ: DEFAULT_FLASH_SETTINGS.lightZ
+                        },
+                        true
+                      )
+                      showToast('Flash direction centered')
+                    }}
+                    onKeyDown={(e) => {
+                      const step = 0.1
+                      if (e.key === 'ArrowLeft') {
+                        e.preventDefault()
+                        updateFlash({ lightX: clamp(Number((editState.flash.lightX - step).toFixed(2)), -1, 1) }, true)
+                      } else if (e.key === 'ArrowRight') {
+                        e.preventDefault()
+                        updateFlash({ lightX: clamp(Number((editState.flash.lightX + step).toFixed(2)), -1, 1) }, true)
+                      } else if (e.key === 'ArrowUp') {
+                        e.preventDefault()
+                        updateFlash({ lightY: clamp(Number((editState.flash.lightY + step).toFixed(2)), -1, 1) }, true)
+                      } else if (e.key === 'ArrowDown') {
+                        e.preventDefault()
+                        updateFlash({ lightY: clamp(Number((editState.flash.lightY - step).toFixed(2)), -1, 1) }, true)
+                      } else if (e.key === '0' || e.key === 'Home') {
+                        e.preventDefault()
+                        updateFlash(
+                          {
+                            lightX: DEFAULT_FLASH_SETTINGS.lightX,
+                            lightY: DEFAULT_FLASH_SETTINGS.lightY,
+                            lightZ: DEFAULT_FLASH_SETTINGS.lightZ
+                          },
+                          true
+                        )
+                      }
+                    }}
+                  >
+                    <Sun className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )
+            })()}
+
             {/* Flash Focus Anchor Indicator when picking focus */}
             {photo && pickingFocus && (
               <div
@@ -989,6 +1201,17 @@ export function PhotoEditorPage(): React.JSX.Element {
               true
             )
             setPickingFocus(false)
+          }}
+          onResetFlashDirection={() => {
+            updateFlash(
+              {
+                lightX: DEFAULT_FLASH_SETTINGS.lightX,
+                lightY: DEFAULT_FLASH_SETTINGS.lightY,
+                lightZ: DEFAULT_FLASH_SETTINGS.lightZ
+              },
+              true
+            )
+            showToast('Flash direction centered')
           }}
           onRunFlashAnalysis={() => void handleRunFlashAnalysis()}
           onClearMask={handleClearMask}
