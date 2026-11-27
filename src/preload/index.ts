@@ -4,6 +4,7 @@ import type { AutomationReviewResult } from '../shared/automations'
 import type { CandidateEdit, EditorProgressSummary, EditorSession } from '../shared/clip-editor'
 import type { JobOutput } from '../shared/job-output'
 import type { EditAudit } from '../shared/editorial'
+import type { PhotoAnalysisResult } from '../shared/photo-analysis'
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   ZernioConnectOptions,
@@ -24,6 +25,14 @@ import type { OpenRouterCatalog } from '../shared/openrouter-models'
 import type { UpdateState } from '../shared/updates'
 import type { OutputStorageUsage } from '../shared/output-storage'
 import type { YouTubePreview } from '../shared/youtube-preview'
+import type {
+  PhotoRelightKeyStatus,
+  PhotoRelightRequest,
+  PhotoRelightResponse,
+  PhotoSaveExportRequest,
+  PhotoSaveExportResponse,
+  PhotoSetRelightKeyResponse
+} from '../shared/photo-editor'
 import type {
   AppDataScope,
   AssistantConversation,
@@ -141,6 +150,12 @@ export interface BridgeClipAPI {
     closeReady: (saved: boolean) => Promise<void>
   }
   edits: { inspect: (outputDir: string) => Promise<EditAudit> }
+  /** Faces, landmarks, skin and subject masks for the photo editor; runs locally. */
+  photoAnalysis: {
+    analyze: (image: Uint8Array) => Promise<PhotoAnalysisResult>
+    /** Full-resolution PNG of an editor project's source at a time (the editor plays a preview proxy). */
+    captureEditorFrame: (run: string, timeMs: number) => Promise<Uint8Array>
+  }
   models: { list: (refresh?: boolean) => Promise<OpenRouterCatalog> }
   automations: {
     reviewContent: (id: string, contentId: string, returnToQueue: boolean) => Promise<AutomationReviewResult>
@@ -283,6 +298,15 @@ export interface BridgeClipAPI {
     /** Help → Changelog asks the window to show the changelog. */
     onShow: (cb: () => void) => () => void
   }
+  photo: {
+    selectImage: () => Promise<string | null>
+    saveExport: (request: PhotoSaveExportRequest) => Promise<PhotoSaveExportResponse>
+    relight: (request: PhotoRelightRequest) => Promise<PhotoRelightResponse>
+    relightKeyStatus: () => Promise<PhotoRelightKeyStatus>
+    setRelightApiKey: (value: string) => Promise<PhotoSetRelightKeyResponse>
+    copyRecipeText: (text: string) => Promise<boolean>
+    readRecipeText: () => Promise<string | null>
+  }
 }
 
 function subscribe<T>(channel: string, callback: (data: T) => void): () => void {
@@ -336,6 +360,10 @@ const api: BridgeClipAPI = {
     closeReady: (saved) => ipcRenderer.invoke('editor:closeReady', saved)
   },
   edits: { inspect: (outputDir) => ipcRenderer.invoke('edits:inspect', outputDir) },
+  photoAnalysis: {
+    analyze: (image) => ipcRenderer.invoke('photo:analyze', image),
+    captureEditorFrame: (run, timeMs) => ipcRenderer.invoke('photo:captureEditorFrame', run, timeMs)
+  },
   models: { list: (refresh = false) => ipcRenderer.invoke('models:list', refresh) },
   automations: {
     reviewContent: (id, contentId, returnToQueue) => ipcRenderer.invoke('automations:reviewContent', id, contentId, returnToQueue),
@@ -450,6 +478,15 @@ const api: BridgeClipAPI = {
   },
   changelog: {
     onShow: (callback) => subscribe('changelog:show', () => callback())
+  },
+  photo: {
+    selectImage: () => ipcRenderer.invoke('photo:selectImage'),
+    saveExport: (request) => ipcRenderer.invoke('photo:saveExport', request),
+    relight: (request) => ipcRenderer.invoke('photo:relight', request),
+    relightKeyStatus: () => ipcRenderer.invoke('photo:relightKeyStatus'),
+    setRelightApiKey: (value) => ipcRenderer.invoke('photo:setRelightApiKey', value),
+    copyRecipeText: (text) => ipcRenderer.invoke('photo:copyRecipeText', text),
+    readRecipeText: () => ipcRenderer.invoke('photo:readRecipeText')
   }
 }
 
