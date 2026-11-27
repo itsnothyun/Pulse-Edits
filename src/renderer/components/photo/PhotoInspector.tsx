@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
-  AlertTriangle,
   BookmarkPlus,
   Crosshair,
   Eraser,
@@ -12,8 +11,8 @@ import {
   Sparkles,
   Sun,
   Trash2,
-  Zap,
-  Wand2
+  Wand2,
+  Zap
 } from 'lucide-react'
 import type { PhotoRelightKeyStatus } from '../../../shared/photo-editor'
 import { cn } from '../../lib/utils'
@@ -26,6 +25,7 @@ import { Button } from '../ui/Button'
 import { Segmented } from '../ui/Segmented'
 import { Switch } from '../ui/Switch'
 import { Badge } from '../ui/Badge'
+import { Callout } from '../ui/Callout'
 import { TextInput } from '../ui/Field'
 import { PhotoSlider } from './PhotoSlider'
 
@@ -52,7 +52,7 @@ function describeFlashDirection(lightX: number, lightY: number): string {
   const vert = lightY > 0.35 ? 'High' : lightY < -0.2 ? 'Low' : ''
   if (!horiz && !vert) return 'Frontal'
   if (horiz && vert) return `${vert}-${horiz}`
-  return horiz ? `Side ${horiz}` : `${vert} Frontal`
+  return horiz ? `Side ${horiz}` : `${vert} frontal`
 }
 
 export function PhotoInspector({
@@ -70,6 +70,8 @@ export function PhotoInspector({
   onClearMask,
   onImportCube
 }: PhotoInspectorProps): React.JSX.Element {
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const tabIdPrefix = useId()
   const [presetCategory, setPresetCategory] = useState<PhotoPresetCategory>('flash')
   const [savingPreset, setSavingPreset] = useState(false)
   const [presetName, setPresetName] = useState('')
@@ -78,6 +80,10 @@ export function PhotoInspector({
   const [draftApiKey, setDraftApiKey] = useState('')
   const [keyMessage, setKeyMessage] = useState<string | null>(null)
   const [savingKey, setSavingKey] = useState(false)
+
+  useEffect(() => {
+    bodyRef.current?.scrollTo({ top: 0 })
+  }, [tab])
 
   useEffect(() => {
     if (!showProviderPanel) return
@@ -160,39 +166,56 @@ export function PhotoInspector({
   }
 
   return (
-    <aside className="photo-editor-inspector" aria-label="Photo editor controls">
-      <div className="photo-inspector-tabs" role="tablist" aria-label="Inspector sections">
-        {(
-          [
-            ['presets', 'Presets'],
-            ['flash', 'Spotlight'],
-            ['clean', 'Clean'],
-            ['adjust', 'Adjust']
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            className={cn(tab === id && 'selected')}
-            onClick={() => onTabChange(id)}
-          >
-            {label}
-          </button>
-        ))}
+    <aside className="photo-editor-inspector flex h-full min-h-0 flex-col" aria-label="Photo editor controls">
+      <div className="photo-inspector-tabs shrink-0">
+        <Segmented<PhotoInspectorTab>
+          role="tablist"
+          idPrefix={tabIdPrefix}
+          label="Inspector sections"
+          size="sm"
+          value={tab}
+          onChange={onTabChange}
+          className="photo-inspector-segmented w-full"
+          options={[
+            { value: 'presets', label: 'Presets' },
+            { value: 'flash', label: 'Spotlight' },
+            { value: 'clean', label: 'Clean' },
+            { value: 'adjust', label: 'Adjust' }
+          ]}
+        />
       </div>
 
-      <div className="photo-inspector-body space-y-4">
+      <div
+        ref={bodyRef}
+        id={`${tabIdPrefix}-panel`}
+        role="tabpanel"
+        aria-labelledby={`${tabIdPrefix}-tab-${tab}`}
+        className="photo-inspector-body min-h-0 flex-1 space-y-3 overflow-y-auto"
+      >
         {/* ─── TAB 1: PRESETS & 3D LUTS ─────────────────────────────────── */}
         {tab === 'presets' && (
           <>
-            <div className="flex items-center justify-between gap-2">
+            <section className="glass-tile space-y-3 rounded-xl p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="eyebrow">Presets</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  iconOnly
+                  aria-label="Reset filter"
+                  tooltip="Reset preset strength"
+                  disabled={!hasImage}
+                  onClick={() => resetSection('lut')}
+                  icon={<RotateCcw className="h-3.5 w-3.5" />}
+                />
+              </div>
+
               <Segmented<PhotoPresetCategory>
                 label="Preset category"
                 size="sm"
                 value={presetCategory}
                 onChange={setPresetCategory}
+                className="photo-inspector-segmented w-full"
                 options={[
                   { value: 'flash', label: 'Spotlight' },
                   { value: 'editorial', label: 'Editorial' },
@@ -200,39 +223,29 @@ export function PhotoInspector({
                   { value: 'custom', label: `Saved${customPresets.length ? ` (${customPresets.length})` : ''}` }
                 ]}
               />
-              <Button
-                size="sm"
-                variant="ghost"
-                iconOnly
-                aria-label="Reset filter"
-                tooltip="Reset 3D LUT filter"
-                disabled={!hasImage}
-                onClick={() => resetSection('lut')}
-                icon={<RotateCcw className="h-3.5 w-3.5" />}
-              />
-            </div>
 
-            {editState.lut.customCubeName && (
-              <div className="glass-tile flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs">
-                <div className="min-w-0">
-                  <p className="truncate font-medium text-ink">{editState.lut.customCubeName}</p>
-                  <p className="text-2xs text-ink-subtle">Imported 3D .cube LUT</p>
+              {editState.lut.customCubeName && (
+                <div className="glass-well flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="truncate font-medium text-ink">{editState.lut.customCubeName}</p>
+                    <p className="text-2xs text-ink-subtle">Imported .cube LUT</p>
+                  </div>
+                  <Badge tone="accent">Active</Badge>
                 </div>
-                <Badge tone="accent">Active</Badge>
-              </div>
-            )}
+              )}
 
-            <PhotoSlider
-              label="Filter Intensity"
-              value={editState.lut.intensity}
-              min={0}
-              max={100}
-              defaultValue={75}
-              unit="%"
-              disabled={!hasImage || editState.lut.presetId === 'none'}
-              onChangeStart={beginDrag}
-              onChange={(intensity) => updateLut({ intensity })}
-            />
+              <PhotoSlider
+                label="Strength"
+                value={editState.lut.intensity}
+                min={0}
+                max={100}
+                defaultValue={75}
+                unit="%"
+                disabled={!hasImage || editState.lut.presetId === 'none'}
+                onChangeStart={beginDrag}
+                onChange={(intensity) => updateLut({ intensity })}
+              />
+            </section>
 
             {presetCategory !== 'custom' ? (
               <div className="photo-preset-grid">
@@ -241,14 +254,14 @@ export function PhotoInspector({
                   disabled={!hasImage}
                   onClick={() => resetAll(true)}
                   className={cn(
-                    'glass-tile glass-tile-hover group flex flex-col overflow-hidden rounded-xl p-1.5 text-left',
+                    'glass-tile glass-tile-hover group flex min-w-0 flex-col overflow-hidden rounded-xl p-1.5 text-left',
                     activePresetId === 'none' && 'glass-selected'
                   )}
                 >
                   <div className="flex aspect-[4/3] w-full items-center justify-center rounded-lg bg-black/40 text-2xs text-ink-subtle">
                     Original
                   </div>
-                  <div className="mt-1.5 px-1">
+                  <div className="mt-1.5 min-w-0 px-1">
                     <p className="truncate text-xs font-medium text-ink">Original</p>
                     <p className="truncate text-2xs text-ink-subtle">Unedited photo</p>
                   </div>
@@ -265,7 +278,7 @@ export function PhotoInspector({
                       onClick={() => applyPreset(preset)}
                       title={preset.description}
                       className={cn(
-                        'glass-tile glass-tile-hover group flex flex-col overflow-hidden rounded-xl p-1.5 text-left',
+                        'glass-tile glass-tile-hover group flex min-w-0 flex-col overflow-hidden rounded-xl p-1.5 text-left',
                         selected && 'glass-selected'
                       )}
                     >
@@ -283,7 +296,7 @@ export function PhotoInspector({
                           </div>
                         )}
                       </div>
-                      <div className="mt-1.5 px-1">
+                      <div className="mt-1.5 min-w-0 px-1">
                         <p className="truncate text-xs font-medium text-ink">{preset.name}</p>
                         <p className="truncate text-2xs text-ink-subtle">{preset.subtitle}</p>
                       </div>
@@ -295,9 +308,9 @@ export function PhotoInspector({
               <div className="space-y-2">
                 {customPresets.length === 0 ? (
                   <div className="glass-tile rounded-xl p-4 text-center">
-                    <p className="text-xs font-medium text-ink">No saved presets yet</p>
-                    <p className="mt-1 text-2xs text-ink-subtle">
-                      Dial in a Spotlight, Clean Skin, and LUT recipe, then save it here for reuse.
+                    <p className="text-xs font-medium text-ink">No saved looks yet</p>
+                    <p className="mt-1 text-2xs leading-relaxed text-ink-subtle">
+                      Dial in Spotlight, skin, and color settings, then save them here to reuse on other photos.
                     </p>
                   </div>
                 ) : (
@@ -317,8 +330,8 @@ export function PhotoInspector({
                       >
                         <p className="truncate text-xs font-medium text-ink">{preset.name}</p>
                         <p className="truncate text-2xs text-ink-subtle">
-                          {preset.state.flash.enabled ? `Flash ${preset.state.flash.intensity}% · ` : ''}
-                          LUT {preset.state.lut.presetId}
+                          {preset.state.flash.enabled ? `Spotlight ${preset.state.flash.intensity}% · ` : ''}
+                          Look {preset.state.lut.presetId}
                         </p>
                       </button>
                       <Button
@@ -335,17 +348,19 @@ export function PhotoInspector({
               </div>
             )}
 
-            {/* Import .cube & Save Custom Preset actions */}
-            <div className="space-y-2 border-t border-white/[0.07] pt-3">
+            {/* Import .cube & Save Custom Look */}
+            <section className="glass-tile space-y-2.5 rounded-xl p-3">
+              <span className="eyebrow">Custom looks</span>
               <div className="flex items-center gap-2">
                 <Button
                   size="sm"
-                  className="flex-1"
+                  variant="secondary"
+                  className="min-w-0 flex-1"
                   disabled={!hasImage}
                   icon={<FileUp className="h-3.5 w-3.5" />}
                   onClick={onImportCube}
                 >
-                  Import .cube LUT
+                  Import .cube
                 </Button>
                 <Button
                   size="sm"
@@ -358,10 +373,10 @@ export function PhotoInspector({
                 </Button>
               </div>
               {savingPreset && (
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 border-t border-white/[0.08] pt-2.5">
                   <TextInput
                     inputSize="sm"
-                    placeholder="Preset name…"
+                    placeholder="Look name…"
                     value={presetName}
                     onChange={(e) => setPresetName(e.target.value)}
                     onKeyDown={(e) => {
@@ -373,19 +388,19 @@ export function PhotoInspector({
                   </Button>
                 </div>
               )}
-            </div>
+            </section>
           </>
         )}
 
         {/* ─── TAB 2: SPOTLIGHT & MASK BRUSH ────────────────────────────── */}
         {tab === 'flash' && (
           <>
-            <div className="glass-tile rounded-xl p-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-semibold text-ink">Spotlight</p>
-                  <p className="text-2xs text-ink-subtle">
-                    Subject-separated frontal light with 3D contour relief
+            <section className="glass-tile space-y-3 rounded-xl p-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="eyebrow">Spotlight</span>
+                  <p className="mt-1 text-2xs leading-relaxed text-ink-subtle">
+                    Subject-separated front light with natural 3D contour relief.
                   </p>
                 </div>
                 <Switch
@@ -395,11 +410,11 @@ export function PhotoInspector({
                   onChange={(enabled) => updateFlash({ enabled }, true)}
                 />
               </div>
-              <div className="mt-2.5 flex items-center gap-2">
+              <div className="flex items-center gap-2">
                 <Button
                   size="sm"
                   variant="primary"
-                  className="flex-1"
+                  className="min-w-0 flex-1"
                   loading={analyzingFlash}
                   disabled={!hasImage}
                   icon={<Zap className="h-3.5 w-3.5" />}
@@ -419,14 +434,15 @@ export function PhotoInspector({
                 />
               </div>
               {relightStatus && (
-                <p className="mt-2 text-2xs leading-relaxed text-ink-muted">{relightStatus}</p>
+                <p className="text-2xs leading-relaxed text-ink-muted">{relightStatus}</p>
               )}
-            </div>
+            </section>
 
-            <div className="space-y-3">
+            <section className="glass-tile space-y-3 rounded-xl p-3">
+              <span className="eyebrow">Light</span>
               <PhotoSlider
-                label="Flash Intensity"
-                hint="60–80% preserves natural shadow depth (70% default)"
+                label="Flash intensity"
+                hint="60–80% keeps natural shadow depth (70% default)"
                 value={editState.flash.intensity}
                 min={0}
                 max={100}
@@ -438,8 +454,8 @@ export function PhotoInspector({
                 onChange={(intensity) => updateFlash({ intensity })}
               />
               <PhotoSlider
-                label="3D Contour Pop"
-                hint="Normal-aware frontal lighting relief across face & shoulders"
+                label="3D contour"
+                hint="Adds subtle front-light depth across face and shoulders"
                 value={editState.flash.contourDepth}
                 min={0}
                 max={100}
@@ -450,8 +466,8 @@ export function PhotoInspector({
                 onChange={(contourDepth) => updateFlash({ contourDepth })}
               />
               <PhotoSlider
-                label="Background Retention"
-                hint="Keeps dim nightlife / indoor ambiance dark and moody"
+                label="Background depth"
+                hint="Keeps dim night and indoor backgrounds moody"
                 value={editState.flash.ambientRetention}
                 min={0}
                 max={100}
@@ -462,8 +478,8 @@ export function PhotoInspector({
                 onChange={(ambientRetention) => updateFlash({ ambientRetention })}
               />
               <PhotoSlider
-                label="Edge Harmonization"
-                hint="Softens foreground silhouette wrap to avoid cutout halos"
+                label="Edge blend"
+                hint="Softens subject edges to prevent cutout halos"
                 value={editState.flash.edgeHarmonize}
                 min={0}
                 max={100}
@@ -474,8 +490,8 @@ export function PhotoInspector({
                 onChange={(edgeHarmonize) => updateFlash({ edgeHarmonize })}
               />
               <PhotoSlider
-                label="Flash Warmth"
-                hint="Cool xenon (-50) to warm bounce (+50)"
+                label="Flash warmth"
+                hint="Cool light (-50) to warm bounce (+50)"
                 value={editState.flash.warmth}
                 min={-50}
                 max={50}
@@ -485,7 +501,7 @@ export function PhotoInspector({
                 onChange={(warmth) => updateFlash({ warmth })}
               />
               <PhotoSlider
-                label="Flash Beam Spread"
+                label="Beam spread"
                 value={Math.round(editState.flash.focusRadius * 100)}
                 min={18}
                 max={90}
@@ -496,8 +512,8 @@ export function PhotoInspector({
                 onChange={(val) => updateFlash({ focusRadius: val / 100 })}
               />
               <PhotoSlider
-                label="Eye Catchlights"
-                hint="Subtle specular glint inside detected eyes aligned to the active flash angle"
+                label="Eye catchlights"
+                hint="Subtle glint inside detected eyes aligned to the active light angle"
                 value={editState.flash.catchlights}
                 min={0}
                 max={100}
@@ -507,67 +523,70 @@ export function PhotoInspector({
                 onChangeStart={beginDrag}
                 onChange={(catchlights) => updateFlash({ catchlights })}
               />
-            </div>
+            </section>
 
-            {/* Interactive 3D Flash Light Direction */}
-            <div className="glass-tile space-y-2 rounded-xl p-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="eyebrow inline-flex items-center gap-1">
-                  <Sun className="h-3 w-3" />
-                  3D Flash Angle
-                </span>
-                <span className="font-mono text-2xs tabular text-ink-subtle" data-testid="flash-direction-readout">
-                  {describeFlashDirection(editState.flash.lightX, editState.flash.lightY)} ({editState.flash.lightX >= 0 ? '+' : ''}
-                  {Math.round(editState.flash.lightX * 100)}, {editState.flash.lightY >= 0 ? '+' : ''}
-                  {Math.round(editState.flash.lightY * 100)})
-                </span>
+            {/* Light Angle & Focus Point */}
+            <section className="glass-tile space-y-3 rounded-xl p-3">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="eyebrow inline-flex items-center gap-1">
+                    <Sun className="h-3 w-3" />
+                    Light angle
+                  </span>
+                  <span className="truncate font-mono text-2xs tabular text-ink-subtle" data-testid="flash-direction-readout">
+                    {describeFlashDirection(editState.flash.lightX, editState.flash.lightY)} ({editState.flash.lightX >= 0 ? '+' : ''}
+                    {Math.round(editState.flash.lightX * 100)}, {editState.flash.lightY >= 0 ? '+' : ''}
+                    {Math.round(editState.flash.lightY * 100)})
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-2xs leading-relaxed text-ink-subtle">
+                    Drag the light handle on the canvas to steer face shading.
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={!hasImage || !editState.flash.enabled}
+                    onClick={onResetFlashDirection}
+                  >
+                    Center
+                  </Button>
+                </div>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-2xs leading-relaxed text-ink-subtle">
-                  Drag the light handle on the canvas to steer 3D face shading.
-                </p>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={!hasImage || !editState.flash.enabled}
-                  onClick={onResetFlashDirection}
-                >
-                  Center
-                </Button>
-              </div>
-            </div>
 
-            {/* Interactive Face Focus Point */}
-            <div className="glass-tile space-y-2 rounded-xl p-3">
-              <div className="flex items-center justify-between">
-                <span className="eyebrow">Flash Focus Point</span>
-                <span className="font-mono text-2xs tabular text-ink-subtle">
-                  {Math.round(editState.flash.focusX * 100)}%, {Math.round(editState.flash.focusY * 100)}%
-                </span>
+              <div className="space-y-2 border-t border-white/[0.08] pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="eyebrow">Focus point</span>
+                  <span className="font-mono text-2xs tabular text-ink-subtle">
+                    {Math.round(editState.flash.focusX * 100)}%, {Math.round(editState.flash.focusY * 100)}%
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant={pickingFocus ? 'primary' : 'secondary'}
+                    className="min-w-0 flex-1"
+                    disabled={!hasImage}
+                    icon={<Crosshair className="h-3.5 w-3.5" />}
+                    onClick={onTogglePickFocus}
+                  >
+                    {pickingFocus ? 'Click subject…' : 'Set focus point'}
+                  </Button>
+                  <Button size="sm" variant="ghost" disabled={!hasImage} onClick={onResetFocus}>
+                    Auto
+                  </Button>
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant={pickingFocus ? 'primary' : 'secondary'}
-                  className="flex-1"
-                  disabled={!hasImage}
-                  icon={<Crosshair className="h-3.5 w-3.5" />}
-                  onClick={onTogglePickFocus}
-                >
-                  {pickingFocus ? 'Click subject on canvas…' : 'Set focus point'}
-                </Button>
-                <Button size="sm" variant="ghost" disabled={!hasImage} onClick={onResetFocus}>
-                  Auto
-                </Button>
-              </div>
-            </div>
+            </section>
 
             {/* Selective Mask Brush / Eraser */}
-            <div className="glass-tile space-y-3 rounded-xl p-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-semibold text-ink">Mask Brush &amp; Eraser</p>
-                  <p className="text-2xs text-ink-subtle">Erase flash off clothes or restore subject</p>
+            <section className="glass-tile space-y-3 rounded-xl p-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="eyebrow">Mask brush</span>
+                  <p className="mt-1 text-2xs leading-relaxed text-ink-subtle">
+                    Erase light from clothes or restore the subject.
+                  </p>
                 </div>
                 <Switch
                   checked={maskBrush.active}
@@ -577,18 +596,19 @@ export function PhotoInspector({
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
                 <Segmented<'erase' | 'restore'>
                   label="Mask brush mode"
                   size="sm"
                   value={maskBrush.mode}
                   onChange={(mode) => updateMaskBrush({ mode, active: true })}
+                  className="photo-inspector-segmented-2 min-w-0 flex-1"
                   options={[
                     {
                       value: 'erase',
                       label: (
                         <span className="inline-flex items-center gap-1">
-                          <Eraser className="h-3 w-3" />
+                          <Eraser className="h-3 w-3 shrink-0" />
                           Erase
                         </span>
                       )
@@ -597,7 +617,7 @@ export function PhotoInspector({
                       value: 'restore',
                       label: (
                         <span className="inline-flex items-center gap-1">
-                          <Paintbrush className="h-3 w-3" />
+                          <Paintbrush className="h-3 w-3 shrink-0" />
                           Restore
                         </span>
                       )
@@ -610,7 +630,7 @@ export function PhotoInspector({
               </div>
 
               <PhotoSlider
-                label="Brush Size"
+                label="Brush size"
                 value={maskBrush.size}
                 min={2}
                 max={24}
@@ -620,7 +640,7 @@ export function PhotoInspector({
                 onChange={(size) => updateMaskBrush({ size })}
               />
               <PhotoSlider
-                label="Feather Softness"
+                label="Feather softness"
                 value={maskBrush.softness}
                 min={0}
                 max={100}
@@ -630,8 +650,8 @@ export function PhotoInspector({
                 onChange={(softness) => updateMaskBrush({ softness })}
               />
 
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-ink-muted">Show subject mask overlay</span>
+              <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] pt-2.5 text-xs">
+                <span className="truncate text-ink-muted">Show subject mask overlay</span>
                 <Switch
                   checked={maskBrush.showOverlay}
                   disabled={!hasImage}
@@ -639,18 +659,18 @@ export function PhotoInspector({
                   onChange={(showOverlay) => updateMaskBrush({ showOverlay })}
                 />
               </div>
-            </div>
+            </section>
 
-            {/* Pluggable Neural Relighting Provider */}
-            <div className="glass-tile rounded-xl p-3">
+            {/* Pluggable Relighting Provider */}
+            <section className="glass-tile rounded-xl p-3">
               <button
                 type="button"
                 onClick={() => setShowProviderPanel((v) => !v)}
                 className="flex w-full items-center justify-between gap-2 text-left"
               >
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink">
-                  <Server className="h-3.5 w-3.5 text-ink-subtle" />
-                  Relighting Engine
+                <span className="eyebrow inline-flex items-center gap-1.5">
+                  <Server className="h-3 w-3" />
+                  Relighting engine
                 </span>
                 <Badge tone={relightConfig.mode === 'external-api' ? 'accent' : 'neutral'}>
                   {relightConfig.mode === 'external-api' ? relightConfig.model.toUpperCase() : 'Local GPU'}
@@ -658,12 +678,13 @@ export function PhotoInspector({
               </button>
 
               {showProviderPanel && (
-                <div className="mt-3 space-y-2.5 border-t border-white/[0.07] pt-3">
+                <div className="mt-3 space-y-2.5 border-t border-white/[0.08] pt-3">
                   <Segmented<'local-gpu' | 'external-api'>
                     label="Relighting engine mode"
                     size="sm"
                     value={relightConfig.mode}
                     onChange={(mode) => setRelightConfig({ mode })}
+                    className="photo-inspector-segmented-2 w-full"
                     options={[
                       { value: 'local-gpu', label: 'Local GPU' },
                       { value: 'external-api', label: 'Neural API' }
@@ -671,32 +692,27 @@ export function PhotoInspector({
                   />
                   {relightConfig.mode === 'external-api' ? (
                     <>
-                      <div className="rounded-lg border border-amber-400/25 bg-amber-500/10 p-2.5 text-2xs leading-relaxed text-ink">
-                        <div className="flex items-start gap-2">
-                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
-                          <div>
-                            <p className="font-medium text-ink">External Upload Notice</p>
-                            <p className="mt-0.5 text-ink-muted">
-                              Running Neural API uploads a downscaled copy of your current photo to the configured endpoint URL. Keep{' '}
-                              <span className="text-ink">Local GPU</span> active for 100% offline editing.
-                            </p>
-                          </div>
-                        </div>
-                        <label className="mt-2 flex cursor-pointer items-center gap-2 text-2xs text-ink">
+                      <Callout tone="warning" title={<span className="text-xs">External upload notice</span>} className="p-2.5">
+                        <p className="text-2xs leading-relaxed text-ink-muted">
+                          Running Neural API uploads a downscaled copy of your current photo to the configured endpoint URL. Keep{' '}
+                          <span className="text-ink">Local GPU</span> active for 100% offline editing.
+                        </p>
+                        <label className="mt-2 flex cursor-pointer items-start gap-2 text-2xs leading-snug text-ink">
                           <input
                             type="checkbox"
-                            className="h-3.5 w-3.5 rounded border-white/25 bg-black/40 accent-[rgb(var(--accent))]"
+                            className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-white/25 bg-black/40 accent-[rgb(var(--accent))]"
                             checked={relightConfig.uploadConsent}
                             onChange={(e) => setRelightConfig({ uploadConsent: e.target.checked })}
                           />
                           <span>I understand my photo will be uploaded to this endpoint</span>
                         </label>
-                      </div>
+                      </Callout>
                       <Segmented<'ic-light' | 'custom' | 'cft'>
                         label="Neural relighting model"
                         size="sm"
                         value={relightConfig.model}
                         onChange={(model) => setRelightConfig({ model })}
+                        className="photo-inspector-segmented-3 w-full"
                         options={[
                           { value: 'ic-light', label: 'IC-Light' },
                           { value: 'custom', label: 'Custom' },
@@ -711,11 +727,11 @@ export function PhotoInspector({
                         value={relightConfig.endpointUrl}
                         onChange={(e) => setRelightConfig({ endpointUrl: e.target.value })}
                       />
-                      <div className="space-y-1.5 rounded-lg border border-white/[0.07] bg-black/25 p-2.5">
+                      <div className="glass-well space-y-1.5 rounded-lg p-2.5">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1 text-2xs font-medium text-ink-muted">
-                            <KeyRound className="h-3 w-3" />
-                            Bearer Token (Main Keychain)
+                          <span className="inline-flex min-w-0 items-center gap-1 truncate text-2xs font-medium text-ink-muted">
+                            <KeyRound className="h-3 w-3 shrink-0" />
+                            Bearer token (main keychain)
                           </span>
                           <Badge tone={keyStatus.hasApiKey ? 'success' : 'neutral'}>
                             {keyStatus.source === 'saved'
@@ -756,44 +772,41 @@ export function PhotoInspector({
                         {keyMessage && <p className="text-2xs text-ink-muted">{keyMessage}</p>}
                       </div>
                       <p className="text-2xs leading-relaxed text-ink-subtle">
-                        Calls your HTTPS or local loopback worker via Electron main-process IPC with redirects disabled. Use a compatible local HTTP relighting worker, or rely on Local GPU.
+                        Calls your HTTPS or local worker via the main process with redirects disabled, or stay on Local GPU for offline editing.
                       </p>
                     </>
                   ) : (
                     <p className="text-2xs leading-relaxed text-ink-subtle">
-                      Zero-download 4-pass WebGL2 analytical 3D face-normal relighting runs locally at 60fps.
+                      Runs locally on your GPU at 60 fps with no downloads or uploads.
                     </p>
                   )}
                 </div>
               )}
-            </div>
+            </section>
           </>
         )}
 
-        {/* ─── TAB 3: CLEAN SKIN ENGINE ──────────────────────────────────── */}
+        {/* ─── TAB 3: CLEAN SKIN ─────────────────────────────────────────── */}
         {tab === 'clean' && (
           <>
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-xs font-semibold text-ink">Clean Skin &amp; Tone Engine</p>
-                <p className="text-2xs text-ink-subtle">De-yellowing, specular oil control &amp; skin gamut guard</p>
+            <section className="glass-tile space-y-3 rounded-xl p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="eyebrow">Skin texture</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  iconOnly
+                  aria-label="Reset Clean Skin"
+                  tooltip="Reset skin controls"
+                  disabled={!hasImage}
+                  onClick={() => resetSection('skin')}
+                  icon={<RotateCcw className="h-3.5 w-3.5" />}
+                />
               </div>
-              <Button
-                size="sm"
-                variant="ghost"
-                iconOnly
-                aria-label="Reset Clean Skin"
-                tooltip="Reset Clean Skin controls"
-                disabled={!hasImage}
-                onClick={() => resetSection('skin')}
-                icon={<RotateCcw className="h-3.5 w-3.5" />}
-              />
-            </div>
 
-            <div className="space-y-3.5">
               <PhotoSlider
-                label="Skin Smooth"
-                hint="Frequency-separated smoothing that evens blotchiness while keeping pores, eyes, brows, and lips razor sharp"
+                label="Skin smooth"
+                hint="Evens blotchiness while keeping pores, eyes, brows, and lips sharp"
                 value={editState.skin.skinSmoothing}
                 min={0}
                 max={100}
@@ -804,8 +817,8 @@ export function PhotoInspector({
                 onChange={(skinSmoothing) => updateSkin({ skinSmoothing })}
               />
               <PhotoSlider
-                label="Under-Eye Lift"
-                hint="Gently lifts and de-darkens the crescent zone below detected eyes while preserving natural skin texture"
+                label="Under-eye lift"
+                hint="Gently brightens shadows below detected eyes while keeping natural texture"
                 value={editState.skin.underEyeLift}
                 min={0}
                 max={100}
@@ -816,8 +829,24 @@ export function PhotoInspector({
                 onChange={(underEyeLift) => updateSkin({ underEyeLift })}
               />
               <PhotoSlider
-                label="Anti-Yellowing"
-                hint="Neutralizes muddy yellow-green indoor casts in skin midtones"
+                label="Shine control"
+                hint="Softens bright specular oil shine on facial highlights"
+                value={editState.skin.highlightRollOff}
+                min={0}
+                max={100}
+                defaultValue={0}
+                unit="%"
+                disabled={!hasImage}
+                onChangeStart={beginDrag}
+                onChange={(highlightRollOff) => updateSkin({ highlightRollOff })}
+              />
+            </section>
+
+            <section className="glass-tile space-y-3 rounded-xl p-3">
+              <span className="eyebrow">Skin tone</span>
+              <PhotoSlider
+                label="Anti-yellowing"
+                hint="Neutralizes yellow-green indoor casts in skin midtones"
                 value={editState.skin.deYellow}
                 min={0}
                 max={100}
@@ -828,7 +857,7 @@ export function PhotoInspector({
                 onChange={(deYellow) => updateSkin({ deYellow })}
               />
               <PhotoSlider
-                label="Rosy ↔ Porcelain Tone"
+                label="Rosy to porcelain"
                 hint="Negative = warm rosy · Positive = cool porcelain"
                 value={editState.skin.porcelainTone}
                 min={-50}
@@ -839,32 +868,8 @@ export function PhotoInspector({
                 onChange={(porcelainTone) => updateSkin({ porcelainTone })}
               />
               <PhotoSlider
-                label="Highlight Roll-Off / Oil Control"
-                hint="Soft-knee HDR compression on bright facial specular hotspots"
-                value={editState.skin.highlightRollOff}
-                min={0}
-                max={100}
-                defaultValue={0}
-                unit="%"
-                disabled={!hasImage}
-                onChangeStart={beginDrag}
-                onChange={(highlightRollOff) => updateSkin({ highlightRollOff })}
-              />
-              <PhotoSlider
-                label="Skin-Tone Protection"
-                hint="Keeps skin inside a natural gamut under aggressive stylized 3D LUTs"
-                value={editState.skin.skinProtection}
-                min={0}
-                max={100}
-                defaultValue={75}
-                unit="%"
-                disabled={!hasImage}
-                onChangeStart={beginDrag}
-                onChange={(skinProtection) => updateSkin({ skinProtection })}
-              />
-              <PhotoSlider
-                label="Skin Luminous Clarity"
-                hint="Gentle midtone lift localized strictly to detected skin regions"
+                label="Skin clarity"
+                hint="Gentle midtone brightness limited to detected skin"
                 value={editState.skin.skinClarity}
                 min={0}
                 max={100}
@@ -874,52 +879,71 @@ export function PhotoInspector({
                 onChangeStart={beginDrag}
                 onChange={(skinClarity) => updateSkin({ skinClarity })}
               />
-            </div>
+              <PhotoSlider
+                label="Skin-tone protection"
+                hint="Keeps skin tones natural under strong stylized presets"
+                value={editState.skin.skinProtection}
+                min={0}
+                max={100}
+                defaultValue={75}
+                unit="%"
+                disabled={!hasImage}
+                onChangeStart={beginDrag}
+                onChange={(skinProtection) => updateSkin({ skinProtection })}
+              />
+            </section>
 
-            <div className="glass-tile rounded-xl p-3 text-2xs leading-relaxed text-ink-subtle">
-              Clean Skin runs in <span className="text-ink-muted">Pass 3</span> before stylized 3D LUT grading, while{' '}
-              <span className="text-ink-muted">Skin-Tone Protection</span> guards skin chrominance in{' '}
-              <span className="text-ink-muted">Pass 4</span> so stylized presets stay crisp and natural.
-            </div>
+            <p className="px-1 text-2xs leading-relaxed text-ink-subtle">
+              Skin adjustments run before color presets, while skin-tone protection keeps faces natural under bold looks.
+            </p>
           </>
         )}
 
-        {/* ─── TAB 4: PRO ADJUSTMENTS ───────────────────────────────────── */}
+        {/* ─── TAB 4: ADJUST ─────────────────────────────────────────────── */}
         {tab === 'adjust' && (
           <>
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-semibold text-ink">Pro Adjustments</p>
-              <Button
-                size="sm"
-                variant="ghost"
-                iconOnly
-                aria-label="Reset adjustments"
-                tooltip="Reset all pro adjustments"
-                disabled={!hasImage}
-                onClick={() => resetSection('adjustments')}
-                icon={<RotateCcw className="h-3.5 w-3.5" />}
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={<Wand2 className="h-3.5 w-3.5" />}
-                disabled={!hasImage || !autoAdjust}
-                tooltip={autoAdjust ? 'Correct exposure and white balance before applying a look. Analysed on this computer.' : 'Available once the photo has been analysed'}
-                onClick={() => {
-                  if (!autoAdjust) return
-                  const { exposure, temperature, tint, shadows, blacks, whites } = autoAdjust
-                  updateAdjustments({ exposure, temperature, tint, shadows, blacks, whites }, true)
-                  setAutoNote(autoAdjust.notes.length ? `Auto: ${autoAdjust.notes.join(', ')}` : 'Auto: this photo already looks balanced')
-                }}
-              >
-                Auto
-              </Button>
-              {autoNote && <span className="truncate text-2xs text-ink-subtle" data-testid="photo-auto-note">{autoNote}</span>}
-            </div>
+            <section className="glass-tile space-y-2.5 rounded-xl p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="eyebrow">Adjust</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  iconOnly
+                  aria-label="Reset adjustments"
+                  tooltip="Reset all adjustments"
+                  disabled={!hasImage}
+                  onClick={() => resetSection('adjustments')}
+                  icon={<RotateCcw className="h-3.5 w-3.5" />}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <p className="min-w-0 flex-1 text-2xs leading-relaxed text-ink-subtle">
+                  Balance exposure and white balance automatically.
+                </p>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={<Wand2 className="h-3.5 w-3.5" />}
+                  disabled={!hasImage || !autoAdjust}
+                  tooltip={autoAdjust ? 'Correct exposure and white balance before applying a look. Analysed on this computer.' : 'Available once the photo has been analysed'}
+                  onClick={() => {
+                    if (!autoAdjust) return
+                    const { exposure, temperature, tint, shadows, blacks, whites } = autoAdjust
+                    updateAdjustments({ exposure, temperature, tint, shadows, blacks, whites }, true)
+                    setAutoNote(autoAdjust.notes.length ? `Auto: ${autoAdjust.notes.join(', ')}` : 'Auto: this photo already looks balanced')
+                  }}
+                >
+                  Auto
+                </Button>
+              </div>
+              {autoNote && (
+                <p className="border-t border-white/[0.08] pt-2 text-2xs leading-relaxed text-ink-muted" data-testid="photo-auto-note">
+                  {autoNote}
+                </p>
+              )}
+            </section>
 
-            <section className="space-y-2.5">
+            <section className="glass-tile space-y-3 rounded-xl p-3">
               <p className="eyebrow">Light</p>
               <PhotoSlider label="Exposure" value={editState.adjustments.exposure} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(exposure) => updateAdjustments({ exposure })} />
               <PhotoSlider label="Contrast" value={editState.adjustments.contrast} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(contrast) => updateAdjustments({ contrast })} />
@@ -929,7 +953,7 @@ export function PhotoInspector({
               <PhotoSlider label="Blacks" value={editState.adjustments.blacks} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(blacks) => updateAdjustments({ blacks })} />
             </section>
 
-            <section className="space-y-2.5 border-t border-white/[0.07] pt-3">
+            <section className="glass-tile space-y-3 rounded-xl p-3">
               <p className="eyebrow">Color</p>
               <PhotoSlider label="Temperature" value={editState.adjustments.temperature} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(temperature) => updateAdjustments({ temperature })} />
               <PhotoSlider label="Tint" value={editState.adjustments.tint} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(tint) => updateAdjustments({ tint })} />
@@ -937,12 +961,12 @@ export function PhotoInspector({
               <PhotoSlider label="Saturation" value={editState.adjustments.saturation} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(saturation) => updateAdjustments({ saturation })} />
             </section>
 
-            <section className="space-y-2.5 border-t border-white/[0.07] pt-3">
-              <p className="eyebrow">Detail &amp; Finish</p>
+            <section className="glass-tile space-y-3 rounded-xl p-3">
+              <p className="eyebrow">Detail &amp; finish</p>
               <PhotoSlider label="Clarity" value={editState.adjustments.clarity} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(clarity) => updateAdjustments({ clarity })} />
               <PhotoSlider label="Sharpness" value={editState.adjustments.sharpness} min={0} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(sharpness) => updateAdjustments({ sharpness })} />
-              <PhotoSlider label="Flash Halation / Glow" value={editState.adjustments.halation} min={0} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(halation) => updateAdjustments({ halation })} />
-              <PhotoSlider label="Fine Grain" value={editState.adjustments.grain} min={0} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(grain) => updateAdjustments({ grain })} />
+              <PhotoSlider label="Halation glow" value={editState.adjustments.halation} min={0} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(halation) => updateAdjustments({ halation })} />
+              <PhotoSlider label="Fine grain" value={editState.adjustments.grain} min={0} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(grain) => updateAdjustments({ grain })} />
               <PhotoSlider label="Vignette" value={editState.adjustments.vignette} min={-100} max={100} disabled={!hasImage} onChangeStart={beginDrag} onChange={(vignette) => updateAdjustments({ vignette })} />
             </section>
           </>

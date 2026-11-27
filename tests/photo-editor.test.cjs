@@ -554,3 +554,103 @@ test('external neural relight bridge validates URLs/payloads, uses main-process 
   assert.equal(errRes.ok, false)
   assert.match(errRes.error, /HTTP 500/)
 })
+
+test('Segmented keeps radiogroup default output unchanged and completes ARIA tablist/tabpanel wiring', () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const uiCode = buildSync({
+    stdin: {
+      contents: `
+        export { Segmented } from './src/renderer/components/ui/Segmented';
+        export { PhotoInspector } from './src/renderer/components/photo/PhotoInspector';
+      `,
+      resolveDir: path.resolve(__dirname, '..'),
+      loader: 'ts'
+    },
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    packages: 'external',
+    jsx: 'automatic',
+    write: false
+  }).outputFiles[0].text
+
+  const mod = { exports: {} }
+  const prevWindow = globalThis.window
+  globalThis.window = { bridgeclip: {} }
+  const originalUseSyncExternalStore = React.useSyncExternalStore
+  React.useSyncExternalStore = (_subscribe, getSnapshot) => getSnapshot()
+  try {
+    new Function('module', 'exports', 'require', uiCode)(mod, mod.exports, require)
+    const { Segmented, PhotoInspector } = mod.exports
+
+    // 1. Default Segmented mode stays byte-identical: radiogroup/radio + aria-checked, no tab/panel attrs
+    const defaultHtml = renderToStaticMarkup(
+      React.createElement(Segmented, {
+        label: 'Format',
+        value: 'jpeg',
+        onChange: () => {},
+        options: [
+          { value: 'png', label: 'PNG' },
+          { value: 'jpeg', label: 'JPEG' }
+        ]
+      })
+    )
+    assert.match(defaultHtml, /role="radiogroup"/)
+    assert.match(defaultHtml, /role="radio"[^>]*aria-checked="false"[^>]*tabindex="-1"/)
+    assert.match(defaultHtml, /role="radio"[^>]*aria-checked="true"[^>]*tabindex="0"/)
+    assert.doesNotMatch(defaultHtml, /role="tab"/)
+    assert.doesNotMatch(defaultHtml, /aria-selected=/)
+    assert.doesNotMatch(defaultHtml, /aria-controls=/)
+    assert.doesNotMatch(defaultHtml, /\sid="/)
+
+    // 2. Tablist mode emits complete ARIA tab semantics (role=tab, aria-selected, roving tabIndex, id + aria-controls)
+    const tablistHtml = renderToStaticMarkup(
+      React.createElement(Segmented, {
+        role: 'tablist',
+        idPrefix: 'stills',
+        label: 'Inspector sections',
+        value: 'adjust',
+        onChange: () => {},
+        options: [
+          { value: 'presets', label: 'Presets' },
+          { value: 'adjust', label: 'Adjust' }
+        ]
+      })
+    )
+    assert.match(tablistHtml, /role="tablist"/)
+    assert.match(tablistHtml, /id="stills-tab-presets"[^>]*role="tab"[^>]*aria-selected="false"[^>]*aria-controls="stills-panel"[^>]*tabindex="-1"/)
+    assert.match(tablistHtml, /id="stills-tab-adjust"[^>]*role="tab"[^>]*aria-selected="true"[^>]*aria-controls="stills-panel"[^>]*tabindex="0"/)
+    assert.doesNotMatch(tablistHtml, /aria-checked=/)
+
+    // 3. PhotoInspector wires its tablist to its tabpanel via aria-controls + aria-labelledby
+    const inspectorHtml = renderToStaticMarkup(
+      React.createElement(PhotoInspector, {
+        tab: 'adjust',
+        onTabChange: () => {},
+        hasImage: true,
+        thumbnails: {},
+        analyzingFlash: false,
+        relightStatus: null,
+        pickingFocus: false,
+        onTogglePickFocus: () => {},
+        onResetFocus: () => {},
+        onResetFlashDirection: () => {},
+        onRunFlashAnalysis: () => {},
+        onClearMask: () => {},
+        onImportCube: () => {}
+      })
+    )
+    const tabMatch = inspectorHtml.match(/id="([^"]+-tab-adjust)"[^>]*role="tab"[^>]*aria-selected="true"[^>]*aria-controls="([^"]+-panel)"/)
+    assert.ok(tabMatch, 'expected active Adjust tab with id, role=tab, aria-selected=true, and aria-controls')
+    const [, tabId, panelId] = tabMatch
+    assert.match(
+      inspectorHtml,
+      new RegExp(`id="${panelId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*role="tabpanel"[^>]*aria-labelledby="${tabId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`),
+      'expected inspector body to render role=tabpanel linked by id and aria-labelledby'
+    )
+  } finally {
+    React.useSyncExternalStore = originalUseSyncExternalStore
+    globalThis.window = prevWindow
+  }
+})
