@@ -22,19 +22,28 @@ const face = {
   box: [0.4, 0.2, 0.2, 0.25], score: 0.93, roll: 2.5,
   landmarks: { right_eye: [0.45, 0.3], left_eye: [0.55, 0.3], nose: [0.5, 0.35], mouth_right: [0.46, 0.4], mouth_left: [0.54, 0.4] }
 }
-const summary = { width: 800, height: 600, faces: [face], skin_model: 'faces', has_subject: true }
+const crop = { box: [0.1, 0, 0.5, 1], all_faces_inside: true }
+const summary = {
+  width: 800, height: 600, faces: [face], skin_model: 'faces', has_subject: true,
+  smart_crops: { basis: 'faces', crops: { '9:16': crop, '4:5': crop, '1:1': crop, '16:9': crop } }
+}
 
 test('worker summaries are accepted only in their documented, bounded shape', (t) => {
   const { mod } = load(t)
   const parsed = mod.parseWorkerSummary(summary)
   assert.equal(parsed.faces[0].landmarks.nose[0], 0.5)
   assert.equal(parsed.hasSubject, true)
+  assert.deepEqual(parsed.smartCrops.crops['4:5'], { box: [0.1, 0, 0.5, 1], allFacesInside: true })
   const bad = [
     null, { ...summary, width: 0 }, { ...summary, width: 9000 }, { ...summary, skin_model: 'magic' },
     { ...summary, faces: [{ ...face, box: [0, 0, 2, 0] }] },
     { ...summary, faces: [{ ...face, landmarks: { ...face.landmarks, nose: [0.5] } }] },
     { ...summary, faces: [{ ...face, roll: Number.NaN }] },
-    { ...summary, faces: new Array(17).fill(face) }
+    { ...summary, faces: new Array(17).fill(face) },
+    { ...summary, smart_crops: undefined },
+    { ...summary, smart_crops: { ...summary.smart_crops, basis: 'guess' } },
+    { ...summary, smart_crops: { basis: 'faces', crops: { ...summary.smart_crops.crops, '1:1': { box: [0, 0, 0, 1], all_faces_inside: true } } } },
+    { ...summary, smart_crops: { basis: 'faces', crops: { '9:16': crop } } }
   ]
   for (const value of bad) assert.throws(() => mod.parseWorkerSummary(value), /Invalid photo analysis/)
 })
@@ -82,6 +91,7 @@ test('a real image round-trips through the worker and the temp directory is remo
   assert.deepEqual(result.analysis.faces, [])
   assert.equal(result.analysis.skinModel, 'generic')
   assert.equal(result.analysis.subjectMask, null)
+  assert.equal(result.analysis.smartCrops.basis, 'center')
   assert.equal(mod.imageExtension(result.analysis.skinMask), 'png')
   assert.deepEqual(fs.readdirSync(temp), [])
 })

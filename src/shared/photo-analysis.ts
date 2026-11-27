@@ -29,6 +29,16 @@ export interface PhotoFace {
   landmarks: Record<PhotoLandmarkName, [number, number]>
 }
 
+export type PhotoCropAspect = '9:16' | '4:5' | '1:1' | '16:9'
+export const PHOTO_CROP_ASPECTS: readonly PhotoCropAspect[] = ['9:16', '4:5', '1:1', '16:9']
+
+export interface PhotoSmartCrops {
+  /** What the crops were composed around. */
+  basis: 'faces' | 'subject' | 'center'
+  /** Largest crop per aspect, eyes on the upper third; boxes normalized [x, y, w, h]. */
+  crops: Record<PhotoCropAspect, { box: [number, number, number, number]; allFacesInside: boolean }>
+}
+
 export interface PhotoAnalysis {
   width: number
   height: number
@@ -39,6 +49,7 @@ export interface PhotoAnalysis {
   skinMask: Uint8Array
   /** PNG bytes, 8-bit grey, width x height; null without a detected face. */
   subjectMask: Uint8Array | null
+  smartCrops: PhotoSmartCrops
 }
 
 export type PhotoAnalysisResult = { ok: true; analysis: PhotoAnalysis } | { ok: false; error: PhotoAnalysisErrorCode; message: string }
@@ -70,7 +81,24 @@ export function parseWorkerSummary(raw: unknown): Omit<PhotoAnalysis, 'skinMask'
       landmarks: Object.fromEntries(PHOTO_LANDMARK_NAMES.map((name) => [name, landmarks[name]])) as PhotoFace['landmarks']
     }
   })
-  return { width: width as number, height: height as number, faces, skinModel: value.skin_model, hasSubject: value.has_subject }
+  const rawCrops = value.smart_crops as Record<string, unknown> | null
+  const cropMap = rawCrops?.crops as Record<string, unknown> | undefined
+  if (!rawCrops || !['faces', 'subject', 'center'].includes(rawCrops.basis as string) || !cropMap || typeof cropMap !== 'object') {
+    throw new Error('Invalid photo analysis')
+  }
+  const crops = Object.fromEntries(PHOTO_CROP_ASPECTS.map((aspect) => {
+    const crop = cropMap[aspect] as Record<string, unknown> | undefined
+    const box = crop?.box
+    if (!crop || !Array.isArray(box) || box.length !== 4 || !box.every(unit) || (box[2] as number) <= 0 || (box[3] as number) <= 0 ||
+        typeof crop.all_faces_inside !== 'boolean') {
+      throw new Error('Invalid photo analysis')
+    }
+    return [aspect, { box: box as [number, number, number, number], allFacesInside: crop.all_faces_inside }]
+  })) as PhotoSmartCrops['crops']
+  return {
+    width: width as number, height: height as number, faces, skinModel: value.skin_model, hasSubject: value.has_subject,
+    smartCrops: { basis: rawCrops.basis as PhotoSmartCrops['basis'], crops }
+  }
 }
 
 /** PNG, JPEG or WebP by signature; the worker decodes nothing else. */
