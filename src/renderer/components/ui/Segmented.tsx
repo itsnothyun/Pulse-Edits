@@ -15,6 +15,8 @@ interface SegmentedProps<T extends string> {
   onChange: (value: T) => void
   size?: 'sm' | 'md'
   role?: 'radiogroup' | 'tablist'
+  /** In tablist mode, links tabs to `${idPrefix}-panel` via `id` and `aria-controls`. */
+  idPrefix?: string
   className?: string
 }
 
@@ -44,6 +46,7 @@ export function Segmented<T extends string>({
   onChange,
   size = 'md',
   role = 'radiogroup',
+  idPrefix,
   className
 }: SegmentedProps<T>): React.JSX.Element {
   const asTabs = role === 'tablist'
@@ -61,10 +64,12 @@ export function Segmented<T extends string>({
         return (
           <button
             key={option.value}
+            id={asTabs && idPrefix ? `${idPrefix}-tab-${option.value}` : undefined}
             type="button"
             role={asTabs ? 'tab' : 'radio'}
             aria-checked={asTabs ? undefined : selected}
             aria-selected={asTabs ? selected : undefined}
+            aria-controls={asTabs && idPrefix ? `${idPrefix}-panel` : undefined}
             tabIndex={selected ? 0 : -1}
             disabled={Boolean(option.disabled)}
             title={option.disabled}
