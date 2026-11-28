@@ -2,14 +2,15 @@ import { SavedStageTimings } from './StageBreakdown'
 import { registerNavigationCommit } from '../lib/navigation'
 import { nextCaptionRange } from '../lib/caption-ranges'
 import { cloneElement, isValidElement, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Aperture, Archive, Check, ChevronLeft, ChevronRight, ChevronDown, Download, Film, Loader2, Pause, Pencil, Play, Redo2, RotateCcw, Scissors, SkipBack, Undo2, X } from 'lucide-react'
+import { Aperture, Archive, Check, ChevronLeft, ChevronRight, ChevronDown, Download, Film, Loader2, Music2, Pause, Pencil, Play, Redo2, RotateCcw, Scissors, SkipBack, Undo2, X } from 'lucide-react'
 import { getApi } from '../lib/ipc'
 import { usePhotoEditorStore } from '../store/use-photo-editor-store'
 import { captureEditorStill } from '../lib/photo/frame-capture'
 import type { Page as AppPage } from './Sidebar'
 import { cn, errorMessage, formatTimecode, localFileUrl, parseTimecode } from '../lib/utils'
-import { EDITOR_REVISION_CONFLICT, cameraMarkers, snapFrame, stepFrame, candidateEdit, canAnimateScene, defaultCrop, editDuration, editSignature, editorProgress, framingAt, normalizeSceneTransitions, refineEdit, renderEditKey, resizeCrop, retimeScene, sceneAt, trimRange, type CandidateEdit, type Crop, type CropCorner, type EditorCandidate, type EditorQuestion, type EditorRange, type EditorScene, type EditorSession } from '../../shared/clip-editor'
+import { EDITOR_REVISION_CONFLICT, beatTimes, cameraMarkers, snapBeat, snapFrame, stepFrame, candidateEdit, canAnimateScene, defaultCrop, editDuration, editSignature, editorProgress, framingAt, normalizeSceneTransitions, refineEdit, renderEditKey, resizeCrop, retimeScene, sceneAt, trimRange, type CandidateEdit, type Crop, type CropCorner, type EditorCandidate, type EditorQuestion, type EditorRange, type EditorScene, type EditorSession } from '../../shared/clip-editor'
 import { CameraChanges, CameraScanButton } from './CameraChanges'
+import { BeatChanges } from './BeatChanges'
 import { ActionMenu } from './ui/ActionMenu'
 import { Button } from './ui/Button'
 import { ConfirmDialog } from './ui/ConfirmDialog'
@@ -70,6 +71,8 @@ export function ClipEditor({ outputDir, leading, onExports, onNavigate }: { outp
   const [cameraThreshold, setCameraThreshold] = useState(.08)
   const [selectedCamera, setSelectedCamera] = useState<number | null>(null)
   const deselectCamera = useCallback(() => setSelectedCamera(null), [])
+  const [snapBeats, setSnapBeats] = useState(true)
+  const [selectedBeat, setSelectedBeat] = useState<number | null>(null)
   const [timelineZoom, setTimelineZoom] = useState<'clip' | 'source' | [number, number]>('clip')
   const zoomWindow = Array.isArray(timelineZoom) ? timelineZoom : null
   const presentedTime = useRef<number | null>(null)
@@ -93,6 +96,10 @@ export function ClipEditor({ outputDir, leading, onExports, onNavigate }: { outp
   const candidate = edits[selected]
   const candidateRef = useRef(candidate); candidateRef.current = candidate
   const frames = candidate?.camera_scan?.frames ?? []
+  const beats = candidate ? beatTimes(candidate) : []
+  /** Snap tolerance in source ms: wide enough to feel like a magnet, short enough not to fight the user. */
+  const beatTolerance = 120
+  const aligned = (t: number): number => snapBeats ? snapBeat(beats, t, beatTolerance) : t
   const currentScene = candidate ? sceneAt(candidate, time) : null
   const key = JSON.stringify(edits.map(candidateEdit))
   const keyRef = useRef(key); keyRef.current = key
@@ -217,11 +224,11 @@ export function ClipEditor({ outputDir, leading, onExports, onNavigate }: { outp
   }
   const trim = (edge: 'in' | 'out', t: number): void => {
     if (!candidate) return
-    change({ ranges: trimRange(candidate.ranges, edge === 'in' ? 0 : candidate.ranges.length - 1, edge === 'in' ? 0 : 1, t, session!.project.duration_ms) })
+    change({ ranges: trimRange(candidate.ranges, edge === 'in' ? 0 : candidate.ranges.length - 1, edge === 'in' ? 0 : 1, aligned(t), session!.project.duration_ms) })
   }
   const split = (): void => {
     if (!candidate) return
-    const t = Math.round(time)
+    const t = Math.round(aligned(time))
     const ranges = candidate.ranges.flatMap(([a, b]): [number, number][] => t > a + 100 && t < b - 100 ? [[a, t], [t, b]] : [[a, b]])
     if (ranges.length <= 24) change({ ranges })
   }
@@ -330,17 +337,17 @@ export function ClipEditor({ outputDir, leading, onExports, onNavigate }: { outp
     return () => cancelAnimationFrame(frame)
   }, [])
 
-  const run = async (action: 'review' | 'export' | 'export-all' | 'scan-cameras'): Promise<void> => {
+  const run = async (action: 'review' | 'export' | 'export-all' | 'scan-cameras' | 'scan-beats'): Promise<void> => {
     if (!candidate || busy) return
     video.current?.pause(); setError(null); setNotice(null); setBatch(undefined); setBusy(action)
-    setProgress(action === 'scan-cameras' ? { phase: 'scan', percent: 0 } : undefined)
+    setProgress(action === 'scan-cameras' || action === 'scan-beats' ? { phase: 'scan', percent: 0 } : undefined)
     let saved = false, active = true, pollPending = false, polling: number | undefined
     const count = edits.filter((c) => c.status === 'ready').length
     try {
       await save()
       saved = true
       if (action === 'export-all') setBatch({ completed: 0, total: count })
-      if (action === 'export-all' || action === 'scan-cameras') {
+      if (action === 'export-all' || action === 'scan-cameras' || action === 'scan-beats') {
         polling = window.setInterval(() => {
           if (pollPending) return
           pollPending = true
@@ -357,13 +364,14 @@ export function ClipEditor({ outputDir, leading, onExports, onNavigate }: { outp
       savedKey.current = JSON.stringify(s.project.candidates.map(candidateEdit))
       keyRef.current = savedKey.current
       if (action === 'scan-cameras') { setSelectedCamera(null); setTab('framing'); setNotice('Scan complete. Select a camera marker to inspect the cut, insert a layout, or dismiss it. Arrow keys step through source frames.') }
+      if (action === 'scan-beats') { setSelectedBeat(null); setNotice('Beat scan complete. Cut or trim with snap on to align edits to the rhythm. Click a beat to seek.') }
       if (action === 'export-all') setNotice(`Baked ${count} ready clip${count === 1 ? '' : 's'}. Your exports are ready.`)
     } catch (e) {
       // Earlier exports in a batch are durable even if a later one fails.
       if (saved) { await load(); setUndo([]); setRedo([]) }
       const message = errorMessage(e)
-      setError(action === 'scan-cameras' && message.includes('Invalid editor operation')
-        ? 'Restart Pulse Edit to load camera scanning. Your edits are saved.'
+      setError((action === 'scan-cameras' || action === 'scan-beats') && message.includes('Invalid editor operation')
+        ? 'Restart BridgeClip to load audio scanning. Your edits are saved.'
         : message)
       if (message.includes(EDITOR_REVISION_CONFLICT)) setConflict(true)
     } finally { active = false; window.clearInterval(polling); setBusy(null); setBatch(undefined); setProgress(undefined) }
@@ -536,7 +544,7 @@ export function ClipEditor({ outputDir, leading, onExports, onNavigate }: { outp
       body: <>Use <strong>{replacement.split(/[\\/]/).pop()}</strong> for every clip in this project?<br /><br />Only recommended for the exact same video at higher quality: identical content, timing, audio and framing. Matching duration alone does not guarantee a match.<br /><br />Your cuts, layouts and caption edits will be kept. Previously baked clips will be ready to bake again. Existing exports will stay in the library.</>,
       onConfirm: () => { void replaceSource(replacement) }
     }} />}
-    {busy && <div role="status" className="editor-notice"><Loader2 size={14} className="animate-spin" />{busy === 'scan-cameras' ? <div className="editor-scan-progress"><span>{progress?.phase === 'preview' ? 'Preparing frame-accurate preview (one-time)' : 'Scanning frames for camera changes'}… {progress?.percent ?? 0}%</span><progress aria-label={progress?.phase === 'preview' ? 'Preview preparation progress' : 'Camera scan progress'} max={100} value={progress?.percent ?? 0} /></div> : busy === 'replace-source' ? 'Replacing source and preparing preview…' : busy === 'export-all' ? `Baking ready clips… ${batch?.completed ?? 0} of ${batch?.total ?? readyCount} complete${batch?.failed ? `, ${batch.failed} failed` : ''}` : busy === 'review' ? 'Jev is reviewing your edit…' : busy === 'export' ? 'Baking your final clip…' : 'Saving…'}<Button size="sm" variant="ghost" onClick={() => { void getApi().editor.cancel(outputDir) }}>Cancel</Button></div>}
+    {busy && <div role="status" className="editor-notice"><Loader2 size={14} className="animate-spin" />{busy === 'scan-beats' ? <div className="editor-scan-progress"><span>Scanning audio for beats… {progress?.percent ?? 0}%</span><progress aria-label="Beat scan progress" max={100} value={progress?.percent ?? 0} /></div> : busy === 'scan-cameras' ? <div className="editor-scan-progress"><span>{progress?.phase === 'preview' ? 'Preparing frame-accurate preview (one-time)' : 'Scanning frames for camera changes'}… {progress?.percent ?? 0}%</span><progress aria-label={progress?.phase === 'preview' ? 'Preview preparation progress' : 'Camera scan progress'} max={100} value={progress?.percent ?? 0} /></div> : busy === 'replace-source' ? 'Replacing source and preparing preview…' : busy === 'export-all' ? `Baking ready clips… ${batch?.completed ?? 0} of ${batch?.total ?? readyCount} complete${batch?.failed ? `, ${batch.failed} failed` : ''}` : busy === 'review' ? 'Jev is reviewing your edit…' : busy === 'export' ? 'Baking your final clip…' : 'Saving…'}<Button size="sm" variant="ghost" onClick={() => { void getApi().editor.cancel(outputDir) }}>Cancel</Button></div>}
     <div className="editor-workspace">
       <aside className="editor-candidates"><div className="editor-pane-heading">Refine clips <span>{edits.length}</span></div>
         {(['refining', 'ready', 'baked', 'discarded'] as const).map((group) => {
@@ -616,6 +624,9 @@ export function ClipEditor({ outputDir, leading, onExports, onNavigate }: { outp
           <div className="editor-timeline-tools">
             <CameraScanButton key={candidate.id} candidate={candidate} threshold={cameraThreshold} setThreshold={setCameraThreshold}
               restore={() => change({ dismissed_camera_markers: [] })} disabled={editingDisabled} onOpen={() => video.current?.pause()} scan={() => { void run('scan-cameras') }} />
+            <Button size="sm" variant="ghost" iconOnly icon={<Music2 size={14} />} aria-label={candidate.beat_scan ? 'Rescan beats' : 'Find beats'}
+              tooltip="Analyze this clip's audio locally for beats, then snap cuts and trims to the rhythm." disabled={editingDisabled} onClick={() => { void run('scan-beats') }} />
+            <label className="flex items-center gap-1.5 text-2xs text-ink-muted"><input type="checkbox" checked={snapBeats} onChange={(e) => setSnapBeats(e.target.checked)} aria-label="Snap cuts to beats" />Snap to beats</label>
             <Button variant="ghost" size="sm" tooltip="Undo the last editor change (⌘/Ctrl+Z)." aria-label="Undo" iconOnly icon={<Undo2 size={14} />} disabled={!undo.length || !!busy} onClick={() => history('undo')} /><Button variant="ghost" size="sm" tooltip="Redo the change you just undid (⌘/Ctrl+Shift+Z)." aria-label="Redo" iconOnly icon={<Redo2 size={14} />} disabled={!redo.length || !!busy} onClick={() => history('redo')} /><Button variant="ghost" size="sm" icon={<Scissors size={14} />} tooltip="Split the cut at the playhead into two editable sections. No footage is removed. Shortcut: S." onClick={split} disabled={editingDisabled || candidate.ranges.length >= 24}>Split</Button><Button variant="ghost" size="sm" disabled={editingDisabled || (time >= start && time <= end)} tooltip="Extend the clip’s beginning or ending to the playhead. Turn off Play cuts only to move beyond the current cut." onClick={() => { const t = (video.current?.currentTime ?? time / 1000) * 1000; if (t < start) trim('in', t); else if (t > end) trim('out', t) }}>Extend to playhead</Button><span className="ml-auto text-2xs text-ink-subtle">{clock(viewStart)} — {clock(viewEnd)}</span></div>
           <input aria-label="Source timeline" className="editor-source-scrub" type="range" min={0} max={project.duration_ms} step="any" value={time} onChange={(e) => seek(snapFrame(frames, Number(e.target.value)))} />
           <CameraChanges candidate={candidate} threshold={cameraThreshold} selected={selectedCamera} deselect={deselectCamera}
@@ -623,15 +634,17 @@ export function ClipEditor({ outputDir, leading, onExports, onNavigate }: { outp
             insert={newLayout} align={moveScene}
             remove={(t) => { change({ dismissed_camera_markers: [...(candidate.dismissed_camera_markers ?? []), t] }); setSelectedCamera(null) }}
             disabled={editingDisabled} viewStart={viewStart} viewEnd={viewEnd} clock={clock} />
+          <BeatChanges candidate={candidate} selected={selectedBeat} disabled={editingDisabled} viewStart={viewStart} viewEnd={viewEnd} clock={clock}
+            select={(t) => { video.current?.pause(); setSelectedBeat(t); seek(t) }} />
           <div className="editor-overview" aria-label="All candidate moments">{edits.map((c, i) => <button key={c.id} title={c.title} aria-label={`Jump to candidate ${i + 1}: ${c.title}`} className={cn(i === selected && 'selected')} style={{ left: `${c.ranges[0][0] / project.duration_ms * 100}%`, width: `${(c.ranges.at(-1)![1] - c.ranges[0][0]) / project.duration_ms * 100}%`, top: (i % 3) * 4 }} onClick={() => { setSelected(i); seek(c.ranges[0][0]) }} />)}</div>
           <div className="editor-track" onPointerDown={(e) => { if (e.target === e.currentTarget) seek(viewStart + (e.clientX - e.currentTarget.getBoundingClientRect().left) / e.currentTarget.clientWidth * (viewEnd - viewStart)) }}>
-            {candidate.ranges.map(([a, b], i) => <div key={i} className="editor-timeline-piece" style={{ left: `${(a - viewStart) / (viewEnd - viewStart) * 100}%`, width: `${(b - a) / (viewEnd - viewStart) * 100}%` }}><button className="editor-trim-handle" aria-label={`Trim start of cut ${i + 1}`} disabled={editingDisabled} title="Drag to trim or extend; arrow keys adjust by 0.1s (Shift: 1s)" onKeyDown={(e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); change({ ranges: trimRange(candidate.ranges, i, 0, a + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 1000 : 100), project.duration_ms) }) } }} onPointerDown={(e) => { video.current?.pause(); dragging.current = true; setDragWindow([viewStart, viewEnd]); trimDrag(e, i, 0, viewStart, viewEnd, project.duration_ms, candidate, edits, selected, setEdits, setUndo, setRedo, () => { dragging.current = false; setDragWindow(null) }) }} /><button className="editor-piece-body" aria-label={`Seek within cut ${i + 1}`} onClick={(e) => {
+            {candidate.ranges.map(([a, b], i) => <div key={i} className="editor-timeline-piece" style={{ left: `${(a - viewStart) / (viewEnd - viewStart) * 100}%`, width: `${(b - a) / (viewEnd - viewStart) * 100}%` }}><button className="editor-trim-handle" aria-label={`Trim start of cut ${i + 1}`} disabled={editingDisabled} title="Drag to trim or extend; arrow keys adjust by 0.1s (Shift: 1s)" onKeyDown={(e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); change({ ranges: trimRange(candidate.ranges, i, 0, aligned(a + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 1000 : 100)), project.duration_ms) }) } }} onPointerDown={(e) => { video.current?.pause(); dragging.current = true; setDragWindow([viewStart, viewEnd]); trimDrag(e, i, 0, viewStart, viewEnd, project.duration_ms, candidate, edits, selected, setEdits, setUndo, setRedo, beats, snapBeats, () => { dragging.current = false; setDragWindow(null) }) }} /><button className="editor-piece-body" aria-label={`Seek within cut ${i + 1}`} onClick={(e) => {
               // Measure the whole cut, including its handles, so the click lines
               // up with the playhead even when the timeline is zoomed or clipped.
               const rect = e.currentTarget.parentElement!.getBoundingClientRect()
               const target = e.detail === 0 ? a : a + Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * (b - a)
               seek(Math.max(a, Math.min(b - .001, snapFrame(frames, target))))
-            }}><Film size={12} /><span>{i + 1}</span></button><button className="editor-trim-handle" aria-label={`Trim end of cut ${i + 1}`} disabled={editingDisabled} title="Drag to trim or extend; arrow keys adjust by 0.1s (Shift: 1s)" onKeyDown={(e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); change({ ranges: trimRange(candidate.ranges, i, 1, b + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 1000 : 100), project.duration_ms) }) } }} onPointerDown={(e) => { video.current?.pause(); dragging.current = true; setDragWindow([viewStart, viewEnd]); trimDrag(e, i, 1, viewStart, viewEnd, project.duration_ms, candidate, edits, selected, setEdits, setUndo, setRedo, () => { dragging.current = false; setDragWindow(null) }) }} /></div>)}
+            }}><Film size={12} /><span>{i + 1}</span></button><button className="editor-trim-handle" aria-label={`Trim end of cut ${i + 1}`} disabled={editingDisabled} title="Drag to trim or extend; arrow keys adjust by 0.1s (Shift: 1s)" onKeyDown={(e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); change({ ranges: trimRange(candidate.ranges, i, 1, aligned(b + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 1000 : 100)), project.duration_ms) }) } }} onPointerDown={(e) => { video.current?.pause(); dragging.current = true; setDragWindow([viewStart, viewEnd]); trimDrag(e, i, 1, viewStart, viewEnd, project.duration_ms, candidate, edits, selected, setEdits, setUndo, setRedo, beats, snapBeats, () => { dragging.current = false; setDragWindow(null) }) }} /></div>)}
             {candidate.scenes.map((s, i) => i > 0 && s.at_ms >= viewStart && s.at_ms <= viewEnd && <button key={i}
               title={`Layout change at ${clock(s.at_ms)}${editingDisabled ? '' : ` · Drag to move · Arrow keys: ${frames.length ? 'one frame' : '0.1s (scan for frame stepping)'} · Shift: 1s`}`}
               aria-label={`Layout change at ${clock(s.at_ms)}`} className={cn('editor-scene-marker', i === sceneIndex && 'selected', editingDisabled && 'read-only')}
@@ -746,12 +759,13 @@ function TimeInput({ label, value, disabled, onChange }: { label: string; value:
   }
   return <input className="editor-time-input" aria-label={label} value={text} disabled={disabled} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} />
 }
-function trimDrag(e: React.PointerEvent<HTMLButtonElement>, index: number, edge: 0 | 1, viewStart: number, viewEnd: number, duration: number, c: EditorCandidate, edits: EditorCandidate[], selected: number, setEdits: React.Dispatch<React.SetStateAction<EditorCandidate[]>>, setUndo: React.Dispatch<React.SetStateAction<EditorCandidate[][]>>, setRedo: React.Dispatch<React.SetStateAction<EditorCandidate[][]>>, onDone: () => void): void {
+function trimDrag(e: React.PointerEvent<HTMLButtonElement>, index: number, edge: 0 | 1, viewStart: number, viewEnd: number, duration: number, c: EditorCandidate, edits: EditorCandidate[], selected: number, setEdits: React.Dispatch<React.SetStateAction<EditorCandidate[]>>, setUndo: React.Dispatch<React.SetStateAction<EditorCandidate[][]>>, setRedo: React.Dispatch<React.SetStateAction<EditorCandidate[][]>>, beats: number[], snap: boolean, onDone: () => void): void {
   e.preventDefault(); e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId)
   const target = e.currentTarget, bounds = target.parentElement!.parentElement!.getBoundingClientRect(), pointerStart = e.clientX
   setUndo((u) => [...u.slice(-49), edits]); setRedo([])
   const move = (event: PointerEvent): void => {
-    const t = c.ranges[index][edge] + (event.clientX - pointerStart) / bounds.width * (viewEnd - viewStart)
+    const raw = c.ranges[index][edge] + (event.clientX - pointerStart) / bounds.width * (viewEnd - viewStart)
+    const t = snap ? snapBeat(beats, raw, 120) : raw
     const ranges = trimRange(c.ranges, index, edge, t, duration)
     setEdits((items) => items.map((item, i) => i === selected ? refineEdit(item, { ranges }) : item))
   }

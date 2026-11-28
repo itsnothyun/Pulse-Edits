@@ -562,6 +562,32 @@ test('camera markers retain exact frame times and dismissals do not invalidate b
   }
 })
 
+test('beat scans validate, survive rendering edits, and never invalidate a baked clip', () => {
+  const p = clone(), c = p.candidates[0]
+  c.status = 'baked'
+  c.beat_scan = { start_ms: 1000, end_ms: 5000, beats: [1200, 1700, 2200, 2700], onsets: [{ at_ms: 1200, score: .8 }], bpm: 120 }
+  c.dismissed_beat_markers = [2200]
+  const parsed = schema.parseEditorProject(p)
+  assert.deepEqual(parsed.candidates[0].beat_scan, c.beat_scan)
+  assert.deepEqual(schema.beatTimes(parsed.candidates[0]), [1200, 1700, 2700])
+  assert.equal(schema.snapBeat([1200, 1700, 2200], 1280, 120), 1200)
+  assert.equal(schema.snapBeat([1200, 1700, 2200], 1400, 120), 1400)
+  assert.equal(schema.snapBeat([], 1280, 120), 1280)
+  const before = schema.renderEditKey(c), signature = schema.editSignature(c)
+  const dismissed = schema.refineEdit(c, { dismissed_beat_markers: [1200] })
+  assert.equal(dismissed.status, 'baked')
+  assert.equal(schema.renderEditKey(dismissed), before)
+  assert.equal(schema.editSignature(dismissed), signature)
+  assert.ok(!schema.candidateEdit(c).beat_scan)
+  for (const mutate of [
+    bad => { bad.candidates[0].beat_scan.beats = [1700, 1200] },
+    bad => { bad.candidates[0].beat_scan.beats = [900] },
+    bad => { bad.candidates[0].beat_scan.onsets[0].score = 2 },
+    bad => { bad.candidates[0].beat_scan.bpm = NaN },
+    bad => { bad.candidates[0].dismissed_beat_markers = [-1] }
+  ]) { const bad = structuredClone(p); mutate(bad); assert.throws(() => schema.parseEditorProject(bad)) }
+})
+
 test('frame stepping and layout snapping use presentation timestamps including variable frame durations', () => {
   const frames = [0, 41.708, 83.417, 125.125, 208.542, 250.25]
   assert.equal(schema.stepFrame(frames, 83.417, -1), 41.708)
@@ -630,6 +656,23 @@ test('camera scan locks edits, needs no provider key, and cancellation cleans on
   } finally { f.cleanup() }
 })
 
+
+test('beat scan is a cancellable worker that leaves edits and render identity untouched', async () => {
+  const f = batchSetup()
+  try {
+    const before = fs.readFileSync(path.join(f.run, 'editor-project.json'), 'utf8')
+    const pending = f.main.runEditor(f.run, 0, 'candidate-1', 'scan-beats')
+    const rejected = assert.rejects(pending, /Beat scan cancelled\. Your edits and previous markers are saved/)
+    const worker = await nextWorker(f.workers, 1)
+    assert.equal(worker.config.action, 'scan-beats')
+    assert.equal(worker.config.preview_id, undefined)
+    assert.deepEqual((await f.main.openEditor(f.run)).progress, { phase: 'scan', percent: 0 })
+    await assert.rejects(f.main.saveEditor(f.run, 0, []), /Wait/)
+    f.main.cancelEditor(f.run); worker.finish(false); await rejected
+    assert.equal(fs.readFileSync(path.join(f.run, 'editor-project.json'), 'utf8'), before)
+    assert.equal((await f.main.openEditor(f.run)).operation, null)
+  } finally { f.cleanup() }
+})
 
 test('camera progress streams across chunks, reconnects, stays monotonic, and clears on completion', async () => {
   const f = batchSetup()
