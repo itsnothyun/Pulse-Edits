@@ -57,6 +57,9 @@ export interface ClipSettings extends JevThresholdSettings {
   outputDirectory: string
   pythonPath: string
   customVocabulary: string
+  sportsVision: string
+  scoreboardOcr: string
+  sportsModelDir: string
 }
 
 export type { ClipJobRequest, JobSnapshot } from '../shared/jobs'
@@ -94,7 +97,15 @@ export interface ToolStatus {
   bridgePath: string
 }
 
+export interface GlassLensRect { x: number; y: number; width: number; height: number; radius: number; animated: boolean }
+
 export interface BridgeClipAPI {
+  /** Native Liquid Glass (macOS 26+). */
+  glass: {
+    native: boolean
+    /** Place the lens under the selected sidebar row; null hides it. */
+    lens: (rect: GlassLensRect | null) => Promise<boolean>
+  }
   source: { youtubePreview: (url: string, details?: boolean) => Promise<YouTubePreview> }
   /** Chat with the user's own Claude Code or Codex, signed in with their subscription. */
   assistant: {
@@ -130,7 +141,7 @@ export interface BridgeClipAPI {
   editor: {
     open: (path: string) => Promise<EditorSession>
     save: (path: string, revision: number, edits: CandidateEdit[]) => Promise<EditorSession>
-    run: (path: string, revision: number, id: string, action: 'review' | 'export' | 'export-all' | 'scan-cameras') => Promise<EditorSession>
+    run: (path: string, revision: number, id: string, action: 'review' | 'export' | 'export-all' | 'scan-cameras' | 'scan-beats') => Promise<EditorSession>
     cancel: (path: string) => Promise<void>
     replaceSource: (path: string, revision: number, replacement: string) => Promise<EditorSession>
     /** Status counts only; cheap enough for list rows and polling. */
@@ -198,6 +209,10 @@ export interface BridgeClipAPI {
     save: (settings: ClipSettings) => Promise<ClipSettings>
     replaceApiKey: (key: 'openrouterApiKey' | 'zernioApiKey', value: string) => Promise<ClipSettings>
     selectOutputDir: () => Promise<string | null>
+    /** Pick a local audio file for the highlight music bed, or null. */
+    selectMusicFile: () => Promise<string | null>
+    /** Pick the folder holding a local ONNX sports model pack, or null. */
+    selectSportsModelDir: () => Promise<string | null>
   }
   zernio: {
     checkStatus: () => Promise<ZernioStatusCheck>
@@ -321,6 +336,10 @@ function subscribe<T>(channel: string, callback: (data: T) => void): () => void 
 }
 
 const api: BridgeClipAPI = {
+  glass: {
+    native: process.argv.includes('--pulse-glass'),
+    lens: (rect) => ipcRenderer.invoke('glass:lens', rect)
+  },
   source: { youtubePreview: (url, details = false) => ipcRenderer.invoke('source:youtubePreview', url, details) },
   assistant: {
     status: (fresh = false) => ipcRenderer.invoke('assistant:status', fresh),
@@ -405,7 +424,9 @@ const api: BridgeClipAPI = {
     storageUsage: (fresh) => ipcRenderer.invoke('settings:storageUsage', fresh === true),
     save: (settings) => ipcRenderer.invoke('settings:save', settings),
     replaceApiKey: (key, value) => ipcRenderer.invoke('settings:replaceApiKey', key, value),
-    selectOutputDir: () => ipcRenderer.invoke('settings:selectOutputDir')
+    selectOutputDir: () => ipcRenderer.invoke('settings:selectOutputDir'),
+    selectMusicFile: () => ipcRenderer.invoke('settings:selectMusicFile'),
+    selectSportsModelDir: () => ipcRenderer.invoke('settings:selectSportsModelDir')
   },
   zernio: {
     checkStatus: () => ipcRenderer.invoke('zernio:checkStatus'),

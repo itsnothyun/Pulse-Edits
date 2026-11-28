@@ -45,6 +45,7 @@ const config: Config = {
         }
       },
       fontFamily: {
+        brand: ['"Schibsted Grotesk"', 'Geist', 'sans-serif'],
         sans: ['Geist', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'sans-serif'],
         mono: ['"Geist Mono"', '"SF Mono"', 'ui-monospace', 'Menlo', 'monospace']
       },
@@ -79,6 +80,7 @@ const config: Config = {
       },
       transitionTimingFunction: {
         out: 'cubic-bezier(0.16, 1, 0.3, 1)',
+        pulse: 'cubic-bezier(0.22, 1, 0.36, 1)',
         spring: 'cubic-bezier(0.34, 1.4, 0.64, 1)'
       },
       keyframes: {

@@ -1,5 +1,9 @@
 import type { AssistantCliProviderId, AssistantProviderId, AssistantProviderStatus } from '../../shared/assistant'
-import { cliEnvironment, resolveCli, runCliCommand, type ResolvedCli } from './cli-process'
+import { mkdtempSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { acpArgs, checkAcp } from './acp-turn'
+import { cliEnvironment, resolveCli, runCliCommand, spawnCli, type ResolvedCli } from './cli-process'
 
 export const MCP_SERVER_NAME = 'bridgeclip'
 export const MCP_TOKEN_ENV = 'BRIDGECLIP_MCP_TOKEN'
@@ -66,6 +70,16 @@ export async function checkProvider(id: AssistantCliProviderId): Promise<Assista
       plan: parsed.plan,
       detail: parsed.apiKey ? 'Signed in with an API key, so usage is billed to that key rather than a subscription.' : null
     })
+  }
+  if (id === 'antigravity') {
+    const cwd = mkdtempSync(join(tmpdir(), 'bridgeclip-agy-'))
+    try {
+      const result = await checkAcp(spawnCli(cli, acpArgs(), { cwd, env }), cwd)
+      if (result.signedIn) return status(id, { state: 'connected', version, plan: result.plan })
+      return status(id, result.detail ? { state: 'unknown', version, detail: result.detail } : { state: 'signed-out', version })
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
   }
   const run = await runCliCommand(cli, ['login', 'status'], env, 20000)
   const parsed = parseCodexLoginStatus(`${run.stdout}\n${run.stderr}`, run.code)

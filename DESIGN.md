@@ -1,5 +1,7 @@
 # BridgeClip Design System: Flat Glass
 
+> **2026-11-24 liquid-glass overhaul.** BridgeClip is now liquid glass, after Pulse Explorer's Files app. An ambient light field (`.ambient`: three slow-drifting accent, cyan and violet light pools) sits behind the shell, and every pane blurs it (28–56px) with a bright specular top edge. The sidebar floats as a thick-glass pane; the selected nav item, stepper step and segment are a glass lens (`.nav-lens`); the wizard actions float in a glass capsule (`.glass-dock`); switches and sliders have capsule thumbs; inputs are capsules. **Where the older rules below say "no gradients, no glows", the ambient light field is now the one allowed exception** (soft radial light, never on controls or panels themselves). Reduced-transparency hides it and makes everything solid.
+
 BridgeClip is built from flat translucent layers over one solid dark backdrop. **There are no gradients anywhere, and no coloured glows**: every fill is a single colour, and the only shadows are black depth shadows and crisp 1px rings. Surfaces float, and the controls are capsules. It is still a working tool people keep open for hours, so the glass stays calm and the video stays the loudest thing on screen.
 
 Tokens live in `src/renderer/globals.css` (as RGB channels, plus the material classes) and are mapped to Tailwind names in `tailwind.config.ts`. Reusable pieces live in `src/renderer/components/ui/`. Use those before writing new class strings.

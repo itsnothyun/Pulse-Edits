@@ -4,6 +4,7 @@ import { join } from 'path'
 import { createInterface } from 'readline'
 import {
   ASSISTANT_PROMPT_MAX_CHARS,
+  ASSISTANT_PROVIDER_INFO,
   isAssistantModel,
   type AssistantApprovalRequest,
   type AssistantConversation,
@@ -15,10 +16,11 @@ import {
   type AssistantProviderId,
   type AssistantToolCall
 } from '../../shared/assistant'
-import { resolveCli, spawnCli, stopAllCliRuns, type ResolvedCli } from './cli-process'
+import { cliEnvironment, resolveCli, spawnCli, stopAllCliRuns, type ResolvedCli } from './cli-process'
 import { ConversationStore, isConversationId } from './conversation-store'
 import { LoopbackMcpServer, type McpToolDefinition, type McpToolResult } from './mcp-server'
-import { claudeTurnArgs, claudeTurnEnv, codexTurnArgs, codexTurnEnv } from './providers'
+import { claudeTurnArgs, claudeTurnEnv, codexTurnArgs, codexTurnEnv, MCP_SERVER_NAME } from './providers'
+import { acpArgs, runAcpTurn } from './acp-turn'
 import { runOpenRouterTurn, type OpenRouterMessage } from './openrouter-agent'
 import { createClaudeStreamParser, createCodexStreamParser, describeCliFailure, type CliStreamEvent } from './stream-parsers'
 import { validateToolInput } from './tool-input'
@@ -202,6 +204,9 @@ export class AssistantService {
         updatedAt: timestamp,
         messages: []
       }
+    } else if (conversation.provider === 'antigravity' && input.provider === 'antigravity') {
+      // Each Antigravity turn is a new session, so the chat goes along as context.
+      historyContext = this.historyContext(conversation)
     } else if (conversation.provider !== input.provider) {
       // A different CLI can't resume the other's session; carry the chat over as context.
       // OpenRouter is sent the whole chat on every message anyway.
@@ -363,9 +368,7 @@ export class AssistantService {
     const cli = await (this.options.resolveCli ?? resolveCli)(provider)
     if (!cli) {
       return {
-        error: provider === 'claude'
-          ? 'Claude Code isn’t installed. Connect it in Settings → Assistant.'
-          : 'Codex isn’t installed. Connect it in Settings → Assistant.',
+        error: `${ASSISTANT_PROVIDER_INFO[provider].name} isn’t installed. Connect it in Settings → Assistant.`,
         staleResume: false
       }
     }
@@ -384,8 +387,8 @@ export class AssistantService {
         mcpUrl: session.url,
         cwd: this.workspace()
       }
-      const args = provider === 'claude' ? claudeTurnArgs(commandOptions) : codexTurnArgs(commandOptions)
-      const env = provider === 'claude' ? claudeTurnEnv(cli, session.token) : codexTurnEnv(cli, session.token)
+      const args = provider === 'antigravity' ? acpArgs() : provider === 'claude' ? claudeTurnArgs(commandOptions) : codexTurnArgs(commandOptions)
+      const env = provider === 'antigravity' ? cliEnvironment(cli.pathValue) : provider === 'claude' ? claudeTurnEnv(cli, session.token) : codexTurnEnv(cli, session.token)
       if (turn.stopReason) return { error: turn.stopReason, staleResume: false }
       const run = spawnCli(cli, args, { cwd: this.workspace(), env })
       turn.stop = (reason) => {
@@ -398,7 +401,7 @@ export class AssistantService {
         if (turn.busy > 0) return
         const idle = Date.now() - turn.lastActivity
         if (!turn.sawOutput && idle > FIRST_OUTPUT_TIMEOUT_MS) {
-          turn.stop(`${provider === 'claude' ? 'Claude Code' : 'Codex'} didn’t respond. Check that it’s signed in and online, then try again.`)
+          turn.stop(`${ASSISTANT_PROVIDER_INFO[provider].name} didn’t respond. Check that it’s signed in and online, then try again.`)
         } else if (idle > SILENCE_TIMEOUT_MS) {
           turn.stop('The reply stalled and was stopped.')
         }
@@ -409,6 +412,31 @@ export class AssistantService {
         stderr = (stderr + chunk.toString('utf8')).slice(-STDERR_TAIL_BYTES)
       })
       run.child.stdin?.on('error', () => {})
+      if (provider === 'antigravity') {
+        let pendingBreak = false
+        try {
+          const error = await runAcpTurn({
+            run,
+            cwd: this.workspace(),
+            model: conversation.model,
+            systemPrompt: this.options.systemPrompt(),
+            prompt,
+            mcpName: MCP_SERVER_NAME,
+            mcpUrl: session.url,
+            mcpToken: session.token,
+            toolNames: this.toolsFor(provider).map((tool) => tool.name),
+            onActivity: () => { turn.lastActivity = Date.now(); turn.sawOutput = true },
+            onEvent: (event) => {
+              if (event.kind === 'text-break') pendingBreak = true
+              else if (event.kind === 'text-delta') { this.appendText(turn, event.text, pendingBreak); pendingBreak = false }
+              else if (event.kind === 'activity') this.upsertTool(turn, { id: event.id, name: 'activity', title: event.title, input: null, status: event.status, summary: event.summary })
+            }
+          })
+          return { error: turn.stopReason ?? error, staleResume: false }
+        } finally {
+          clearInterval(watchdog)
+        }
+      }
       run.child.stdin?.end(prompt)
 
       const parser = provider === 'claude' ? createClaudeStreamParser() : createCodexStreamParser()

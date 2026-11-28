@@ -24,7 +24,7 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
   return createPortal(
     <div
       className={cn(
-        'no-drag fixed inset-0 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[6px] animate-fade',
+        'no-drag fixed inset-0 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[14px] backdrop-saturate-150 animate-fade',
         layer === 'system' ? 'z-[100]' : 'z-[90]',
         className
       )}

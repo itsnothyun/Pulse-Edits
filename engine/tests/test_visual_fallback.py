@@ -281,3 +281,85 @@ def test_provider_failure_stops_before_visual_planning(monkeypatch, tmp_path, re
     result = asyncio.run(pipeline.process_video(ClippingJobRequest(video_url="x", job_id=f"provider-{reason}")))
     assert result.status == JobStatus.FAILED
     assert result.error == expected
+
+
+def test_highlight_signals_plan_without_transcript_and_reach_render(monkeypatch, tmp_path):
+    from clip_engine.services.event_model import BeatGrid, Event, SignalTimeline, assign_event_ids
+
+    monkeypatch.setattr(RenderingService, "_verify_ffmpeg", lambda self: None)
+    settings = pipeline_module.get_settings()
+    monkeypatch.setattr(settings, "local_mode", True)
+    monkeypatch.setattr(settings, "jev_enabled", False)
+    monkeypatch.setattr(settings, "source_context_web_research", False)
+    monkeypatch.setattr(settings, "local_output_dir", str(tmp_path / "out"))
+    monkeypatch.setattr(type(settings), "temp_directory", property(lambda self: str(tmp_path / "work")))
+    music = tmp_path / "bed.mp3"
+    music.write_bytes(b"music")
+    monkeypatch.setattr(settings, "background_music_path", str(music))
+
+    pipeline = AIClippingPipeline()
+    pipeline.local_mode = True
+
+    async def download(url, output_dir):
+        return SimpleNamespace(
+            video_path=str(tmp_path / "source.mp4"), file_size_bytes=1,
+            metadata=SimpleNamespace(title="Game", duration_seconds=30, width=1920, height=1080),
+        )
+
+    async def transcribe(video_path, work_dir, keyterms=None, **_range):
+        return TranscriptionResult(segments=[], full_text="")
+
+    timeline = SignalTimeline(content_type="sports", duration_ms=30_000)
+    timeline.beats = BeatGrid(tempo_bpm=120, beats_ms=list(range(0, 30_000, 500)), source="audio", confidence=0.9)
+    timeline.events = assign_event_ids([
+        Event(start_ms=2200, end_ms=5400, type="action_peak", confidence=0.8, evidence={"crowd": 0.9}),
+    ])
+
+    calls = {}
+
+    def fake_scan(*args, **kwargs):
+        calls["scan"] = (args, kwargs)
+        return timeline
+
+    async def plan(**kwargs):
+        assert kwargs["content_type"] == "sports"
+        assert kwargs["edit_style"] == "highlight"
+        assert kwargs["signal_events"]
+        assert "SIGNAL TIMELINE" in kwargs["signal_context"]
+        return ClipPlanResponse([ClipPlanSegment(2100, 5500, 0.9)], total_clips=1)
+
+    async def render(request):
+        calls["music"] = request.music_path
+        calls["range"] = (request.start_time_ms, request.end_time_ms)
+        with open(request.output_path, "wb") as output:
+            output.write(b"mp4")
+        return RenderResult(request.output_path, 3, 5000, layout_type="fit")
+
+    monkeypatch.setattr(pipeline.video_downloader, "download_video", download)
+    monkeypatch.setattr(pipeline.transcription_service, "transcribe", transcribe)
+    monkeypatch.setattr(pipeline_module, "scan_timeline", fake_scan)
+    monkeypatch.setattr(pipeline_module, "enrich_timeline", lambda *args, **kwargs: {"sports_vision": "unavailable"})
+    monkeypatch.setattr(pipeline.intelligence_planner, "plan_clips", plan)
+    monkeypatch.setattr(pipeline.rendering_service, "render_clip", render)
+
+    result = asyncio.run(pipeline.process_video(ClippingJobRequest(
+        video_url="x", job_id="highlight-test",
+        highlight_intelligence=True, content_type="sports", edit_style="highlight", beat_sync=True,
+    )))
+
+    assert result.status == JobStatus.COMPLETED
+    assert calls["music"] == str(music)
+    assert calls["range"] == (2100, 5500)
+    assert calls["scan"][1]["start_ms"] == 0
+    assert calls["scan"][1]["end_ms"] == 30_000
+    edl = json.loads((tmp_path / "out" / "highlight-test" / "edl.json").read_text())
+    assert edl["clips"][0]["content_type"] == "sports"
+    assert edl["clips"][0]["music"]["path"] == str(music)
+
+    summary = result.output.metrics["signal_summary"]
+    assert summary["content_type"] == "sports"
+    assert summary["beat_source"] == "audio"
+    assert summary["event_count"] == 1
+    assert summary["events"][0]["type"] == "action_peak"
+    assert result.output.metrics["requested_settings"]["content_type"] == "sports"
+    assert result.output.metrics["requested_settings"]["beat_sync"] is True

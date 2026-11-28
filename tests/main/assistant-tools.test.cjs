@@ -56,6 +56,10 @@ test('start_clip_job builds a request the Create page’s validator accepts, wit
     layoutVision: true,
     pacing: 'tight',
     videoSpeed: 1,
+    highlightIntelligence: false,
+    contentType: 'talking',
+    editStyle: 'narrative',
+    beatSync: false,
     includeCaptions: true,
     captionPreset: 'pop',
     includeTitle: true,
@@ -75,6 +79,16 @@ test('start_clip_job builds a request the Create page’s validator accepts, wit
   const validated = mod.validateJobConfig(custom)
   assert.equal(validated.maxClips, 4)
   assert.equal(validated.captionPreset, 'neon')
+
+  const sports = mod.clipJobRequestFromInput({
+    source: 'https://example.com/game.mp4', highlightIntelligence: true,
+    contentType: 'sports', editStyle: 'highlight', beatSync: true
+  })
+  assert.equal(sports.highlightIntelligence, true)
+  assert.equal(sports.contentType, 'sports')
+  assert.equal(sports.editStyle, 'highlight')
+  assert.equal(sports.beatSync, true)
+  assert.equal(mod.validateJobConfig(sports).contentType, 'sports')
 })
 
 test('job validation drops fields it doesn’t know, so a typo can’t ride along in the job record', (t) => {

@@ -14,6 +14,7 @@ import { EditorialWeights } from './EditorialWeights'
 import { defaultWeights, editorialScore } from '../../shared/editorial'
 import { youtubeSourceUrl } from '../../shared/video-source'
 import { RunStats } from './RunStats'
+import { HighlightSignals } from './HighlightSignals'
 import { AddToAutomationDialog } from './AddToAutomationDialog'
 import { PostDialog, type PostableClip } from './PostDialog'
 import { Page } from './ui/Page'
@@ -128,7 +129,7 @@ function GeneratedClipList({ output, outputDir: runDirectory, leading, onNewClip
   const exportingRef = useRef(false)
   const [exportError, setExportError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  // Older BridgeClip engine runs do not record output format; use the first thumbnail for those.
+  // Older Pulse Edit engine runs do not record output format; use the first thumbnail for those.
   const [aspect, setAspect] = useState<number | null>(null)
   const settings = output.metrics?.requested_settings
   const requestedAspect = settings && typeof settings === 'object' && !Array.isArray(settings)
@@ -219,7 +220,7 @@ function GeneratedClipList({ output, outputDir: runDirectory, leading, onNewClip
     if (deletingRef.current || exportingRef.current) return
     deletingRef.current = true; setDeleting(true); setDeleteError(null)
     try {
-      if (typeof getApi().history.deleteClips !== 'function') throw new Error('Restart BridgeClip to enable deleting selected clips.')
+      if (typeof getApi().history.deleteClips !== 'function') throw new Error('Restart Pulse Edit to enable deleting selected clips.')
       const fresh = await getApi().history.deleteClips(outputDir, indices)
       onOutputChanged(fresh)
       setSelected(new Set()); setStatusRetry((value) => value + 1)
@@ -304,7 +305,7 @@ function GeneratedClipList({ output, outputDir: runDirectory, leading, onNewClip
               onDelete={outputDir ? () => confirmDelete([clip.clip_index]) : undefined}
               actionsDisabled={deleting || exporting}
               onSetPosted={outputDir ? async (posted) => {
-                if (!getApi().history.setPosted) throw new Error('Restart BridgeClip to enable manual posted marks.')
+                if (!getApi().history.setPosted) throw new Error('Restart Pulse Edit to enable manual posted marks.')
                 await getApi().history.setPosted(outputDir, clip.clip_index, posted)
                 setStatusRetry((value) => value + 1)
                 if (posted) setPostedExpanded(true)
@@ -359,6 +360,8 @@ function GeneratedClipList({ output, outputDir: runDirectory, leading, onNewClip
       <div className="mt-4">
         <RunStats key={output.job_id} output={output} costs={costs} videoSpeed={typeof videoSpeed === 'number' && videoSpeed > 1 ? videoSpeed : null} />
       </div>
+
+      <HighlightSignals output={output} />
 
       <SavedStageTimings stages={output.metrics?.pipeline_stages} diagnostics={output.metrics?.diagnostics} />
       {framingNotice && (

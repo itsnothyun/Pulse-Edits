@@ -282,6 +282,11 @@ async def run(config: dict) -> bool:
         banner_channel_url=config.get("banner_channel_url"),
         keyterms=config.get("keyterms") or None,
         clip_request=config.get("clip_request"),
+        highlight_intelligence=config.get("highlight_intelligence", False),
+        content_type=config.get("content_type", "talking"),
+        edit_style=config.get("edit_style", "narrative"),
+        beat_sync=config.get("beat_sync", False),
+        music_path=config.get("music_path"),
     )
 
     emit({
@@ -361,6 +366,19 @@ def validate_config(config: object) -> dict:
         raise ValueError("Invalid layout style")
     if config.get("pacing", "tight") not in ("tight", "natural"):
         raise ValueError("Invalid pacing")
+    for field in ("highlight_intelligence", "beat_sync"):
+        if field in config and not isinstance(config[field], bool):
+            raise ValueError(f"{field} must be a boolean")
+    if config.get("content_type", "talking") not in ("talking", "sports", "vlog", "auto"):
+        raise ValueError("Invalid content type")
+    if config.get("edit_style", "narrative") not in ("narrative", "highlight"):
+        raise ValueError("Invalid edit style")
+    music_path = config.get("music_path")
+    if music_path is not None and (
+        not isinstance(music_path, str) or not music_path or len(music_path) > 4096
+        or "\0" in music_path or not os.path.isabs(music_path) or not os.path.isfile(music_path)
+    ):
+        raise ValueError("Invalid music path")
     speed = config.get("video_speed", 1.0)
     if type(speed) not in (int, float) or not 1 <= speed <= 2:
         raise ValueError("Video speed must be between 1x and 2x")

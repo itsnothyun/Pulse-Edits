@@ -115,6 +115,8 @@ async def replace_source(run, project, source_id):
     for candidate in project['candidates']:
         candidate.pop('camera_scan', None)
         candidate.pop('dismissed_camera_markers', None)
+        candidate.pop('beat_scan', None)
+        candidate.pop('dismissed_beat_markers', None)
         candidate.pop('baked_hash', None)  # Earlier bakes used the previous source.
         if candidate.get('status') == 'baked':
             candidate['status'] = 'ready'
@@ -493,6 +495,26 @@ async def run_editor(config, progress=None):
         finally:
             if preview is not None:
                 preview.unlink(missing_ok=True)
+        return
+    if config['action'] == 'scan-beats':
+        from clip_engine.services.beat_detection import scan_beats
+        def report(percent):
+            if progress:
+                progress({'phase': 'scan', 'percent': percent})
+        try:
+            scan = await asyncio.to_thread(scan_beats, source, c['ranges'][0][0], c['ranges'][-1][1], report)
+        except ValueError as error:
+            error.editor_code = 'scan_too_long' if 'too long' in str(error) else 'audio'
+            raise
+        if read_json(run, 'editor-project.json')['revision'] != project['revision']:
+            raise EditorError('project_changed', 'Editor project changed')
+        c['beat_scan'] = scan
+        c['dismissed_beat_markers'] = [t for t in c.get('dismissed_beat_markers', [])
+                                       if any(abs(t - b) < .01 for b in scan['beats'])]
+        project['revision'] += 1
+        if len(json.dumps(project).encode('utf8')) > 32 * 1024 * 1024:
+            raise ValueError('Editor project is too large')
+        atomic_json(run / 'editor-project.json', project)
         return
     with failure_code('invalid_edit'):
         rows = read_json(run, 'transcript.json')['segments']

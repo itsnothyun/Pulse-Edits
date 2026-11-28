@@ -15,6 +15,8 @@ import { cancelQueuedJobsForQuit } from './job-manager'
 import { cancelZernioConnect } from './zernio/service'
 import { isAutomationMedia, startAutomationScheduler } from './automations'
 import { sweepDeletingRuns } from './library-management'
+import { attachGlass, glassAvailable, registerGlass } from './native-glass'
+import { initNotifications } from './notifications'
 import { registerAssistant, type AssistantRuntime } from './assistant/ipc'
 import { registerPhotoAnalysisIpc, stopPhotoAnalysis } from './photo-analysis'
 import { registerPhotoEditorIpc } from './photo-editor'
@@ -104,6 +106,7 @@ function unsavedEditsChoice(window: BrowserWindow): 'save' | 'discard' | 'cancel
 function createWindow(): void {
   // The UI is dark-only; keep the vibrancy material and native menus dark too.
   nativeTheme.themeSource = 'dark'
+  const glass = !hiddenForTests && glassAvailable()
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 860,
@@ -112,7 +115,7 @@ function createWindow(): void {
     minWidth: 720,
     minHeight: 520,
     show: false,
-    title: 'BridgeClip',
+    title: 'Pulse Edit',
     icon: is.dev ? devIcon : undefined,
     // macOS-only window chrome: 'hiddenInset' and trafficLightPosition are
     // ignored on other platforms, so only pass them on darwin.
@@ -124,18 +127,23 @@ function createWindow(): void {
           trafficLightPosition: { x: 16, y: 12 }
         }
       : {}),
-    // macOS: a native vibrancy material under the renderer's translucent
-    // backdrop (html.vibrant in globals.css). Elsewhere, a solid base.
-    ...(process.platform === 'darwin'
+    // macOS 26+: one sheet of native Liquid Glass (html.glass). Older macOS:
+    // a vibrancy material (html.vibrant). Elsewhere, a solid base.
+    ...(glass
+      ? { transparent: true, backgroundColor: '#00000000' }
+      : process.platform === 'darwin'
       ? { vibrancy: 'under-window' as const, visualEffectState: 'active' as const, backgroundColor: '#00000000' }
       : { backgroundColor: '#07080c' }),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
+      additionalArguments: glass ? ['--pulse-glass'] : [],
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false
     }
   })
+
+  if (glass) attachGlass(mainWindow)
 
   mainWindow.on('ready-to-show', () => {
     if (!hiddenForTests) {
@@ -211,6 +219,8 @@ function mediaCorsOrigin(origin: string | null): string | null {
 }
 
 app.whenReady().then(() => {
+  registerGlass(() => mainWindow)
+  if (!hiddenForTests) initNotifications(() => mainWindow)
   cleanStaleWorkspaces()
   electronApp.setAppUserModelId('com.bridgemind.bridgeclip')
   if (hiddenForTests) app.dock?.hide()

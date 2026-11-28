@@ -189,6 +189,67 @@ test('speed survives navigation and another job, and appears in the submitted re
   } finally { useDraftStore.setState(original) }
 })
 
+test('highlight intelligence is opt-in and maps content type, edit style and beat sync', () => {
+  const { useDraftStore, buildJobRequest, FormatStep } = form.exports
+  const original = useDraftStore.getState()
+  try {
+    original.update({ workflow: 'automatic', source: 'https://example.com/video' })
+    const off = buildJobRequest(useDraftStore.getState(), { start: null, end: null })
+    assert.equal(off.highlightIntelligence, false)
+    assert.equal(off.beatSync, false)
+    assert.equal(off.contentType, 'talking')
+    assert.equal(off.editStyle, 'narrative')
+
+    original.update({ highlightIntelligence: true, contentType: 'sports', editStyle: 'highlight', beatSync: true, musicPath: '/tmp/bed.mp3' })
+    const on = buildJobRequest(useDraftStore.getState(), { start: null, end: null })
+    assert.equal(on.highlightIntelligence, true)
+    assert.equal(on.contentType, 'sports')
+    assert.equal(on.editStyle, 'highlight')
+    assert.equal(on.beatSync, true)
+    assert.equal(on.musicPath, '/tmp/bed.mp3')
+
+    const html = renderToStaticMarkup(React.createElement(FormatStep, { draft: useDraftStore.getState(), update() {} }))
+    assert.match(html, /Enable highlight intelligence/)
+    assert.match(html, /Beat-synced cuts/)
+    assert.match(html, /Background music/)
+    assert.match(html, /bed\.mp3/)
+
+    original.update({ editStyle: 'narrative' })
+    assert.equal(Object.hasOwn(buildJobRequest(useDraftStore.getState(), { start: null, end: null }), 'musicPath'), false)
+  } finally { useDraftStore.setState(original) }
+})
+
+test('highlight signals are parsed from job metrics for the Library timeline', () => {
+  const { parseJobOutput } = form.exports
+  const parsed = parseJobOutput({
+    clips: [],
+    metrics: {
+      signal_summary: {
+        content_type: 'sports',
+        beat_source: 'audio',
+        tempo_bpm: 128.4,
+        event_count: 3,
+        events: [
+          { start_ms: 1000, end_ms: 2500, type: 'action_peak', subtype: 'crowd_peak', confidence: 0.82, score: 0.71 },
+          { start_ms: 4000, end_ms: 6500, type: 'scenic_shot', subtype: '', confidence: 1.4, score: -1 },
+          { start_ms: 9000, end_ms: 8000, type: 'action_peak', confidence: 0.9, score: 0.9 },
+          { start_ms: 2000, end_ms: 3000, confidence: 0.9, score: 0.9 },
+          'junk'
+        ]
+      }
+    }
+  })
+  const signals = parsed.metrics.signal_summary
+  assert.equal(signals.content_type, 'sports')
+  assert.equal(signals.beat_source, 'audio')
+  assert.equal(signals.tempo_bpm, 128.4)
+  assert.equal(signals.events.length, 2, 'bad ranges and missing types are dropped')
+  assert.deepEqual(signals.events[0], { start_ms: 1000, end_ms: 2500, type: 'action_peak', subtype: 'crowd_peak', confidence: 0.82, score: 0.71 })
+  assert.equal(signals.events[1].confidence, 1, 'confidence is clamped')
+  assert.equal(signals.events[1].score, 0, 'score is clamped')
+  assert.equal(parseJobOutput({ clips: [], metrics: { signal_summary: { events: 'nope' } } }).metrics.signal_summary, undefined)
+})
+
 test('saved run speed is retained while invalid speed metadata is discarded', () => {
   assert.equal(parseJobOutput({ clips: [], metrics: { requested_settings: { video_speed: 1.5 } } }).metrics.requested_settings.video_speed, 1.5)
   for (const video_speed of ['2', null, Infinity, 0, 3]) {
