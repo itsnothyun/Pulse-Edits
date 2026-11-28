@@ -8,6 +8,14 @@ export interface CameraScan {
   frames: number[]
   markers: { at_ms: number; score: number }[]
 }
+/** Local audio analysis: grid-aligned beats plus the raw transients that produced them. */
+export interface BeatScan {
+  start_ms: number; end_ms: number
+  /** Grid-aligned beat times in source milliseconds, sorted and distinct. */
+  beats: number[]
+  onsets: { at_ms: number; score: number }[]
+  bpm?: number
+}
 export interface EditorScene {
   at_ms: number; layout: 'fill' | 'split' | 'fit'; crops: Crop[]
   /** Incoming eased movement, in source milliseconds. Absent/zero is a cut. */
@@ -30,9 +38,11 @@ export interface CandidateEdit {
   /** Caption block center, as a fraction of output height. Null uses layout placement. */
   caption_y?: number | null
   dismissed_camera_markers?: number[]
+  dismissed_beat_markers?: number[]
 }
 export interface EditorCandidate extends CandidateEdit {
   camera_scan?: CameraScan
+  beat_scan?: BeatScan
   requires_visual_context?: boolean; score: number; reason: string; review: EditorReview | null; exports: number[]
   /** Main-owned: SHA-256 of the last baked render identity, so undoing "Refine again" can restore Baked. */
   baked_hash?: string
@@ -49,7 +59,7 @@ export interface EditorProject {
   transcript: { start_ms: number; end_ms: number; text: string }[]
 }
 export interface EditorProgress { phase: 'scan' | 'preview'; percent: number }
-export type EditorOperation = 'save' | 'review' | 'export' | 'export-all' | 'replace-source' | 'scan-cameras'
+export type EditorOperation = 'save' | 'review' | 'export' | 'export-all' | 'replace-source' | 'scan-cameras' | 'scan-beats'
 export interface EditorBatch { completed: number; total: number; failed?: number }
 export interface EditorSession {
   progress?: EditorProgress; project: EditorProject; sourcePath: string; previewPath: string
@@ -106,6 +116,13 @@ export function editorFailureMessage(action: Exclude<EditorOperation, 'save'>, c
       : code === 'cancelled' ? 'Camera scan cancelled. Your edits and previous markers are saved.'
       : code && common[code] ? `${common[code]} Your edits and previous markers are saved.`
       : 'Camera scan stopped or failed. Your edits and previous markers are saved. Try scanning a shorter clip.'
+  }
+  if (action === 'scan-beats') {
+    return code === 'audio' ? 'This clip has no audio to analyze. Add a clip with sound and try again. Your edits and previous markers are saved.'
+      : code === 'scan_too_long' ? 'This clip is too long to scan for beats. Try scanning a shorter section. Your edits and previous markers are saved.'
+      : code === 'cancelled' ? 'Beat scan cancelled. Your edits and previous markers are saved.'
+      : code && common[code] ? `${common[code]} Your edits and previous markers are saved.`
+      : 'Beat scan stopped or failed. Your edits and previous markers are saved. Try scanning a shorter clip.'
   }
   if (action === 'review') {
     return code === 'review_unavailable' ? 'Jev could not review this edit. Check your OpenRouter key and connection, then try again. Your previous review is preserved.'
@@ -185,7 +202,8 @@ export function parseCandidateEdit(value: unknown, duration: number, transcriptC
   return { id, title, ranges, scenes, captions: v.captions as boolean, caption_preset, video_speed: num(v.video_speed, 1, 2),
     status: status as CandidateEdit['status'], caption_edits, caption_suppression_ranges,
     caption_y: v.caption_y == null ? null : num(v.caption_y, .1, .9),
-    ...(v.dismissed_camera_markers === undefined ? {} : { dismissed_camera_markers: [...new Set(arr(v.dismissed_camera_markers, 5000).map((t) => num(t, 0, duration)))].sort((a, b) => a - b) }) }
+    ...(v.dismissed_camera_markers === undefined ? {} : { dismissed_camera_markers: [...new Set(arr(v.dismissed_camera_markers, 5000).map((t) => num(t, 0, duration)))].sort((a, b) => a - b) }),
+    ...(v.dismissed_beat_markers === undefined ? {} : { dismissed_beat_markers: [...new Set(arr(v.dismissed_beat_markers, 5000).map((t) => num(t, 0, duration)))].sort((a, b) => a - b) }) }
 }
 function question(value: unknown): EditorQuestion {
   const v = record(value)
@@ -223,8 +241,18 @@ export function parseEditorProject(value: unknown): EditorProject {
       if (markers.some((m, i) => !times.has(m.at_ms) || (i > 0 && m.at_ms <= markers[i - 1].at_ms))) fail()
       camera_scan = { start_ms, end_ms, frames, markers }
     }
+    let beat_scan: BeatScan | undefined
+    if (c.beat_scan !== undefined) {
+      const scan = record(c.beat_scan), start_ms = num(scan.start_ms, 0, duration), end_ms = num(scan.end_ms, start_ms, duration)
+      const beats = arr(scan.beats, 2000).map((t) => num(t, start_ms, end_ms))
+      if (beats.some((t, i) => i > 0 && t <= beats[i - 1])) fail()
+      const onsets = arr(scan.onsets, 5000).map((row) => { const x = record(row); return { at_ms: num(x.at_ms, start_ms, end_ms), score: num(x.score, 0, 1) } })
+      if (onsets.some((o, i) => i > 0 && o.at_ms <= onsets[i - 1].at_ms)) fail()
+      const bpm = scan.bpm === undefined ? undefined : num(scan.bpm, 30, 300)
+      beat_scan = { start_ms, end_ms, beats, onsets, ...(bpm === undefined ? {} : { bpm }) }
+    }
     const baked_hash = typeof c.baked_hash === 'string' && /^[a-f0-9]{64}$/.test(c.baked_hash) ? c.baked_hash : undefined
-    return { ...edit, ...(camera_scan ? { camera_scan } : {}), ...(baked_hash ? { baked_hash } : {}), requires_visual_context: c.requires_visual_context === true, score: num(c.score, 0, 100), reason: clampText(c.reason, 4000), review,
+    return { ...edit, ...(camera_scan ? { camera_scan } : {}), ...(beat_scan ? { beat_scan } : {}), ...(baked_hash ? { baked_hash } : {}), requires_visual_context: c.requires_visual_context === true, score: num(c.score, 0, 100), reason: clampText(c.reason, 4000), review,
       exports: arr(c.exports, 1000).map((n) => num(n, 0, 999)) }
   })
   if (!candidates.length) fail()
@@ -233,11 +261,12 @@ export function parseEditorProject(value: unknown): EditorProject {
     transcript, ...(v.preview_id ? { preview_id: v.preview_id as string } : {}), ...(v.frame_preview === true ? { frame_preview: true } : {}), ...(v.media_freed === true ? { media_freed: true } : {}), ...(v.source_id ? { source_id: v.source_id as string } : {}) }
 }
 export function candidateEdit(c: CandidateEdit): CandidateEdit {
-  const { id, title, ranges, scenes, captions, caption_preset, video_speed, status, caption_edits, caption_suppression_ranges = [], dismissed_camera_markers } = c
-  return { id, title, ranges, scenes, captions, caption_preset, video_speed, status, caption_edits, caption_suppression_ranges, caption_y: c.caption_y ?? null, ...(dismissed_camera_markers ? { dismissed_camera_markers } : {}) }
+  const { id, title, ranges, scenes, captions, caption_preset, video_speed, status, caption_edits, caption_suppression_ranges = [], dismissed_camera_markers, dismissed_beat_markers } = c
+  return { id, title, ranges, scenes, captions, caption_preset, video_speed, status, caption_edits, caption_suppression_ranges, caption_y: c.caption_y ?? null,
+    ...(dismissed_camera_markers ? { dismissed_camera_markers } : {}), ...(dismissed_beat_markers ? { dismissed_beat_markers } : {}) }
 }
 export function renderEditKey(c: CandidateEdit): string {
-  return JSON.stringify({ ...candidateEdit(c), status: undefined, dismissed_camera_markers: undefined })
+  return JSON.stringify({ ...candidateEdit(c), status: undefined, dismissed_camera_markers: undefined, dismissed_beat_markers: undefined })
 }
 export function refineEdit<T extends CandidateEdit>(c: T, patch: Partial<CandidateEdit>): T {
   const next = { ...c, ...patch }
@@ -337,4 +366,22 @@ export function stepFrame(frames: number[], time: number, direction: -1 | 1): nu
 export function cameraMarkers(c: EditorCandidate, threshold: number): CameraScan['markers'] {
   const dismissed = new Set(c.dismissed_camera_markers ?? [])
   return (c.camera_scan?.markers ?? []).filter((m) => m.score >= threshold && !dismissed.has(m.at_ms) && c.ranges.some(([a, b]) => m.at_ms > a && m.at_ms < b))
+}
+/** Beats available for snapping: inside the kept ranges and not dismissed. */
+export function beatTimes(c: EditorCandidate): number[] {
+  const dismissed = new Set(c.dismissed_beat_markers ?? [])
+  return (c.beat_scan?.beats ?? []).filter((t) => !dismissed.has(t) && c.ranges.some(([a, b]) => t > a && t < b))
+}
+/** Nearest beat within a tolerance; anything farther is left untouched. */
+export function snapBeat(beats: number[], time: number, toleranceMs: number): number {
+  if (!beats.length || !Number.isFinite(time) || !Number.isFinite(toleranceMs) || toleranceMs <= 0) return time
+  let lo = 0, hi = beats.length
+  while (lo < hi) { const mid = (lo + hi) >>> 1; if (beats[mid] < time) lo = mid + 1; else hi = mid }
+  let best = time, distance = Infinity
+  for (const i of [lo - 1, lo]) {
+    if (i < 0 || i >= beats.length) continue
+    const d = Math.abs(beats[i] - time)
+    if (d < distance) { distance = d; best = beats[i] }
+  }
+  return distance <= toleranceMs ? Math.round(best) : time
 }
