@@ -19,8 +19,15 @@ fi
 
 for ((index=0; index<${#queue[@]}; index++)); do
   target="${queue[$index]}"
-  while IFS= read -r dependency; do
-    [[ -n "$dependency" ]] || continue
+  while IFS= read -r reference; do
+    [[ -n "$reference" ]] || continue
+    # Newer Homebrew bottles (e.g. brotli) link siblings as @rpath/<name>;
+    # resolve those against Homebrew's lib directory.
+    dependency="$reference"
+    if [[ "$reference" == @rpath/* ]]; then
+      dependency="$(brew --prefix)/lib/${reference#@rpath/}"
+      [[ -f "$dependency" ]] || { echo "Cannot resolve $reference for $(basename "$target")" >&2; exit 1; }
+    fi
     name="$(basename "$dependency")"
     bundled="$output_dir/$name"
     if [[ ! -f "$bundled" ]]; then
@@ -63,8 +70,8 @@ for ((index=0; index<${#queue[@]}; index++)); do
         printf '%s %s\n' "$formula" "$version" >> "$output_dir/BUNDLED_LIBRARIES.txt"
       fi
     fi
-    install_name_tool -change "$dependency" "@loader_path/$name" "$target"
-  done < <(otool -L "$target" | awk 'NR > 1 { print $1 }' | grep -E '^/(opt/homebrew|usr/local)/' || true)
+    install_name_tool -change "$reference" "@loader_path/$name" "$target"
+  done < <(otool -L "$target" | awk 'NR > 1 { print $1 }' | grep -E '^(/(opt/homebrew|usr/local)/|@rpath/)' || true)
 done
 
 for target in "${queue[@]}"; do
