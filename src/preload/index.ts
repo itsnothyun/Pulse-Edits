@@ -129,7 +129,7 @@ export interface BridgeClipAPI {
   editor: {
     open: (path: string) => Promise<EditorSession>
     save: (path: string, revision: number, edits: CandidateEdit[]) => Promise<EditorSession>
-    run: (path: string, revision: number, id: string, action: 'review' | 'export' | 'export-all' | 'scan-cameras') => Promise<EditorSession>
+    run: (path: string, revision: number, id: string, action: 'review' | 'export' | 'export-all' | 'scan-cameras' | 'scan-beats') => Promise<EditorSession>
     cancel: (path: string) => Promise<void>
     replaceSource: (path: string, revision: number, replacement: string) => Promise<EditorSession>
     /** Status counts only; cheap enough for list rows and polling. */
