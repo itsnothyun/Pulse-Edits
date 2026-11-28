@@ -50,6 +50,10 @@ class EditorRunnerTests(unittest.TestCase):
         self.assertNotIn('sk-or-secret', text)
         self.assertNotIn('banner', text)
 
+    def test_beat_scan_is_a_supported_action(self):
+        self.assertIn('scan-beats', editor_runner.ACTIONS)
+        self.assertIn('audio', editor_runner.ERROR_CODES)
+
     def test_invalid_request_emits_only_a_fixed_result(self):
         env = {**os.environ, 'PYTHONPATH': os.pathsep.join([os.path.join(ROOT, 'engine'), os.path.join(ROOT, 'bridge')]),
                'PYTHONDONTWRITEBYTECODE': '1'}

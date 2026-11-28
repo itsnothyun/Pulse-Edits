@@ -136,6 +136,11 @@
 .editor-camera-track button { position:absolute; display:grid; place-items:center; width:22px; height:25px; transform:translateX(-50%); color:#e8b361; border-radius:4px; }
 .editor-camera-track button:hover, .editor-camera-track button.selected { background:#e8b36130; color:#ffe2a5; }
 .editor-camera-selection { padding:4px 0 8px; }
+.editor-beat-changes { margin-bottom:6px; }
+.editor-beat-track { position:relative; height:16px; margin:4px 0; background:rgb(var(--editor-well) / .4); border-radius:4px; }
+.editor-beat-track button { position:absolute; display:grid; place-items:center; width:16px; height:16px; transform:translateX(-50%); color:#8ec7ff; border-radius:3px; }
+.editor-beat-track button:hover, .editor-beat-track button.selected { background:#8ec7ff30; color:#d5ecff; }
+.editor-beat-bpm { display:block; font-size:10px; color:rgb(var(--ink-subtle)); line-height:1.2; }
 .editor-time-input { width:90px; }
 
 .editor-track { overflow:hidden; }
@@ -144,7 +149,7 @@
 .editor-review-speed { display:flex; align-items:center; gap:6px; color:rgb(var(--ink-muted)); font-size:11px; white-space:nowrap; }
 .editor-review-speed select { color:rgb(var(--ink)); background:rgb(var(--editor-well)); border:1px solid #ffffff20; border-radius:5px; padding:4px 6px; cursor:pointer; }
 
-.editor-track, .editor-camera-track, .editor-overview, .editor-caption-track { margin-left:8px; margin-right:8px; }
+.editor-track, .editor-camera-track, .editor-beat-track, .editor-overview, .editor-caption-track { margin-left:8px; margin-right:8px; }
 .editor-playhead { transform:translateX(-50%); }
 .editor-scan-progress { display:flex; flex-direction:column; gap:5px; min-width:260px; }
 .editor-scan-progress progress { display:block; width:100%; height:5px; appearance:none; border:0; border-radius:3px; overflow:hidden; background:#ffffff18; }

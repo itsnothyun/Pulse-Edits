@@ -644,7 +644,7 @@ def test_freed_editor_media_refuses_every_operation(monkeypatch, tmp_path):
     project = json.loads((tmp_path / 'editor-project.json').read_text())
     project['media_freed'] = True
     (tmp_path / 'editor-project.json').write_text(json.dumps(project))
-    for action in ('export', 'scan-cameras', 'review', 'replace-source'):
+    for action in ('export', 'scan-cameras', 'scan-beats', 'review', 'replace-source'):
         with pytest.raises(ValueError) as error:
             asyncio.run(run_editor({**config, 'action': action, 'source_id': 'a' * 32}))
         assert error.value.editor_code == 'source_missing'

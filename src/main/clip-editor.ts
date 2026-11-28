@@ -11,7 +11,7 @@ import { getBridgeRunnerPath, getEnginePath, resolvePythonPath, runtimeEnvironme
 import { resolveBinary } from './tools'
 import { logger } from './logger'
 
-type WorkerAction = 'review' | 'export' | 'export-all' | 'scan-cameras' | 'replace-source'
+type WorkerAction = 'review' | 'export' | 'export-all' | 'scan-cameras' | 'scan-beats' | 'replace-source'
 interface EditorOperation { progress?: EditorSession['progress']; action: NonNullable<EditorSession['operation']>; child?: ChildProcess; cancelled?: boolean; abort?: AbortController; batch?: EditorBatch }
 const operations = new Map<string, EditorOperation>()
 export function editorBusy(path: string): boolean { return operations.has(realpathSync(path)) }
@@ -227,7 +227,7 @@ export async function replaceEditorSource(path: unknown, revision: unknown, repl
   return executeEditor(path, revision, undefined, 'replace-source', replacement)
 }
 export async function runEditor(path: unknown, revision: unknown, candidateId: unknown, action: unknown): Promise<EditorSession> {
-  if (action !== 'review' && action !== 'export' && action !== 'export-all' && action !== 'scan-cameras') throw new Error('Invalid editor operation')
+  if (action !== 'review' && action !== 'export' && action !== 'export-all' && action !== 'scan-cameras' && action !== 'scan-beats') throw new Error('Invalid editor operation')
   return executeEditor(path, revision, candidateId, action)
 }
 
@@ -260,7 +260,7 @@ function runWorker(run: string, operation: EditorOperation, action: WorkerAction
       try {
         const value = JSON.parse(line)
         if (value?.type === 'progress') {
-          if (action === 'scan-cameras' && (value.phase === 'scan' || value.phase === 'preview') &&
+          if ((action === 'scan-cameras' || action === 'scan-beats') && (value.phase === 'scan' || value.phase === 'preview') &&
               typeof value.percent === 'number' && Number.isFinite(value.percent) && value.percent >= 0 && value.percent <= 100) {
             const previous = operation.progress
             if (!previous || (previous.phase === 'scan' && value.phase === 'preview') ||
@@ -316,7 +316,7 @@ function batchFailure(batch: EditorBatch, failed: { title: string; error: Error 
 async function executeEditor(path: unknown, revision: unknown, candidateId: unknown, action: WorkerAction, replacement?: string): Promise<EditorSession> {
   const run = runPath(path)
   if (operations.has(run) || operations.size >= 2) throw new Error('An editor operation is already running. Try again when it finishes.')
-  const operation: EditorOperation = { action, ...(action === 'scan-cameras' ? { progress: { phase: 'scan', percent: 0 } as const } : {}) }
+  const operation: EditorOperation = { action, ...((action === 'scan-cameras' || action === 'scan-beats') ? { progress: { phase: 'scan', percent: 0 } as const } : {}) }
   operations.set(run, operation)
   const sourceId = action === 'replace-source' ? randomUUID().replaceAll('-', '') : undefined
   const previewId = action === 'scan-cameras' ? randomUUID().replaceAll('-', '') : undefined
