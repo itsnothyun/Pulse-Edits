@@ -100,6 +100,10 @@ class RenderRequest:
     caption_style: Optional[CaptionStyle] = None
     # Hide only our caption layer in these source-time intervals.
     caption_suppression_ranges_ms: list[tuple[int, int]] = field(default_factory=list)
+    # Beat-synced highlight mode: a one-frame flash marks each internal cut.
+    beat_flash: bool = False
+    # Dissolve length for kept-group junctions; 0 keeps hard cuts.
+    crossfade_ms: int = 0
     # Explicit editor placement overrides automatic per-layout caption anchors.
     caption_y: Optional[float] = None
 
@@ -131,6 +135,11 @@ class RenderRequest:
     # Exact source-time selections from the manual editor; no automatic pacing,
     # sliver removal or protected-interval restoration may change these cuts.
     manual_ranges_ms: Optional[list[tuple[int, int]]] = None
+    # Optional music bed mixed after the clip is rendered, with sidechain
+    # ducking under any source speech/crowd. See docs/HIGHLIGHT_INTELLIGENCE.md.
+    music_path: Optional[str] = None
+    music_gain_db: float = -18.0
+    music_duck_db: float = -9.0
     editorial_context: Optional[dict] = None
     editorial_service: Optional[JevService] = field(default=None, repr=False)
     coherence_reviewer: Optional[CoherenceReviewer] = field(default=None, repr=False)
@@ -447,6 +456,9 @@ class RenderingService:
         if render_fallback:
             smart, analyzed = False, False
 
+        if request.music_path:
+            await self._mix_music(request)
+
         file_size = os.path.getsize(request.output_path)
         removed_ms = time_map.removed_ms
         chapters = self._output_chapters(request, window_start_ms, time_map)
@@ -554,13 +566,15 @@ class RenderingService:
         graph = build_layout_graph(
             plan, target_width, target_height, time_map.keeps, has_audio, landscape=is_landscape,
             fps=fps, loudness_filter=loudness_filter,
-            video_speed=request.video_speed,
+            video_speed=request.video_speed, crossfade_s=request.crossfade_ms / 1000,
         )
         out_plan = remap_plan(plan, time_map)
         caption_path = await self._generate_captions(
             request, target_width, target_height, window_start_ms, time_map, out_plan, is_landscape, plan,
         )
         graph += self._caption_graph(caption_path, request.caption_suppression_ranges_ms, window_start_ms, time_map)
+        if request.beat_flash:
+            graph = self._flash_graph(graph, time_map)
         overlays = self._overlays(request, out_plan, target_width, target_height, is_landscape)
         # Burn captions and animate framing/overlays on the edited source clock,
         # then speed up the entire composited picture to match the tempo audio.
@@ -694,6 +708,20 @@ class RenderingService:
                     banner_y(s, src_w, src_h, target_width, target_height) for s in out_plan.shots
                 ])))
         return overlays
+
+    @staticmethod
+    def _flash_graph(graph: str, time_map: TimeMap) -> str:
+        """Append a brief white flash at each internal cut, on the output clock."""
+        cuts, total = [], 0
+        for start, end in time_map.keeps[:-1]:
+            total += end - start
+            cuts.append(total)
+        if not cuts:
+            return graph
+        enabled = '+'.join(f'between(t,{c / 1000 - 0.02:.3f},{c / 1000 + 0.02:.3f})' for c in cuts[:80])
+        head, _, _ = graph.rpartition('[captioned]')
+        return (f"{head};[captioned]drawbox=x=0:y=0:w=iw:h=ih:"
+                f"color=white@0.35:t=fill:enable='{enabled}'[captioned]")
 
     def _caption_graph(
         self, caption_path: Optional[str], suppressed: list[tuple[int, int]],
@@ -1075,6 +1103,80 @@ class RenderingService:
         except Exception as e:
             logger.warning(f"Failed to probe video dimensions: {e}")
             return 0, 0
+
+    async def _probe_duration_ms(self, path: str) -> int:
+        cmd = [
+            "ffprobe", "-v", "error", "-show_entries", "format=duration",
+            "-of", "csv=p=0", *MEDIA_INPUT_OPTIONS, path,
+        ]
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(None, lambda: run_media(cmd, timeout=PROBE_TIMEOUT_SECONDS))
+        if result.returncode != 0:
+            raise RenderingError("Could not probe the rendered clip duration")
+        try:
+            return int(round(float(result.stdout.decode().strip() or "0") * 1000))
+        except ValueError as exc:
+            raise RenderingError("Could not read the rendered clip duration") from exc
+
+    async def _mix_music(self, request: RenderRequest) -> None:
+        """Mix a music bed with sidechain ducking, then replace the export.
+
+        Runs after the normal render so the framing/pacing graph and its
+        fallback ladder are unchanged. A missing track or a mix failure leaves
+        the clip as rendered rather than failing the job.
+        """
+        music = request.music_path
+        if not music or not os.path.isfile(music):
+            logger.warning("Music bed skipped: track not found")
+            return
+        duration_ms = await self._probe_duration_ms(request.output_path)
+        if duration_ms < 200:
+            return
+        duration = duration_ms / 1000
+        fade = min(0.4, duration / 4)
+        fade_out_start = max(0.0, duration - fade)
+        gain = request.music_gain_db
+        temp_path = request.output_path + ".music.mp4"
+        has_voice = await self._has_audio(request.output_path)
+
+        music_chain = (
+            f"[1:a]atrim=0:{duration:.3f},asetpts=PTS-STARTPTS,"
+            f"volume={gain}dB,"
+            f"afade=t=in:st=0:d={fade:.3f},"
+            f"afade=t=out:st={fade_out_start:.3f}:d={fade:.3f}"
+        )
+        if has_voice:
+            graph = (
+                f"{music_chain}[bed];"
+                "[bed][0:a]sidechaincompress=threshold=0.05:ratio=8:attack=20:release=400[ducked];"
+                "[0:a][ducked]amix=inputs=2:duration=first:normalize=0[aout]"
+            )
+        else:
+            graph = f"{music_chain}[aout]"
+
+        command = [
+            "ffmpeg", "-nostdin", "-nostats", "-y",
+            "-i", request.output_path,
+            "-stream_loop", "-1", "-i", music,
+            "-filter_complex", graph,
+            "-map", "0:v:0", "-map", "[aout]",
+            "-t", f"{duration:.3f}",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+            "-movflags", "+faststart",
+            temp_path,
+        ]
+        try:
+            await self._run_cmd(command)
+            if not os.path.isfile(temp_path) or os.path.getsize(temp_path) == 0:
+                raise RenderingError("Music mix produced no output")
+            os.replace(temp_path, request.output_path)
+            logger.info("Music bed mixed at %.1f dB", gain)
+        except Exception as exc:  # noqa: BLE001 - a music mix must not lose the clip
+            logger.warning("Music bed mix failed, keeping the unmixed clip: %s", exc)
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
 
     async def _run_ffmpeg_complex(
         self,

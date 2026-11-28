@@ -22,3 +22,4 @@ engine/.venv/
 
 __pycache__/
 *.py[cod]
+native/*.node

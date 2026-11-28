@@ -227,7 +227,7 @@ export function createCodexStreamParser(): CliStreamParser {
  * Map a failed CLI's stderr to something the user can act on. Matching is on
  * phrases both CLIs have used for years; anything else shows a trimmed tail.
  */
-export function describeCliFailure(provider: 'claude' | 'codex', stderr: string, exitCode: number | null): string {
+export function describeCliFailure(provider: 'claude' | 'codex' | 'antigravity', stderr: string, exitCode: number | null): string {
   const text = stderr.toLowerCase()
   if (provider === 'claude') {
     if (/not logged in|please run \/login|invalid api key|authentication_error|oauth token has expired|not authenticated/.test(text)) {
@@ -239,7 +239,7 @@ export function describeCliFailure(provider: 'claude' | 'codex', stderr: string,
     if (/unknown option|unknown argument/.test(text)) {
       return 'This version of Claude Code is too old for BridgeClip. Run `claude update`, then try again.'
     }
-  } else {
+  } else if (provider === 'codex') {
     if (/not logged in|codex login|login required|not authenticated|401 unauthorized/.test(text)) {
       return 'Codex isn’t signed in on this computer. Open a terminal, run `codex login`, sign in with ChatGPT, then try again.'
     }
@@ -251,6 +251,6 @@ export function describeCliFailure(provider: 'claude' | 'codex', stderr: string,
     }
   }
   const tail = stderr.trim().split('\n').filter(Boolean).slice(-3).join(' ')
-  const name = provider === 'claude' ? 'Claude Code' : 'Codex'
+  const name = provider === 'claude' ? 'Claude Code' : provider === 'codex' ? 'Codex' : 'Antigravity'
   return tail ? `${name} stopped: ${clip(tail, 400)}` : `${name} stopped unexpectedly${exitCode === null ? '' : ` (exit code ${exitCode})`}.`
 }

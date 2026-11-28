@@ -7,7 +7,7 @@
 import { isModelId } from './openrouter-models'
 
 /** Providers reached by running the user's own CLI. */
-export const ASSISTANT_CLI_PROVIDERS = ['claude', 'codex'] as const
+export const ASSISTANT_CLI_PROVIDERS = ['claude', 'codex', 'antigravity'] as const
 export type AssistantCliProviderId = (typeof ASSISTANT_CLI_PROVIDERS)[number]
 export const ASSISTANT_PROVIDERS = [...ASSISTANT_CLI_PROVIDERS, 'openrouter'] as const
 export type AssistantProviderId = (typeof ASSISTANT_PROVIDERS)[number]
@@ -53,6 +53,15 @@ export const ASSISTANT_PROVIDER_INFO: Record<AssistantProviderId, AssistantProvi
     installCommand: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh',
     signInCommand: 'codex login',
     docsUrl: 'https://developers.openai.com/codex/cli'
+  },
+  antigravity: {
+    id: 'antigravity',
+    name: 'Antigravity',
+    brand: 'Gemini',
+    subscription: 'Google AI',
+    installCommand: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    signInCommand: 'agy',
+    docsUrl: 'https://antigravity.google/docs/install'
   },
   openrouter: {
     id: 'openrouter',
@@ -103,6 +112,17 @@ export const ASSISTANT_MODELS: Record<AssistantProviderId, readonly AssistantMod
     { id: 'gpt-6-astra', label: 'GPT-6 Astra' },
     { id: 'gpt-6-luna', label: 'GPT-6 Luna' }
   ],
+  // Antigravity model ids, as `agy acp` lists them.
+  antigravity: [
+    { id: '', label: 'Default' },
+    { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon' },
+    { id: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon' },
+    { id: 'gemini-4-argon-high', label: 'Gemini 4 Argon' },
+    { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen' },
+    { id: 'gemini-3.8-flash-medium', label: 'Gemini 3.8 Flash' },
+    { id: 'claude-opus-5-5-high', label: 'Claude Opus 5.5' },
+    { id: 'claude-sonnet-5-5-high', label: 'Claude Sonnet 5.5' }
+  ],
   // Any tool-calling model in OpenRouter's live catalog; see OPENROUTER_ASSISTANT_SUGGESTIONS.
   openrouter: []
 }
@@ -139,7 +159,7 @@ export interface AssistantPreferences {
 
 export const DEFAULT_ASSISTANT_PREFERENCES: AssistantPreferences = {
   provider: null,
-  models: { claude: '', codex: '', openrouter: '' }
+  models: { claude: '', codex: '', antigravity: '', openrouter: '' }
 }
 
 export type AssistantToolStatus = 'running' | 'awaiting-approval' | 'done' | 'error' | 'denied'

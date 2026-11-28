@@ -429,6 +429,10 @@ class IntelligencePlannerService:
         source_context: Optional[dict] = None,
         jev_enabled: bool = False,
         clip_request: Optional[str] = None,
+        content_type: str = "talking",
+        signal_context: Optional[str] = None,
+        signal_events: Optional[list[dict]] = None,
+        edit_style: str = "narrative",
     ) -> ClipPlanResponse:
         """
         Plan viral clips from video content.
@@ -456,15 +460,27 @@ class IntelligencePlannerService:
                 confined to the selected range.
             clip_request: The user's description of the moments to clip. Only
                 matching moments are selected, so fewer than N (or none) may return.
+            content_type: "talking", "sports" or "vlog"; shapes the rubric and
+                how much weight local signal events carry.
+            signal_context: Compact SIGNAL TIMELINE text from the local signal
+                pass (docs/HIGHLIGHT_INTELLIGENCE.md). Evidence, never speech.
+            signal_events: The same events as structured dicts, used to allow
+                planning without a transcript or frames.
+            edit_style: "highlight" composes a beat-led short; "narrative"
+                keeps the existing complete-idea behavior.
 
         Returns:
             ClipPlanResponse with identified clips
         """
         transcript = transcript_result.segments if transcript_result else []
         frames = frames or []
+        signal_events = signal_events or []
+        has_signals = bool(signal_events)
+        content_type = content_type if content_type in ("talking", "sports", "vlog") else "talking"
+        edit_style = edit_style if edit_style in ("highlight", "narrative") else "narrative"
 
-        if not transcript and not frames:
-            logger.warning("No transcript or frames provided for clip planning")
+        if not transcript and not frames and not has_signals:
+            logger.warning("No transcript, frames or signal events provided for clip planning")
             return ClipPlanResponse(segments=[], total_clips=0, target_platform=target_platform, insights="No content provided for analysis")
 
         # Store time range for validation
@@ -504,7 +520,7 @@ class IntelligencePlannerService:
                     f"Time range filter: filtered {original_frame_count} -> {len(frames)} frames"
                 )
 
-        if not transcript and len(frames) < 3:
+        if not transcript and not has_signals and len(frames) < 3:
             return ClipPlanResponse(
                 segments=[], total_clips=0, target_platform=target_platform,
                 insights="Visual-only planning needs at least three sampled frames",
@@ -592,6 +608,33 @@ class IntelligencePlannerService:
             if transcript else
             self._build_visual_only_system_prompt(clip_count, min_duration_seconds, max_duration_seconds, duration_ranges)
         )
+        if signal_context and has_signals:
+            system_prompt += (
+                "\n\n" + signal_context +
+                "\n\nSIGNAL RULES:\n"
+                "- The signal timeline comes from local motion, audio and image analysis. Treat it as evidence of what happened, not as speech.\n"
+                "- Prefer candidate moments whose type matches the requested content; use the cues and confidence to rank them.\n"
+                "- Never invent a basket, score, celebration or spoken quote the signals do not support.\n"
+                "- Clip boundaries should include the setup and the visible payoff, not only the peak sample.\n"
+                "- If the same moment appears twice, keep the higher-confidence event."
+            )
+        if content_type == "sports":
+            system_prompt += (
+                "\n\nCONTENT TYPE: sports action. Prioritize visible plays and their aftermath "
+                "(release, result, celebration, crowd reaction). Commentary is supporting evidence, "
+                "never the reason to select a moment. Ignore talking-head segments unless they carry a play."
+            )
+        elif content_type == "vlog":
+            system_prompt += (
+                "\n\nCONTENT TYPE: travel/cinematic vlog. Prioritize visually strong, coherent shots: "
+                "well-composed scenery, smooth camera moves and human moments. Avoid cutting inside a pan, "
+                "tilt, zoom or dolly; hold scenic shots longer than talking-head clips."
+            )
+        if edit_style == "highlight":
+            system_prompt += (
+                "\n\nEDIT STYLE: highlight. Keep clips short and beat-friendly. The peak of the action "
+                "should sit roughly in the middle third of the clip so the editor can ramp and cut on the beat."
+            )
         if jev_enabled:
             system_prompt += (
                 f'\nPreferred discovery range: {start_time_seconds if start_time_seconds is not None else "source start"}'
@@ -615,20 +658,20 @@ class IntelligencePlannerService:
         
         frames_to_send = frames[:48]
         if self.settings.clipping_mode == "advanced" and not self.settings.planner_supports_images:
-            if not transcript:
+            if not transcript and not has_signals:
                 raise VisualPlanningUnsupportedError("Selected planner requires a video with speech")
             frames_to_send = []
         frame_images = await self._load_frames_as_base64(frames_to_send)
-        if not transcript and len(frame_images) < 3:
+        if not transcript and not has_signals and len(frame_images) < 3:
             return ClipPlanResponse(
                 segments=[], total_clips=0, target_platform=target_platform,
                 insights="Visual-only planning could not load enough sampled frames",
             )
         self._current_visual_frame_times = (
             sorted(frame["timestamp_ms"] / 1000 for frame in frame_images)
-            if not transcript else []
+            if not transcript and not has_signals else []
         )
-        if not transcript and not any(
+        if not transcript and not has_signals and not any(
             right - left <= 45
             for left, right in zip(self._current_visual_frame_times, self._current_visual_frame_times[1:])
         ):
@@ -652,7 +695,16 @@ class IntelligencePlannerService:
             longform,
             source_context,
         )
-        
+        if signal_context and has_signals:
+            for message in messages:
+                if message.get("role") != "user":
+                    continue
+                if isinstance(message.get("content"), str):
+                    message["content"] = message["content"] + "\n\n" + signal_context
+                else:
+                    message["content"].insert(0, {"type": "text", "text": signal_context})
+                break
+
         model_name = self.settings.planner_model
         fallback_models = self.settings.get_planner_fallback_models()
         logger.info(

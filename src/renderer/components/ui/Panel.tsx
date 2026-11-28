@@ -7,7 +7,7 @@ interface PanelProps extends HTMLAttributes<HTMLDivElement> {
 
 /** Glass panel: the standard surface for a group of related content. */
 export function Panel({ padded = true, className, ...props }: PanelProps): React.JSX.Element {
-  return <div className={cn('glass rounded-3xl', padded && 'p-4 xl:p-5', className)} {...props} />
+  return <div className={cn('glass rounded-xl', padded && 'p-5 xl:p-6', className)} {...props} />
 }
 
 interface PanelHeaderProps {

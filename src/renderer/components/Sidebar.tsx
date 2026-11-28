@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Aperture, ChevronRight, Film, Layers, MessagesSquare, PanelLeftClose, PanelLeftOpen, Send, Settings, UsersRound, WandSparkles, Workflow, type LucideIcon } from 'lucide-react'
 import { cn, MOD_KEY, sourceLabel } from '../lib/utils'
 import { useIsWide, useSidebarExpanded, useSidebarStore } from '../store/use-sidebar-store'
@@ -34,27 +35,49 @@ interface SidebarProps {
 export const SIDEBAR_SHORTCUT_KEY = '\\'
 
 /**
- * Full sidebar (200px), or a 72px icon rail when the user collapses it or the
+ * Full sidebar (232px), or a 72px icon rail when the user collapses it or the
  * window is narrower than 1024px. Labels stay available to screen readers and
  * as tooltips in the rail.
  */
 export function Sidebar({ currentPage, onNavigate }: SidebarProps): React.JSX.Element {
   const expanded = useSidebarExpanded()
+  // One lens slides between rows; it is placed under the active row's box.
+  const listRef = useRef<HTMLDivElement>(null)
+  const [lensY, setLensY] = useState<number | null>(null)
+  useLayoutEffect(() => {
+    const row = listRef.current?.querySelector<HTMLElement>('[aria-current="page"]')
+    setLensY(row ? row.offsetTop : null)
+    const glass = window.bridgeclip?.glass
+    if (!glass?.native) return
+    let moved = false
+    const place = (): void => {
+      const box = row?.getBoundingClientRect()
+      const animated = !moved && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      moved = true
+      void glass.lens(box ? { x: box.x, y: box.y, width: box.width, height: box.height, radius: 14, animated } : null)
+    }
+    place()
+    // The row resizes while the sidebar collapses and when the window zooms.
+    const observer = row ? new ResizeObserver(place) : null
+    if (row) observer?.observe(row)
+    window.addEventListener('resize', place)
+    return () => { observer?.disconnect(); window.removeEventListener('resize', place) }
+  }, [currentPage, expanded])
   return (
     <aside
       id="sidebar"
       className={cn(
-        'no-drag relative flex shrink-0 flex-col overflow-hidden border-r border-white/[0.06] transition-[width] duration-200 ease-out',
-        expanded ? 'w-[200px]' : 'w-[72px]'
+        'no-drag relative flex shrink-0 flex-col overflow-hidden transition-[width] duration-[260ms] ease-pulse',
+        expanded ? 'w-[232px]' : 'w-[72px]'
       )}
     >
       {/* Title-bar strip: the macOS traffic lights sit here. Matches Layout's strip height. */}
       <div className="drag h-10 shrink-0" />
 
-      <div className={cn('flex h-9 items-center pb-3', expanded ? 'justify-between pl-4 pr-2.5' : 'justify-center px-2')}>
+      <div className={cn('flex h-10 items-center', expanded ? 'justify-between pl-3 pr-2' : 'justify-center px-2')}>
         {expanded ? (
           <>
-            <BridgeClipLogo className="h-5" />
+            <BridgeClipLogo />
             <SidebarToggle />
           </>
         ) : (
@@ -62,17 +85,20 @@ export function Sidebar({ currentPage, onNavigate }: SidebarProps): React.JSX.El
         )}
       </div>
 
-      <nav className={expanded ? 'px-2.5' : 'px-3'} aria-label="Main">
+      <nav className={expanded ? 'px-2' : 'px-3'} aria-label="Main">
+        <div ref={listRef} className="relative">
+        {lensY !== null && <span aria-hidden className="nav-lens side-lens" style={{ transform: `translateY(${lensY}px)` }} />}
         <NavGroup label="Studio" expanded={expanded}>
           {NAV_ITEMS.filter((item) => item.group === 'studio').map((item) => (
             <NavButton key={item.id} item={item} expanded={expanded} active={currentPage === item.id} onNavigate={onNavigate} />
           ))}
         </NavGroup>
-        <NavGroup label="Workspace" expanded={expanded} className={cn('mt-4', !expanded && 'mx-2 border-t border-white/[0.06] pt-3 [&>div]:-mx-2')}>
+        <NavGroup label="Workspace" expanded={expanded} className={cn('mt-2', !expanded && 'mx-2 border-t border-white/[0.06] pt-3 [&>div]:-mx-2')}>
           {NAV_ITEMS.filter((item) => item.group === 'app').map((item) => (
             <NavButton key={item.id} item={item} expanded={expanded} active={currentPage === item.id} onNavigate={onNavigate} />
           ))}
         </NavGroup>
+        </div>
       </nav>
 
       <div className={cn('mt-auto space-y-1.5', expanded ? 'p-2.5' : 'p-2')}>
@@ -128,7 +154,7 @@ function SidebarToggle({ rail = false }: { rail?: boolean }): React.JSX.Element 
 function NavGroup({ label, expanded, className, children }: { label: string; expanded: boolean; className?: string; children: React.ReactNode }): React.JSX.Element {
   return (
     <div className={className}>
-      {expanded && <p aria-hidden className="eyebrow mb-1 px-2.5 text-[10px] text-ink-faint">{label}</p>}
+      {expanded && <p aria-hidden className="px-2 pb-1 pt-3 text-xs font-semibold text-ink-subtle">{label}</p>}
       <div className="space-y-0.5">{children}</div>
     </div>
   )
@@ -152,11 +178,11 @@ function NavButton({ item, expanded, active, onNavigate }: {
       aria-label={badge ? `${item.label}, ${badge} ${badgeLabel}` : item.label}
       title={expanded ? undefined : badge ? `${item.label} · ${badge} ${badgeLabel}` : item.label}
       className={cn(
-        'group relative flex w-full items-center gap-2.5 text-sm transition-[background,color,box-shadow] duration-200 ease-out',
-        expanded ? 'h-8 justify-start rounded-full px-3' : 'h-9 justify-center rounded-xl',
+        'group relative flex w-full items-center gap-2 text-base',
+        expanded ? 'h-8 justify-start rounded-md px-2' : 'h-8 justify-center rounded-md',
         active
-          ? 'bg-white/[0.1] font-medium text-ink shadow-[inset_0_1px_0_rgb(255_255_255/0.16),inset_0_0_0_1px_rgb(255_255_255/0.08)]'
-          : 'text-ink-muted hover:bg-white/[0.05] hover:text-ink'
+          ? 'text-ink'
+          : 'text-ink/90 hover:bg-white/[0.06]'
       )}
     >
       <Icon

@@ -15,6 +15,8 @@ import { PageHeader } from '../components/ui/PageHeader'
 import { Panel, PanelHeader } from '../components/ui/Panel'
 import { Button } from '../components/ui/Button'
 import { Field, TextArea, TextInput } from '../components/ui/Field'
+import { Switch } from '../components/ui/Switch'
+import { SettingRow } from '../components/ui/SettingRow'
 import { Badge, StatusDot } from '../components/ui/Badge'
 import { IconTile } from '../components/ui/IconTile'
 import { Callout } from '../components/ui/Callout'
@@ -24,12 +26,12 @@ import { AssistantSettings } from '../components/assistant/AssistantSettings'
 import { useAssistantStore } from '../store/use-assistant-store'
 import { takeSettingsSection } from '../lib/settings-focus'
 
-type SectionId = 'keys' | 'assistant' | 'jev' | 'vocabulary' | 'output' | 'system' | 'about'
+type SectionId = 'keys' | 'assistant' | 'jev' | 'intelligence' | 'vocabulary' | 'output' | 'system' | 'about'
 type SectionTone = 'success' | 'warning' | 'danger' | 'idle'
 
 /** `showUpdates` changes each time Help → Check for Updates… asks for the Updates row. */
 export function SettingsPage({ showUpdates = 0 }: { showUpdates?: number }): React.JSX.Element {
-  const { outputDirectory, pythonPath, customVocabulary, openrouterConfigured, zernioConfigured, sourceContextWebResearch, saving, save, toolStatus, toolError, checkTools, checkingTools } =
+  const { outputDirectory, pythonPath, customVocabulary, openrouterConfigured, zernioConfigured, sourceContextWebResearch, sportsVision, scoreboardOcr, sportsModelDir, saving, save, toolStatus, toolError, checkTools, checkingTools } =
     useSettingsStore()
   const keys = useApiKeyDrafts()
   const [isPackaged, setIsPackaged] = useState(true)
@@ -64,6 +66,7 @@ export function SettingsPage({ showUpdates = 0 }: { showUpdates?: number }): Rea
     { id: 'keys', label: 'API keys', icon: <KeyRound />, tone: keysMissing ? 'warning' : 'success' },
     { id: 'assistant', label: 'Assistant', icon: <Sparkles />, tone: assistantConnected ? 'success' : 'idle' },
     { id: 'jev', label: 'TypeSafe Jev', icon: <SlidersHorizontal />, tone: 'idle' },
+    { id: 'intelligence', label: 'Highlighting', icon: <Sparkles />, tone: sportsVision === 'on' || scoreboardOcr === 'on' ? 'success' : 'idle' },
     { id: 'vocabulary', label: 'Vocabulary', icon: <BookA />, tone: 'idle' },
     { id: 'output', label: 'Output', icon: <FolderOpen />, tone: 'idle' },
     { id: 'system', label: 'System check', icon: <Cpu />, tone: !toolsChecked ? 'idle' : toolsMissing ? 'danger' : 'success' },
@@ -153,7 +156,7 @@ export function SettingsPage({ showUpdates = 0 }: { showUpdates?: number }): Rea
             <PanelHeader
               icon={<IconTile tone="accent"><KeyRound /></IconTile>}
               title="API keys"
-              description="Encrypted with your system keychain. BridgeClip has no account and no server of its own."
+              description="Encrypted with your system keychain. Pulse Edit has no account and no server of its own."
             />
             <div className="mt-4 space-y-2">
               <KeyRow>
@@ -199,6 +202,27 @@ export function SettingsPage({ showUpdates = 0 }: { showUpdates?: number }): Rea
 
           <JevSettings />
 
+          <Section id="intelligence">
+            <PanelHeader
+              icon={<IconTile><Sparkles /></IconTile>}
+              title="Highlight intelligence"
+              description="Optional local verification for sports runs. Everything runs on this computer; without a model pack, results simply report as unavailable."
+            />
+            <div className="mt-4 grid gap-2">
+              <SettingRow
+                title="Sports object detection"
+                description="Confirms plays with a local ONNX model pack (ball, rim, players)."
+                control={<Switch label="Sports object detection" checked={sportsVision === 'on'} onChange={(on) => void commit({ sportsVision: on ? 'on' : 'off' })} />}
+              />
+              <SettingRow
+                title="Scoreboard OCR"
+                description="Reads the score overlay to verify scoring plays. Requires a model pack with ocr.onnx."
+                control={<Switch label="Scoreboard OCR" checked={scoreboardOcr === 'on'} onChange={(on) => void commit({ scoreboardOcr: on ? 'on' : 'off' })} />}
+              />
+            </div>
+            <ModelPackFolder value={sportsModelDir} onCommit={(dir) => commit({ sportsModelDir: dir })} />
+          </Section>
+
           <Section id="vocabulary">
             <PanelHeader
               icon={<IconTile><BookA /></IconTile>}
@@ -222,7 +246,7 @@ export function SettingsPage({ showUpdates = 0 }: { showUpdates?: number }): Rea
             <PanelHeader
               icon={<IconTile tone={toolsChecked && toolsMissing ? 'danger' : 'neutral'}><Cpu /></IconTile>}
               title="System check"
-              description="Tools BridgeClip needs to download, transcribe and cut video."
+              description="Tools Pulse Edit needs to download, transcribe and cut video."
               action={
                 <Button
                   size="sm"
@@ -257,7 +281,7 @@ export function SettingsPage({ showUpdates = 0 }: { showUpdates?: number }): Rea
                   <Badge className="font-mono tabular">v{APP_VERSION}</Badge>
                 </div>
                 <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-                  Released under the {LICENSE_NAME} license. Built by{' '}
+                  By Hyun. Based on BridgeClip, released under the {LICENSE_NAME} license by{' '}
                   <button
                     onClick={() => getApi().shell.openPath(BRIDGEMIND_URL)}
                     className="text-ink underline decoration-white/25 underline-offset-2 transition-colors hover:decoration-ink"
@@ -394,6 +418,42 @@ function SaveIndicator({ saving, savedAt, error }: { saving: boolean; savedAt: n
   )
 }
 
+function ModelPackFolder({ value, onCommit }: { value: string; onCommit: (dir: string) => void }): React.JSX.Element {
+  const [error, setError] = useState<string | null>(null)
+
+  const choose = async (): Promise<void> => {
+    try {
+      const dir = await getApi().settings.selectSportsModelDir()
+      if (dir) {
+        setError(null)
+        onCommit(dir)
+      }
+    } catch (err) {
+      setError(errorMessage(err, 'Could not choose a model pack folder'))
+    }
+  }
+
+  return (
+    <div className="mt-4">
+      <div className="flex items-center gap-2">
+        <TextInput
+          className="flex-1"
+          mono
+          value={value}
+          readOnly
+          placeholder="No model pack selected (Tier-B off)"
+          title="Use Choose to select the folder holding detector.onnx and classes.json"
+          leading={<FolderOpen className="h-3.5 w-3.5" />}
+          aria-label="Sports model pack folder"
+        />
+        <Button onClick={() => void choose()}>Choose…</Button>
+        {value && <Button variant="ghost" onClick={() => onCommit('')}>Clear</Button>}
+      </div>
+      {error && <p className="mt-2 text-xs text-danger">{error}</p>}
+    </div>
+  )
+}
+
 function OutputFolder({ value, onCommit }: { value: string; onCommit: (dir: string) => void }): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
 
@@ -507,7 +567,7 @@ function toolRows(status: ToolStatus | null): ToolRow[] {
     },
     { name: 'FFprobe', ok: status?.ffprobe ?? null },
     { name: 'yt-dlp', ok: status?.ytdlp ?? null, detail: 'Downloads YouTube videos and Twitch VODs' },
-    { name: 'BridgeClip clipping engine', ok: status?.engine ?? null, detail: status?.enginePath },
+    { name: 'Pulse Edit clipping engine', ok: status?.engine ?? null, detail: status?.enginePath },
     { name: 'Bridge runner', ok: status?.bridgeRunner ?? null, detail: status?.bridgePath }
   ]
 }
@@ -524,7 +584,7 @@ function ToolList({ rows, checking }: { rows: ToolRow[]; checking: boolean }): R
         <div className="mb-3 flex items-center gap-2 px-1 text-xs">
           <StatusDot tone={missing > 0 ? 'danger' : 'success'} />
           <span className={cn('flex-1', missing > 0 ? 'text-danger' : 'text-ink-muted')}>
-            {missing > 0 ? `${missing} required check${missing === 1 ? '' : 's'} need${missing === 1 ? 's' : ''} attention` : `Everything BridgeClip needs is installed (${rows.filter((row) => row.ok).length} tools)`}
+            {missing > 0 ? `${missing} required check${missing === 1 ? '' : 's'} need${missing === 1 ? 's' : ''} attention` : `Everything Pulse Edit needs is installed (${rows.filter((row) => row.ok).length} tools)`}
           </span>
           {missing === 0 && (
             <Button

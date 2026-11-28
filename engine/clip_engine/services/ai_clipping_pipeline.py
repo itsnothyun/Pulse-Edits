@@ -61,6 +61,11 @@ from clip_engine.services.transcription_service import (
     TranscriptionService,
 )
 from clip_engine.services.visual_clip_sampling import has_visual_change, sample_visual_planning_frames
+from clip_engine.services.audio_analysis import default_beat_grid
+from clip_engine.services.event_model import CONTENT_TYPES, EDIT_STYLES, SignalTimeline
+from clip_engine.services.signal_scan import scan_timeline
+from clip_engine.services.sports_signals import enrich_timeline
+from clip_engine.services.director import apply_beat_sync, build_edit_decision
 from clip_engine.services.video_downloader import (
     DownloadResult,
     VideoDownloaderService,
@@ -123,9 +128,20 @@ class ClippingJobRequest:
     video_speed: float = 1.0
     workflow: str = 'automatic'
     caption_preset: str = 'pop'
+    # Highlight intelligence (docs/HIGHLIGHT_INTELLIGENCE.md). Opt-in: when
+    # false the transcript-first pipeline runs unchanged.
+    highlight_intelligence: bool = False
+    content_type: str = "talking"
+    edit_style: str = "narrative"
+    beat_sync: bool = False
+    music_path: Optional[str] = None
 
     def __post_init__(self):
         validate_video_speed(self.video_speed)
+        if self.content_type not in CONTENT_TYPES:
+            raise ValueError("Invalid content type")
+        if self.edit_style not in EDIT_STYLES:
+            raise ValueError("Invalid edit style")
         # Blank means no request, so the run and its no-match error agree with the planner.
         self.clip_request = (self.clip_request or '').strip()[:MAX_CLIP_REQUEST_CHARS] or None
         if self.job_id is None:
@@ -340,7 +356,74 @@ class AIClippingPipeline:
             stage_timings["transcription"] = time.perf_counter() - stage_start
             logger.info(f"Transcription complete: {len(transcription_result.segments)} segments")
 
-            if transcription_status != "available":
+            # Highlight intelligence: local motion/audio/beat pass before
+            # planning. Off by default; the transcript-first path below is
+            # unchanged when it is disabled.
+            highlight_enabled = bool(
+                request.highlight_intelligence
+                or getattr(self.settings, "highlight_intelligence", False)
+            )
+            signal_timeline: Optional[SignalTimeline] = None
+            signal_events: list[dict] = []
+            signal_context: Optional[str] = None
+            selected_content_type = request.content_type
+            if highlight_enabled:
+                if selected_content_type == "auto":
+                    selected_content_type = "sports" if transcription_status != "available" else "talking"
+            # Talking content gets no benefit from a motion pass; skip the
+            # decode so podcasts keep their current cost.
+            if highlight_enabled and selected_content_type in ("sports", "vlog"):
+                current_stage = "signals"
+                self._update_progress(job_id, JobStatus.PLANNING, 23, "Analyzing motion, shots and beats...")
+                stage_start = time.perf_counter()
+
+                def _signal_progress(detail: str) -> None:
+                    loop.call_soon_threadsafe(
+                        lambda: self._update_progress(job_id, JobStatus.PLANNING, 24, detail)
+                    )
+
+                scan_start_ms = int(round((request.start_time_seconds or 0) * 1000))
+                scan_end_seconds = effective_end_time if effective_end_time is not None else video_duration
+                signal_timeline = await asyncio.to_thread(
+                    scan_timeline,
+                    download_result.video_path,
+                    work_dir,
+                    download_result.metadata.width,
+                    download_result.metadata.height,
+                    int(round(video_duration * 1000)),
+                    selected_content_type,
+                    float(getattr(self.settings, "highlight_analysis_fps", 4.0)),
+                    _signal_progress,
+                    start_ms=scan_start_ms,
+                    end_ms=int(round(scan_end_seconds * 1000)),
+                )
+                if selected_content_type == "sports":
+                    diagnostics = await asyncio.to_thread(
+                        enrich_timeline,
+                        signal_timeline,
+                        download_result.video_path,
+                        work_dir,
+                        getattr(self.settings, "sports_model_dir", None),
+                        bool(getattr(self.settings, "sports_vision", False)),
+                        bool(getattr(self.settings, "scoreboard_ocr", False)),
+                    )
+                    signal_timeline.diagnostics.update(diagnostics)
+                stage_timings["signals"] = time.perf_counter() - stage_start
+                signal_events = [event.to_dict() for event in signal_timeline.events]
+                signal_context = signal_timeline.summary_text()
+                logger.info(
+                    "Highlight signals: %s events, %s shots, beat grid %s",
+                    len(signal_timeline.events), len(signal_timeline.shots),
+                    signal_timeline.beats.source,
+                )
+                if self.local_mode:
+                    self._save_local_json(job_id, "signals", signal_timeline.to_dict())
+                    self._save_local_json(
+                        job_id, "events",
+                        {"version": 1, "content_type": selected_content_type, "events": signal_events},
+                    )
+
+            if transcription_status != "available" and not signal_events:
                 self._update_progress(job_id, JobStatus.PLANNING, 25, "Analyzing video frames...")
                 stage_start = time.perf_counter()
                 visual_frames = await sample_visual_planning_frames(
@@ -391,6 +474,11 @@ class AIClippingPipeline:
                 'preferred_range': [request.start_time_seconds, effective_end_time],
                 'transcript': [{'start_ms': t.start_time_ms, 'end_ms': t.end_time_ms, 'text': t.text, 'speaker': t.speaker_label} for t in transcription_result.segments],
                 'planner': getattr(self.intelligence_planner, 'audit', {'requests': []}),
+                'highlight_intelligence': highlight_enabled,
+                'content_type': selected_content_type,
+                'edit_style': request.edit_style,
+                'signal_events': signal_events,
+                'signal_diagnostics': signal_timeline.diagnostics if signal_timeline is not None else None,
                 'jev_enabled': jev_enabled, 'candidates': [], 'outcome': 'reviewing' if jev_enabled else 'selecting'}
             def save_edit_audit():
                 if self.local_mode:
@@ -415,6 +503,10 @@ class AIClippingPipeline:
                 aspect_ratio=request.aspect_ratio,
                 jev_enabled=jev_enabled,
                 clip_request=request.clip_request,
+                content_type=selected_content_type if highlight_enabled else "talking",
+                signal_context=signal_context,
+                signal_events=signal_events if highlight_enabled else None,
+                edit_style=request.edit_style,
             )
             clip_plan = await self.intelligence_planner.plan_clips(**planning_args)
             edit_audit['planner'] = getattr(self.intelligence_planner, 'audit', {'requests': []})
@@ -537,6 +629,47 @@ class AIClippingPipeline:
                     break
             clip_plan.segments = accepted
             clip_plan.total_clips = len(accepted)
+
+            # Director: beat-snap planned boundaries and persist one EDL per
+            # clip. This never changes the transcript-first path.
+            edl_entries: list[dict] = []
+            music_bed_path = request.music_path
+            if highlight_enabled and signal_timeline is not None and clip_plan.segments:
+                if request.beat_sync and selected_content_type != "talking":
+                    if not signal_timeline.beats.available:
+                        signal_timeline.beats = default_beat_grid(
+                            int(round(video_duration * 1000)), bpm=120
+                        )
+                    beat_changes = apply_beat_sync(
+                        clip_plan.segments,
+                        signal_timeline,
+                        int(round(video_duration * 1000)),
+                        int(getattr(self.settings, "beat_snap_tolerance_ms", 80)),
+                    )
+                    edit_audit['beat_sync'] = beat_changes
+                if music_bed_path is None and request.edit_style == "highlight":
+                    music_bed_path = getattr(self.settings, "background_music_path", None)
+                for segment in clip_plan.segments:
+                    decision = build_edit_decision(
+                        segment.start_time_ms,
+                        segment.end_time_ms,
+                        signal_timeline,
+                        selected_content_type,
+                        request.edit_style,
+                        request.pacing,
+                        music_path=music_bed_path,
+                        music_gain_db=float(getattr(self.settings, "background_music_gain_db", -18.0)),
+                        duck_db=float(getattr(self.settings, "background_music_duck_db", -9.0)),
+                        snap=bool(request.beat_sync),
+                        tolerance_ms=int(getattr(self.settings, "beat_snap_tolerance_ms", 80)),
+                    )
+                    edl_entries.append(decision.to_dict())
+                if self.local_mode and edl_entries:
+                    self._save_local_json(
+                        job_id, "edl",
+                        {"version": 1, "content_type": selected_content_type, "clips": edl_entries},
+                    )
+
             if not accepted:
                 edit_audit['outcome'] = 'no_approved_clips'
                 save_edit_audit()
@@ -661,6 +794,25 @@ class AIClippingPipeline:
                         # Jev reviews exact source intervals; otherwise keep the
                         # usual audio padding around each clip.
                         apply_padding=not jev_enabled,
+                        music_path=music_bed_path,
+                        music_gain_db=float(getattr(self.settings, "background_music_gain_db", -18.0)),
+                        music_duck_db=float(getattr(self.settings, "background_music_duck_db", -9.0)),
+                        # Beat-synced highlight cuts get a one-frame flash marker
+                        # and a short dissolve between kept groups.
+                        beat_flash=(
+                            highlight_enabled
+                            and request.beat_sync
+                            and request.edit_style == "highlight"
+                            and selected_content_type != "talking"
+                        ),
+                        crossfade_ms=(
+                            int(getattr(self.settings, "highlight_crossfade_ms", 120))
+                            if highlight_enabled
+                            and request.beat_sync
+                            and request.edit_style == "highlight"
+                            and selected_content_type != "talking"
+                            else 0
+                        ),
                     )
 
                     render_result = await self.rendering_service.render_clip(render_request)
@@ -965,9 +1117,30 @@ class AIClippingPipeline:
                     "video_speed": request.video_speed,
                     "include_title": request.include_title,
                     "clip_request": request.clip_request,
+                    "highlight_intelligence": highlight_enabled,
+                    "content_type": selected_content_type,
+                    "edit_style": request.edit_style,
+                    "beat_sync": request.beat_sync,
                 },
                 "transcription_status": transcription_status,
                 "planning_source": "visual" if visual_frames else "transcript",
+                "signal_summary": ({
+                    "content_type": selected_content_type,
+                    "beat_source": signal_timeline.beats.source,
+                    "tempo_bpm": round(signal_timeline.beats.tempo_bpm, 1),
+                    "event_count": len(signal_timeline.events),
+                    "events": [
+                        {
+                            "start_ms": event.start_ms,
+                            "end_ms": event.end_ms,
+                            "type": event.type,
+                            "subtype": event.subtype,
+                            "confidence": round(event.confidence, 3),
+                            "score": round(event.score, 3),
+                        }
+                        for event in signal_timeline.events[:200]
+                    ],
+                } if signal_timeline is not None else None),
                 "visual_frame_count": len(visual_frames),
                 "captions_status": (
                     "unavailable_without_transcript" if transcription_status != "available"

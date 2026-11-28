@@ -24,6 +24,12 @@ export function validateJobConfig(value: unknown): ClipJobConfig {
   if (v.clipRequest !== undefined && (typeof v.clipRequest !== 'string' || v.clipRequest.includes('\0') || trimClipRequest(v.clipRequest).length > CLIP_REQUEST_MAX_CHARS)) throw new Error(`Describe what to clip in ${CLIP_REQUEST_MAX_CHARS} characters or fewer`)
   if (v.videoSpeed !== undefined && !isVideoSpeed(v.videoSpeed)) throw new Error('Video speed must be between 1× and 2×')
   if (v.workflow !== undefined && !['automatic', 'review'].includes(v.workflow)) throw new Error('Invalid workflow')
+  for (const flag of ['highlightIntelligence', 'beatSync'] as const) {
+    if (v[flag] !== undefined && typeof v[flag] !== 'boolean') throw new Error(`Invalid ${flag}`)
+  }
+  if (v.contentType !== undefined && !['talking', 'sports', 'vlog', 'auto'].includes(v.contentType)) throw new Error('Invalid content type')
+  if (v.editStyle !== undefined && !['narrative', 'highlight'].includes(v.editStyle)) throw new Error('Invalid edit style')
+  if (v.musicPath !== undefined && v.musicPath !== null && (typeof v.musicPath !== 'string' || !isAbsolute(v.musicPath) || v.musicPath.length > 4096 || v.musicPath.includes('\0'))) throw new Error('Invalid music path')
   if (v.clippingMode !== undefined && !['quality', 'economy', 'advanced'].includes(v.clippingMode)) throw new Error('Invalid clipping mode')
   if (v.clippingMode === 'advanced' && (!isModelId(v.plannerModel) || !isModelId(v.transcriptionModel))) throw new Error('Choose both models in Advanced mode')
   if (v.clippingMode !== 'advanced' && (v.plannerModel !== undefined || v.transcriptionModel !== undefined)) throw new Error('Custom models require Advanced mode')
@@ -43,11 +49,23 @@ export function validateJobConfig(value: unknown): ClipJobConfig {
   const clipRequest = v.clipRequest === undefined ? undefined : trimClipRequest(v.clipRequest) || undefined
   // Only known fields continue: a misspelled option must not ride along in the job record.
   const known = Object.fromEntries(JOB_REQUEST_FIELDS.filter((key) => v[key] !== undefined).map((key) => [key, v[key]])) as unknown as ClipJobConfig
-  return { ...known, videoUrl: normalizeVideoSource(v.videoUrl), videoSpeed: v.videoSpeed ?? 1, includeTitle: v.includeTitle ?? true, clipRequest, plannerCapabilities: undefined }
+  return {
+    ...known,
+    videoUrl: normalizeVideoSource(v.videoUrl),
+    videoSpeed: v.videoSpeed ?? 1,
+    includeTitle: v.includeTitle ?? true,
+    highlightIntelligence: v.highlightIntelligence ?? false,
+    contentType: v.contentType ?? 'talking',
+    editStyle: v.editStyle ?? 'narrative',
+    beatSync: v.beatSync ?? false,
+    clipRequest,
+    plannerCapabilities: undefined
+  }
 }
 
 const JOB_REQUEST_FIELDS: readonly (keyof ClipJobRequest)[] = [
   'workflow', 'videoUrl', 'clippingMode', 'plannerModel', 'transcriptionModel', 'clipRequest', 'maxClips', 'autoClipCount',
   'durationRanges', 'aspectRatio', 'layoutStyle', 'layoutVision', 'pacing', 'videoSpeed', 'includeCaptions', 'captionPreset',
-  'includeTitle', 'startTimeSeconds', 'endTimeSeconds', 'bannerPlatform', 'bannerChannelUrl'
+  'includeTitle', 'startTimeSeconds', 'endTimeSeconds', 'bannerPlatform', 'bannerChannelUrl',
+  'highlightIntelligence', 'contentType', 'editStyle', 'beatSync', 'musicPath'
 ]

@@ -17,6 +17,7 @@
   },
   "scripts": {
     "dev": "install-electron && electron-vite dev",
+    "build:native": "bash scripts/build-native.sh",
     "build": "electron-vite build",
     "preview": "install-electron && electron-vite preview",
     "postinstall": "electron-builder install-app-deps",

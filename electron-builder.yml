@@ -25,6 +25,12 @@ files:
 # the Python interpreter. pipeline-runner.ts#getBridgeRunnerPath() looks it up
 # via process.resourcesPath when app.isPackaged is true.
 extraResources:
+  - from: native
+    to: native
+    filter:
+      - "*.node"
+  - from: src/renderer/assets/fonts/SchibstedGrotesk-OFL.txt
+    to: SchibstedGrotesk-OFL.txt
   - from: out/renderer/THIRD_PARTY_LICENSES.txt
     to: RENDERER-THIRD-PARTY-LICENSES.txt
   - from: LICENSE

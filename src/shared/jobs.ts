@@ -30,6 +30,14 @@ export interface ClipJobRequest {
   endTimeSeconds: number | null
   bannerPlatform: string | null
   bannerChannelUrl: string | null
+  /** Highlight intelligence: local motion/audio/beat analysis. Off by default. */
+  highlightIntelligence?: boolean
+  contentType?: 'talking' | 'sports' | 'vlog' | 'auto'
+  editStyle?: 'narrative' | 'highlight'
+  /** Snap planned clip boundaries to the detected (or default) beat grid. */
+  beatSync?: boolean
+  /** Local background-music file; absent uses the engine setting. */
+  musicPath?: string | null
 }
 
 /** How many clipping runs the main process lets run at once; the rest wait in a queue. */

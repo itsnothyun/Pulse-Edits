@@ -17,6 +17,51 @@ export interface ClipArtifact {
   render_fallback: string | null
 }
 
+
+export interface SignalEventSummary {
+  start_ms: number
+  end_ms: number
+  type: string
+  subtype: string
+  confidence: number
+  score: number
+}
+
+export interface SignalSummary {
+  content_type: string
+  beat_source: string
+  tempo_bpm: number
+  event_count: number
+  events: SignalEventSummary[]
+}
+
+/** Sanitize highlight signals persisted in job metrics. */
+export function parseSignalSummary(value: unknown): SignalSummary | null {
+  if (!record(value) || !Array.isArray(value.events)) return null
+  const events: SignalEventSummary[] = []
+  for (const item of value.events.slice(0, 200)) {
+    if (!record(item) || !nonNegative(item.start_ms) || !nonNegative(item.end_ms) ||
+      item.end_ms < item.start_ms) continue
+    const type = boundedText(item.type, 64)
+    if (!type) continue
+    events.push({
+      start_ms: item.start_ms,
+      end_ms: item.end_ms,
+      type,
+      subtype: boundedText(item.subtype, 64) ?? '',
+      confidence: finite(item.confidence) ? Math.max(0, Math.min(1, item.confidence)) : 0,
+      score: finite(item.score) ? Math.max(0, Math.min(1, item.score)) : 0
+    })
+  }
+  return {
+    content_type: boundedText(value.content_type, 16) ?? 'talking',
+    beat_source: ['audio', 'default', 'none'].includes(value.beat_source as string) ? value.beat_source as string : 'none',
+    tempo_bpm: nonNegative(value.tempo_bpm) ? value.tempo_bpm : 0,
+    event_count: nonNegative(value.event_count) ? Math.round(value.event_count) : events.length,
+    events
+  }
+}
+
 export interface JobOutput {
   editor_project?: boolean
   job_id: string
@@ -103,6 +148,8 @@ function safeMetrics(value: unknown): Record<string, unknown> | null {
     'source_video_size_bytes', 'rendered_output_bytes', 'peak_rss_mb', 'analysis_duration_seconds']) {
     if (nonNegative(value[field])) result[field] = value[field]
   }
+  const signals = parseSignalSummary(value.signal_summary)
+  if (signals) result.signal_summary = signals
   const diagnostics = parseRunDiagnostics(value.diagnostics)
   if (diagnostics) result.diagnostics = diagnostics
   const stages = parseStages(value.pipeline_stages)
