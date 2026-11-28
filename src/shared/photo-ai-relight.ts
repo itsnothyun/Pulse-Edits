@@ -53,10 +53,45 @@ export const AI_RELIGHT_PRESETS: readonly AiRelightPreset[] = [
 ] as const
 
 export const DEFAULT_AI_RELIGHT_MODEL = 'google/gemini-nano-banana-2.1'
+export const LOCAL_IC_LIGHT_MODEL_ID = 'local/ic-light'
+export const LOCAL_IC_LIGHT_LICENSE_NAME = 'CreativeML OpenRAIL-M' as const
+
+export function isLocalAiRelightModel(model: string): boolean {
+  return model.startsWith('local/')
+}
+
+export type LocalRelightStage =
+  | 'idle'
+  | 'creating_venv'
+  | 'installing_deps'
+  | 'downloading_weights'
+  | 'verifying'
+  | 'ready'
+  | 'error'
+  | 'removing'
+
+export interface LocalRelightStatus {
+  installed: boolean
+  installing: boolean
+  /** Overall install progress in [0, 1]. */
+  progress: number
+  stage: LocalRelightStage
+  /** Exact total weight download size in bytes from the pinned manifest. */
+  totalSizeBytes: number
+  /** Verified bytes currently present on disk from the pinned manifest. */
+  installedSizeBytes: number
+  /** Approximate additional disk footprint for the optional Python runtime venv. */
+  venvEstimatedBytes: number
+  /** Detected compute device ('mps' | 'cuda' | 'cpu') when probed, else null. */
+  device: string | null
+  licenseName: typeof LOCAL_IC_LIGHT_LICENSE_NAME
+  error: string | null
+}
 
 /** The longest side sent to the provider. Light is low-frequency: more pixels only cost more. */
 export const AI_RELIGHT_UPLOAD_LONG_SIDE = 1536
 export const AI_RELIGHT_MAX_UPLOAD_BYTES = 8 * 1024 * 1024
+export const AI_RELIGHT_MAX_MASK_BYTES = 8 * 1024 * 1024
 export const AI_RELIGHT_MAX_NOTE = 240
 
 export interface AiRelightModel {
@@ -73,6 +108,8 @@ export interface AiRelightRequest {
   preset: AiRelightPresetId
   /** Optional extra direction from the user, e.g. "light from the left". */
   note?: string
+  /** Optional grayscale PNG subject matte from photo:analyze (used by local IC-Light). */
+  subjectMask?: Uint8Array
 }
 
 export type AiRelightResult =
@@ -93,6 +130,13 @@ export function aiRelightPrompt(preset: AiRelightPresetId, note = ''): string {
     'clothing, background, framing, camera angle and composition. Do not add, remove, move or restyle anything. ' +
     'Keep it a photorealistic photograph with the same lens and sharpness.'
   )
+}
+
+/** Concise lighting prompt tailored for foreground-conditioned IC-Light diffusion. */
+export function localIcLightPrompt(preset: AiRelightPresetId, note = ''): string {
+  const light = AI_RELIGHT_PRESETS.find((p) => p.id === preset)?.light ?? AI_RELIGHT_PRESETS[0].light
+  const extra = note.trim() ? `, ${note.trim()}` : ''
+  return `${light}${extra}, photorealistic photography, natural skin texture, detailed lighting`
 }
 
 /** Nearest aspect ratio a model accepts, or 'auto' when it can follow the input. */
