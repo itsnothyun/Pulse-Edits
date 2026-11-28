@@ -1,140 +1,152 @@
-<h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="resources/bridgeclip-logo.svg" />
-    <img src="resources/bridgeclip-logo-light.svg" alt="BridgeClip" height="56" />
-  </picture>
-</h1>
+# Pulse Edits
 
-<p align="center"><strong>Turn long videos into captioned short-form clips.</strong></p>
+**Pulse Edits** is a desktop app for turning long videos into captioned short-form clips and for editing photos. It is an Electron and React app with a local Python engine. On screen the app is called **Pulse Edit**.
 
-<p align="center">
-  An open-source desktop app from <a href="https://www.bridgemind.ai">BridgeMind</a>.
-  Find moments in podcasts, streams and interviews, refine the edit, and export clips for your audience.
-  Video rendering runs on your computer; AI uses your own OpenRouter key.
-</p>
-
-<p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
-  <a href="https://github.com/bridge-mind/bridgeclip/releases"><img src="https://img.shields.io/github/v/release/bridge-mind/bridgeclip?label=download" alt="Latest release" /></a>
-  <a href="https://www.bridgemind.ai/discord"><img src="https://img.shields.io/badge/Discord-builders-5865F2?logo=discord&logoColor=white" alt="Discord community" /></a>
-</p>
-
-<p align="center">
-  <a href="#download">Download</a> ·
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#documentation">Documentation</a> ·
-  <a href="#contributing">Contributing</a>
-</p>
-
-## Download
-
-Get BridgeClip from **[bridgeclip.ai](https://www.bridgeclip.ai)** or [GitHub Releases](https://github.com/bridge-mind/bridgeclip/releases).
-
-| Platform | Architecture | Install |
-| --- | --- | --- |
-| macOS | Apple silicon, Intel | Open the matching DMG and drag BridgeClip to Applications. |
-| Windows | x64 | Run the signed EXE installer. |
-| Linux | x64 | Install the DEB, or make the AppImage executable and open it. |
-
-Packages include Python, FFmpeg and yt-dlp. macOS builds are signed and notarized; Linux needs an unlocked desktop secret service to save API keys. Installed releases support [automatic updates](docs/usage.md#automatic-updates).
-
-This README describes the current source. Check the [release notes](https://github.com/bridge-mind/bridgeclip/releases) for features available in your downloaded version, and the [verification guide](docs/RELEASING.md#verify-a-download) for signatures and checksums. The [changelog](CHANGELOG.md) lists what changed in each version; in the app, open **Settings → About → Changelog**.
-
-## Quick start
-
-You need an **[OpenRouter API key](https://openrouter.ai/keys) with available credit**. No BridgeMind account is required.
-
-1. **Connect your key.** Paste it into the first-launch setup card.
-2. **Add a video.** Choose a local file, a public YouTube link, or a public, completed Twitch VOD.
-3. **Choose your workflow and style.** Select Automatic or Review & edit, then choose framing, clip lengths and captions.
-4. **Generate and export.** Follow progress in Jobs; find finished clips in Library and your output folder (default: `~/BridgeClip`).
-
-| Workflow | What happens |
-| --- | --- |
-| **Automatic** | Finds moments, frames the video and exports captioned clips. Optional Jev editorial review is off by default. |
-| **Review & edit** | Opens candidates in an editor so you can refine cuts, framing and captions before exporting. Always uses Jev candidate reviews through OpenRouter. |
-
-Use footage you have permission to use. See the [user guide](docs/usage.md) for source limits, setup and troubleshooting.
+Video rendering, face analysis and photo processing run on your computer. AI features use the accounts and keys you connect.
 
 ## Features
 
-### Find complete moments
+### Clip long videos
 
-- Discover clips with their setup and ending intact, using the source transcript and metadata.
-- Choose **Quality**, **Economy**, or **Advanced** with your own compatible OpenRouter models.
-- Enable optional source research and Jev editorial checks for context, title support and completeness.
+- Add a local video file, a public YouTube link or a finished public Twitch VOD.
+- Choose a workflow. **Automatic** finds moments, frames them and exports captioned clips. **Review & edit** opens the candidates in an editor so you can refine them before export.
+- Pick **Quality**, **Economy** or **Advanced** mode. Advanced lets you choose your own models.
+- Use the optional editorial review, source research and visual context checks for each run.
+- **Highlight intelligence** (opt-in) finds highlights from audio, motion and visual signals, not just the transcript. Set the content type and edit style, and cuts can land on the music beat. See [docs/HIGHLIGHT_INTELLIGENCE.md](docs/HIGHLIGHT_INTELLIGENCE.md).
 
-### Refine the edit
+### Edit clips
 
-- Trim, split and extend cuts with synchronized source and output previews.
-- Adjust crops, use full-frame, split or fit layouts, and inspect suggested camera changes.
-- Correct and position captions, suppress them in selected sections, and export one clip or all ready clips. Edits autosave.
+- Trim, split and extend cuts, with source and output previews kept in sync.
+- Adjust the crop and choose a full-frame, split or fit layout. Inspect suggested camera changes and beat-change markers.
+- Correct and position captions, or turn them off for selected sections. There are several animated caption styles.
+- Export vertical **9:16** or horizontal **16:9** clips. Framing follows faces and allows for screen shares.
+- Remove dead air and export at **1×–2×** speed. Voice pitch and caption timing are preserved.
+- Edits save automatically.
 
-### Shape the final video
+### Stills photo studio
 
-- Export vertical **9:16** or horizontal **16:9** clips with framing that follows faces and accommodates screen shares.
-- Preview **nine caption styles** with animated samples.
-- Cut dead air and export at **1×–2× speed**, preserving voice pitch and caption timing.
+- Open a photo, or capture a full-resolution frame from a video with **Frame → Photo**.
+- Local face, skin and subject analysis drives the edits and smart crops.
+- **Auto-correct** runs before any look is applied. **Looks** are colour grades, and some are backed by bundled 3D LUT cubes.
+- **Spotlight** offers flash and relight presets: Spotlight, Key Light, Clear Light, Pocket Flash, Street Flash and Night Fill, plus Airy Flash, Blue Flash, Party Flash, Daylight Fill, Neon Night and Disposable. They render on the GPU through a multi-pass WebGL2 engine with face-aware flash, skin smoothing and edge-aware night denoise.
+- **AI relight** has two options. One uses cloud image models through your OpenRouter key. The other is an opt-in local relighting worker (IC-Light) that downloads its own Python environment and weights only after you agree. Both keep the original photo's detail and take only the new light.
+- Copy an edit as a **recipe** and paste it onto other photos.
+- **Collage** mode includes cinematic templates (for example Storyboard, Film Strip, Contact Sheet, Reel Cover and Panorama) and simple edge-to-edge grids. You can crop, zoom and rotate each frame.
+- Export the original or smart crops at **9:16 Story**, **4:5 Post**, **1:1 Square** and **16:9 Wide**. Saved stills go to `Stills/<date>` in your output folder.
 
-### Organize and publish
+### Organise and publish
 
-- Bookmark runs, search clips, track posted status and manage exports in Library.
-- Draft platform-specific titles, captions and tags, then review them before applying.
-- Connect social accounts through **Zernio** to publish, schedule, reorder queues and recover held clips. Daily automations require BridgeClip to be open.
+- In the Library you can bookmark runs, search clips, track what has been posted and manage exports.
+- Draft titles, captions and tags for each platform, and review them before applying.
+- Post or schedule clips to your connected social accounts and manage the queues. You can also post stills as single photos, carousels or Stories.
+- Daily automations post new clips on a schedule while the app is open.
 
-### Chat with BridgeClip
+### Chat assistant
 
-- Connect your **Claude** (Pro or Max, through Claude Code) or **ChatGPT** (through Codex) subscription in **Settings → Assistant**, or use any **OpenRouter** model with your OpenRouter key, then ask in **Chat** in plain words. Pick the model for each message from the model menu.
-- The assistant uses BridgeClip's own tools: it can start clipping jobs, browse and tidy the Library, export Review & edit clips, build and run automations, post or schedule clips and adjust settings.
-- It can find YouTube videos by channel or search ("clip the latest BridgeMind video"), search the web and read web pages.
-- Anything that publishes, deletes or spends OpenRouter credit on clipping shows an approval card first. The assistant has no shell or file access.
+- Ask in plain words. The assistant uses the app's own tools to start clipping jobs, tidy the Library, export clips, build automations, post or schedule, and change settings.
+- It runs on your signed-in Claude Code or Codex CLI, or on any OpenRouter model with your key. You choose the model for each message.
+- Anything that publishes, deletes or spends credit shows an approval card first. The assistant has no shell or file access.
 
 ### Understand each run
 
-- Follow processing stages, candidate progress and the saved time breakdown in Jobs.
-- Inspect transcripts, edit decisions and Jev reviews, including failed runs.
-- See model usage and provider-reported costs, with incomplete totals labeled.
+- Jobs shows each processing stage, candidate progress and a saved breakdown of where the time went.
+- Inspect transcripts, edit decisions and editorial reviews, including for failed runs.
+- See model usage and provider-reported costs. Totals that are incomplete are labelled.
 
-<p align="center">
-  <img src="docs/assets/video-speed.png" alt="BridgeClip Create screen with vertical and horizontal formats, smart framing, dead-air removal and video speed controls" width="900" />
-</p>
+## Accounts and keys
 
-## AI, costs and privacy
+| Service | Used for | Required |
+| --- | --- | --- |
+| [OpenRouter](https://openrouter.ai/keys) API key with credit | Transcription, clip planning, reviews, cloud AI relight, the OpenRouter assistant | Yes, for live clipping jobs |
+| [Zernio](https://zernio.com) API key | Publishing and scheduling to social accounts | Optional |
+| Claude Code or Codex CLI, signed in | Assistant on a Claude or ChatGPT subscription | Optional |
 
-**Rendering is local; AI processing uses cloud providers.** Audio and transcripts go to OpenRouter. Visual-only planning and enabled AI framing checks can send sampled frames. Your videos and keys do not pass through a BridgeMind server.
+Keys are kept in the operating system's secure storage. Tests do not need any keys. See [docs/ai-and-privacy.md](docs/ai-and-privacy.md) for what data goes to each provider.
 
-- **Bring your own accounts.** AI calls bill your OpenRouter account. Optional social publishing uses your Zernio account and uploads selected clips to its service.
-- **Choose additional analysis.** Jev review for Automatic, source web research and additional visual context are opt-in betas. Review & edit always uses Jev; these features can add provider cost.
-- **Chat uses your own account.** The assistant runs your signed-in Claude Code or Codex CLI on this computer, or calls an OpenRouter model with your key. Your messages and the tool results it reads (titles, transcripts, account names) go to Anthropic, OpenAI or OpenRouter under that account; BridgeClip never sees your Claude or ChatGPT sign-in. Chatting on OpenRouter, and its web searches, are billed to your OpenRouter key.
-- **Keep control of local data.** Keys use operating-system secure storage. Run folders retain transcripts and edit records; editor projects also retain a source copy and playback preview.
+## Requirements
 
-Read [AI, costs and privacy](docs/ai-and-privacy.md) for provider data flows, review behavior and storage cleanup.
+- **Node.js 22**
+- **Python 3.12**
+- **FFmpeg** built with the libass `ass` filter, for captions. On macOS, `brew install ffmpeg` is enough for development. Building the bundled FFmpeg for packaging also needs `brew install pkgconf libass`. Check it with `ffmpeg -hide_banner -filters | grep -E '[[:space:]]ass[[:space:]]'`.
+- macOS only, for the native window-glass module: **Xcode 26+ command line tools**. Without the module, or on macOS before 26, the window falls back to Electron's vibrancy.
 
-## Documentation
+## Set up
 
-| I want to… | Read |
+```bash
+git clone https://github.com/itsnothyun/Pulse-Edits.git
+cd Pulse-Edits
+python3.12 -m venv engine/.venv
+engine/.venv/bin/pip install --require-hashes -r engine/requirements.lock
+npm ci
+npm run build:native   # macOS: builds native/pulse_glass.node (skipped elsewhere)
+```
+
+The app finds the in-repo engine and `engine/.venv` on its own. In development it uses FFmpeg from `engine-bin/` if that folder exists, and otherwise the one on your `PATH`. **Settings → System check** checks Python, yt-dlp, FFmpeg and the engine.
+
+On Windows, create the venv with `python -m venv engine/.venv` and use `engine/.venv/Scripts/python.exe -m pip install --require-hashes -r engine/requirements.lock`.
+
+## Run in development
+
+```bash
+npm run dev
+```
+
+This runs Electron with hot reload. After changing main-process or startup code, restart the app, because a renderer refresh only reloads the UI.
+
+## Test
+
+```bash
+npm run typecheck      # main process and renderer
+npm run lint
+npm test               # main, renderer, social posting, Python bridge and release checks
+npm run build          # production build into out/
+```
+
+| Command | Checks |
 | --- | --- |
-| Create clips, manage Library or troubleshoot jobs | [User guide](docs/usage.md) |
-| Refine cuts, camera changes and captions | [Editor guide](docs/editor.md) |
-| Understand AI reviews, costs and stored data | [AI and privacy](docs/ai-and-privacy.md) |
-| Choose models or understand transcription retries | [Model selection and transcription](docs/transcription.md) |
-| Prepare publishing drafts and automate posts | [Publishing and metadata](docs/automation-metadata.md) |
-| Connect Claude, ChatGPT or OpenRouter and chat with BridgeClip | [Assistant](docs/assistant.md) |
-| Build, test or package the app | [Development](docs/development.md) · [Releasing](docs/RELEASING.md) |
+| `npm run test:main` | Desktop security, pipeline, editor and assistant |
+| `npm run test:renderer` | Renderer state, parsing and the Stills photo engine |
+| `npm run test:zernio` | Social accounts, uploads and posting, against local mocks |
+| `npm run test:bridge` | Python bridge workers (clip, editor, photo, relight) |
+| `npm run test:release` | Release artifacts and updater metadata |
+| `npm run test:e2e` | End-to-end UI flows in Electron |
+| `engine/.venv/bin/python -m pytest -q engine/tests` | Clipping engine (install `pytest` in the venv first) |
 
-## Develop
+## Build the macOS app
 
-The app uses Electron and React with a Python clipping engine. Development requires **Node.js 22**, **Python 3.12**, and **FFmpeg with the libass-backed `ass` filter**. Provider keys are needed for live jobs, not tests.
+```bash
+bash scripts/prepare-resources.sh arm64   # or x64 on Intel: bundles Python, FFmpeg and yt-dlp
+npm run build:native
+npm run dist:mac                          # packages the current architecture into dist/
+```
 
-See the [development guide](docs/development.md) for macOS, Linux and Windows setup, commands and project layout. [Architecture](docs/ARCHITECTURE.md) covers process boundaries; [Design](DESIGN.md) describes the visual system.
+Signed and notarised builds need a Developer ID. If you build without one, the app is ad-hoc signed and needs the `cs.disable-library-validation` entitlement so the bundled Python libraries can load. [docs/RELEASING.md](docs/RELEASING.md) covers signing, notarisation, Windows and Linux packages, and how to verify a build. `npm run icons` regenerates the app icons.
 
-## Contributing
+## Project structure
 
-Bug reports and focused bug-fix PRs are welcome. Feature and other change PRs need an explicit maintainer greenlight before implementation. Discuss those proposals in [GitHub Issues](https://github.com/bridge-mind/bridgeclip/issues) and wait for approval before starting work.
+```
+src/main/          Electron main process: settings, job pipeline, IPC, clip and photo editors,
+                   AI and local relighting, Stills library, automations, assistant, social posting
+src/preload/       Typed API exposed to the renderer
+src/renderer/      React UI: Create, Library, Jobs, Stills, Chat, Accounts, Posts, Automations, Settings
+  lib/photo/       Stills engine: WebGL2 passes, looks, LUTs, face analysis, light transfer, collages
+src/shared/        Types and constants shared by main and renderer
+bridge/            Python worker protocol (clip, editor, photo, relight runners) and network guard
+engine/            Python clipping engine, assets, locked dependencies and tests
+native/            macOS window-glass Node-API module (source; the .node binary is built locally)
+scripts/           Resource preparation, release, icon and licence tooling
+tests/             Node test suites and Electron end-to-end tests
+docs/              User, editor, assistant, architecture and release guides
+```
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) for the full policy and follow the [code of conduct](CODE_OF_CONDUCT.md). Join [Discord](https://www.bridgemind.ai/discord) for community help, and report security concerns through [SECURITY.md](SECURITY.md).
+[DESIGN.md](DESIGN.md) describes the visual system. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers process boundaries and the bridge protocol.
 
-## License
+## Licence
 
-[MIT](LICENSE) © BridgeMind
+The source is under the [MIT licence](LICENSE). The engine's own licence is in [engine/LICENSE](engine/LICENSE).
+
+Third-party components and their licences are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [engine/THIRD_PARTY_NOTICES.md](engine/THIRD_PARTY_NOTICES.md). Packaged builds also include the renderer and Python licence files.
+
+**Optional local relighting models.** The IC-Light code and architecture are Apache 2.0. The IC-Light weights (`iclight_sd15_fc`) and the Stable Diffusion v1.5 base model are under the **CreativeML OpenRAIL-M** licence. Its use-based restrictions are separate from this project's MIT licence. These weights are **not** in this repository or in packaged builds. They are downloaded into the app's user-data folder only after you choose to install local relighting, and from then on they are used under the model licence.
+
+Use only footage and photos you have the rights to.
