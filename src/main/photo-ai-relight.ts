@@ -7,17 +7,21 @@ import { logger } from './logger'
 import { imageExtension } from '../shared/photo-analysis'
 import { isModelId } from '../shared/openrouter-models'
 import {
+  AI_RELIGHT_MAX_MASK_BYTES,
   AI_RELIGHT_MAX_NOTE,
   AI_RELIGHT_MAX_UPLOAD_BYTES,
   AI_RELIGHT_UPLOAD_LONG_SIDE,
+  LOCAL_IC_LIGHT_MODEL_ID,
   aiRelightPrompt,
   isAiRelightPresetId,
+  isLocalAiRelightModel,
   pickAspectRatio,
   pickResolution,
   type AiRelightModel,
   type AiRelightRequest,
   type AiRelightResult
 } from '../shared/photo-ai-relight'
+import { isLocalRelightInstalled, runLocalIcLight } from './photo-local-relight'
 
 const OPENROUTER = 'https://openrouter.ai/api/v1'
 const CATALOG_MS = 10 * 60 * 1000
@@ -93,9 +97,32 @@ async function relightCatalog(fetchImpl: typeof fetch, refresh = false): Promise
   try { return await pendingCatalog } finally { pendingCatalog = null }
 }
 
-export async function listAiRelightModels(refresh: unknown = false, fetchImpl: typeof fetch = fetch): Promise<AiRelightModel[]> {
-  const models = await relightCatalog(fetchImpl, refresh === true)
-  return models.map(({ id, name }) => ({ id, name }))
+export function localIcLightModelOption(platform: NodeJS.Platform = process.platform): AiRelightModel {
+  return {
+    id: LOCAL_IC_LIGHT_MODEL_ID,
+    name: platform === 'darwin' ? 'IC-Light (on this Mac)' : 'IC-Light (local)'
+  }
+}
+
+export interface ListAiRelightModelsOptions {
+  isLocalInstalled?: () => boolean
+  platform?: NodeJS.Platform
+}
+
+export async function listAiRelightModels(
+  refresh: unknown = false,
+  fetchImpl: typeof fetch = fetch,
+  options: ListAiRelightModelsOptions = {}
+): Promise<AiRelightModel[]> {
+  const localInstalled = (options.isLocalInstalled ?? isLocalRelightInstalled)()
+  const localModels = localInstalled ? [localIcLightModelOption(options.platform)] : []
+  try {
+    const models = await relightCatalog(fetchImpl, refresh === true)
+    return [...localModels, ...models.map(({ id, name }) => ({ id, name }))]
+  } catch (error) {
+    if (localModels.length > 0) return localModels
+    throw error
+  }
 }
 
 function parseRequest(raw: unknown): AiRelightRequest {
@@ -115,8 +142,17 @@ function parseRequest(raw: unknown): AiRelightRequest {
   if (req.note !== undefined && (typeof req.note !== 'string' || req.note.length > AI_RELIGHT_MAX_NOTE)) {
     throw new Error(`Keep the light direction under ${AI_RELIGHT_MAX_NOTE} characters.`)
   }
+  let subjectMask: Uint8Array | undefined
+  if (req.subjectMask !== undefined) {
+    if (!(req.subjectMask instanceof Uint8Array) || req.subjectMask.byteLength === 0 || req.subjectMask.byteLength > AI_RELIGHT_MAX_MASK_BYTES) {
+      throw new Error('Invalid subject mask for AI relighting.')
+    }
+    const maskKind = imageExtension(Buffer.from(req.subjectMask.buffer, req.subjectMask.byteOffset, req.subjectMask.byteLength))
+    if (maskKind !== 'png') throw new Error('Subject mask must be PNG.')
+    subjectMask = req.subjectMask
+  }
   const note = typeof req.note === 'string' ? Array.from(req.note).filter((ch) => ch.charCodeAt(0) >= 32).join('') : ''
-  return { image: req.image, width, height, model: req.model, preset: req.preset, note }
+  return { image: req.image, width, height, model: req.model, preset: req.preset, note, subjectMask }
 }
 
 function providerError(status: number, body: string): string {
@@ -158,15 +194,24 @@ async function downloadResultUrl(url: string, fetchImpl: typeof fetch, signal: A
 export interface AiRelightOptions {
   fetchImpl?: typeof fetch
   getApiKey?: () => string
+  runLocalRelight?: (request: AiRelightRequest) => Promise<AiRelightResult>
 }
 
-/** Send the photo and a lighting brief to an OpenRouter image model; returns the relit image. */
+/** Send the photo and a lighting brief to a local IC-Light worker or OpenRouter image model. */
 export async function aiRelight(raw: unknown, options: AiRelightOptions = {}): Promise<AiRelightResult> {
   const fetchImpl = options.fetchImpl ?? fetch
   let req: AiRelightRequest
   try { req = parseRequest(raw) } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Invalid AI relight request.' }
   }
+
+  if (isLocalAiRelightModel(req.model)) {
+    if (req.model !== LOCAL_IC_LIGHT_MODEL_ID) {
+      return { ok: false, error: 'Unsupported local relighting model.' }
+    }
+    return (options.runLocalRelight ?? runLocalIcLight)(req)
+  }
+
   const apiKey = (options.getApiKey ?? (() => loadSettings().openrouterApiKey))().trim()
   if (!apiKey) return { ok: false, needsKey: true, error: 'Add your OpenRouter API key in Settings to use AI relighting.' }
 

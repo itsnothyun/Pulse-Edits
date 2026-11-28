@@ -93,6 +93,26 @@ test('Stills → Spotlight → AI relight: consent, OpenRouter call from main, l
   assert.ok(after.l > before.l + 5, `brighter: ${before.l} → ${after.l}`)
   await page.screenshot({ path: process.env.BRIDGECLIP_E2E_SHOTS ? path.join(process.env.BRIDGECLIP_E2E_SHOTS, 'ai-relight.png') : path.join(root, 'shot.png') })
 
+  // On-device IC-Light opt-in disclosure is visible with license + download button (never auto-downloaded).
+  await panel.getByText('On-device relighting (IC-Light)', { exact: true }).waitFor()
+  await panel.getByText(/CreativeML OpenRAIL-M/).waitFor()
+  await panel.getByRole('button', { name: 'Download IC-Light' }).waitFor()
+
+  // Confirm 0px outer scroll at both 1440x900 and 1100x720.
+  for (const [w, h] of [[1440, 900], [1100, 720]]) {
+    await app.evaluate(({ BrowserWindow }, dims) => BrowserWindow.getAllWindows()[0].setSize(dims[0], dims[1]), [w, h])
+    await page.waitForTimeout(200)
+    const outerScroll = await page.evaluate(() => {
+      const main = document.querySelector('main')
+      const docOverflow = document.documentElement.scrollHeight - document.documentElement.clientHeight
+      const mainOverflow = main ? main.scrollHeight - main.clientHeight : 0
+      return Math.max(0, docOverflow, mainOverflow)
+    })
+    assert.equal(outerScroll, 0, `expected 0px outer scroll at ${w}x${h}, got ${outerScroll}px`)
+  }
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960))
+  await page.waitForTimeout(150)
+
   // Remove puts the photo back.
   await panel.getByRole('button', { name: 'Remove AI light' }).click()
   await page.waitForTimeout(400)
