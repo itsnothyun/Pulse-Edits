@@ -2,6 +2,9 @@ import { clamp, lerp, smoothstep, type Lut3DData } from './types'
 import { rgbLuma } from './color-science'
 import { LOOK_TRANSFORMS } from './looks'
 import { SPOTLIGHT_TRANSFORMS } from './spotlight-looks'
+import { EXTRACTED_LUT_IDS, getExtractedLut } from './extracted-luts'
+
+export { EXTRACTED_LUT_IDS }
 
 /** Choose a compact 2D tile grid (cols x rows) for any 3D LUT cube size N. */
 export function lutGridLayout(size: number): { cols: number; rows: number; width: number; height: number } {
@@ -409,6 +412,8 @@ export const BUILTIN_LUT_TRANSFORMS: Record<string, (r: number, g: number, b: nu
 const lutCache = new Map<string, Lut3DData>()
 
 export function getBuiltinLut(lutId: string, size = 32): Lut3DData {
+  const extracted = getExtractedLut(lutId)
+  if (extracted) return extracted
   const key = `${lutId}:${size}`
   const cached = lutCache.get(key)
   if (cached) return cached
