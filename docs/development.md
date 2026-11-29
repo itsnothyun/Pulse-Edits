@@ -59,7 +59,7 @@ Run `npm run typecheck`, `npm run lint`, `npm test` and `npm run build` before p
 | `npm run test:main` | Check desktop security and pipeline regressions |
 | `npm run test:zernio` | Check social account, upload and posting flows against local mocks |
 | `npm run dist:mac` | Package the current Mac architecture into `dist/` after preparing matching resources (signing needs a Developer ID) |
-| `npm run icons` | Export app icons from the imagegen master `resources/bridgeclip-icon.png` (macOS; see the [icon guide](../scripts/icon/README.md)) |
+| `npm run icons` | Export app icons from the master `resources/pulse-edits-icon.png` (macOS; see the [icon guide](../scripts/icon/README.md)) |
 
 ## Project layout
 

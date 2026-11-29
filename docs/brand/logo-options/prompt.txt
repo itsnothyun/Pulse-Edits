@@ -1,0 +1,12 @@
+Use your image-generator subagent to create 5 different app-icon options and save them as PNG files in this directory named option-1.png ... option-5.png (square, ideally 1024x1024). Use ./current-icon.png as the style reference.
+
+Product: "Pulse Edits", a desktop app for editing videos into short clips and editing photos.
+Current icon (current-icon.png): a black rounded-square macOS app tile with a white pixel/dot-matrix heartbeat (pulse) line made of square pixels.
+Goal: keep it very close to the current icon (same black rounded-square macOS tile, same white square-pixel dot-matrix style, same monochrome palette: pure black tile, white/off-white pixels, optional greys only) but make it clearly read as an EDITING app. Each option should combine the pixel pulse line with ONE editing idea:
+ 1. a vertical timeline playhead (a pixel vertical line with a small triangle head on top) crossing the pulse line
+ 2. trim/cut marks: pixel bracket handles [ ] around a section of the pulse line, like a trim selection on a timeline
+ 3. a crop frame: four pixel corner crop marks around the pulse line
+ 4. the pulse line sitting on a pixel timeline track with a playhead and small tick marks below
+ 5. the pulse line split by a cut (a gap with a small pixel scissors-free blade/cut marker), like a clip being split
+Rules: flat, pixel-art grid only (all marks built from square pixels on a consistent grid), no text, no colour, no gradients, no 3D, no shadows outside the tile, no mockup background. Plain white or transparent outside the rounded tile with ~9% padding. Bold and simple so it stays legible at 16 px.
+After saving, reply with the list of file names you wrote.

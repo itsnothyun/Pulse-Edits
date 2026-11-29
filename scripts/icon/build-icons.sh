@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Regenerates the BridgeClip app icon: build/icon.png, build/icon.icns,
+# Regenerates the Pulse Edits app icon: build/icon.png, build/icon.icns,
 # build/icon.ico and SVG compatibility exports in resources/.
-# Source: resources/bridgeclip-icon.png (imagegen). macOS only (sips + iconutil).
+# Source: resources/pulse-edits-icon.png (Antigravity image model). macOS only (sips + iconutil).
 #
 #   bash scripts/icon/build-icons.sh
 #
@@ -24,7 +24,7 @@ resize() {
 
 resize 1024 "$ROOT/build/icon.png"
 
-ICONSET="$WORK/BridgeClip.iconset"
+ICONSET="$WORK/PulseEdits.iconset"
 mkdir -p "$ICONSET"
 for size in 16 32 128 256 512; do
   resize "$size" "$ICONSET/icon_${size}x${size}.png"
