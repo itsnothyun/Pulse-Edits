@@ -1,8 +1,26 @@
-# Pulse Edits
+<p align="center">
+  <img src="docs/brand/pulse-edits-icon.png" width="128" height="128" alt="Pulse Edits app icon" />
+</p>
 
-**Pulse Edits** is a desktop app for turning long videos into captioned short-form clips and for editing photos. It is an Electron and React app with a local Python engine. On screen the app is called **Pulse Edit**.
+<h1 align="center">Pulse Edits</h1>
 
-Video rendering, face analysis and photo processing run on your computer. AI features use the accounts and keys you connect.
+<p align="center"><strong>Turn long videos into captioned short-form clips and edit your photos, on your own computer, with your own AI keys.</strong></p>
+
+<p align="center">
+  <a href="LICENSE">MIT licence</a> ·
+  Electron + React + Python ·
+  macOS, Windows and Linux
+</p>
+
+Pulse Edits is a desktop studio for short-form content. Give it a long video and it finds the strongest moments, frames them for vertical or horizontal formats, and exports captioned clips you can refine in a timeline editor. A built-in photo studio, **Stills**, handles colour, relighting, smart crops and collages. Rendering, face analysis and photo processing all run locally; AI features use the accounts and keys you connect. In the app it appears as **Pulse Edit**.
+
+## Screenshots
+
+| Create clips | Stills photo studio |
+| --- | --- |
+| ![Create page: choose Automatic or Review & edit, then pick a video](docs/assets/screenshots/create.png) | ![Stills: a portrait open in the editor with Spotlight presets](docs/assets/screenshots/stills.png) |
+
+![Chat assistant: ask in plain words to clip, organise, post or automate](docs/assets/screenshots/chat.png)
 
 ## Features
 
@@ -91,7 +109,7 @@ On Windows, create the venv with `python -m venv engine/.venv` and use `engine/.
 npm run dev
 ```
 
-This runs Electron with hot reload. After changing main-process or startup code, restart the app, because a renderer refresh only reloads the UI.
+This starts Electron with hot reload. After changing main-process or startup code, restart the app: a renderer refresh only reloads the UI.
 
 ## Test
 
@@ -112,7 +130,7 @@ npm run build          # production build into out/
 | `npm run test:e2e` | End-to-end UI flows in Electron |
 | `engine/.venv/bin/python -m pytest -q engine/tests` | Clipping engine (install `pytest` in the venv first) |
 
-## Build the macOS app
+## Build and package
 
 ```bash
 bash scripts/prepare-resources.sh arm64   # or x64 on Intel: bundles Python, FFmpeg and yt-dlp
@@ -120,7 +138,9 @@ npm run build:native
 npm run dist:mac                          # packages the current architecture into dist/
 ```
 
-Signed and notarised builds need a Developer ID. If you build without one, the app is ad-hoc signed and needs the `cs.disable-library-validation` entitlement so the bundled Python libraries can load. [docs/RELEASING.md](docs/RELEASING.md) covers signing, notarisation, Windows and Linux packages, and how to verify a build. `npm run icons` regenerates the app icons.
+Signed and notarised builds need a Developer ID. If you build without one, the app is ad-hoc signed and needs the `cs.disable-library-validation` entitlement so the bundled Python libraries can load. [docs/RELEASING.md](docs/RELEASING.md) covers signing, notarisation, Windows and Linux packages, and how to verify a build. `npm run icons` regenerates the app icons from `resources/pulse-edits-icon.png`.
+
+Windows and Linux packages use `npm run dist:win-x64` and `npm run dist:linux-x64` after preparing resources for that platform.
 
 ## Project structure
 
@@ -140,6 +160,17 @@ docs/              User, editor, assistant, architecture and release guides
 ```
 
 [DESIGN.md](DESIGN.md) describes the visual system. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers process boundaries and the bridge protocol.
+
+## Contributing
+
+Bug reports and focused pull requests are welcome.
+
+1. Open an issue first for anything beyond a small bug fix (new features, changed defaults, design or architecture changes), so the scope can be agreed before you build it.
+2. Fork the repository, branch from `main` and keep each pull request to one change.
+3. Run `npm run typecheck`, `npm run lint`, `npm test` and `npm run build` before you open the pull request. For engine changes, also run the engine tests.
+4. Describe the behaviour change and how you tested it. Add before/after screenshots for UI changes.
+
+Keep provider keys out of code, logs, fixtures and issues, and use placeholders in examples. Please report security problems privately to the maintainer rather than in a public issue.
 
 ## Licence
 
