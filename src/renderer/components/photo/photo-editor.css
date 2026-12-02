@@ -402,3 +402,16 @@
     max-height: 440px;
   }
 }
+
+/* Empty stage: the open card, then recent photos; scrolls inside the stage, never the page. */
+.photo-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  max-width: 880px;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 24px;
+}

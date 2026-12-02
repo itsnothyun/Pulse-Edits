@@ -1,3 +1,5 @@
+import { RecentMediaBrowser } from '../components/media/RecentMediaBrowser'
+import type { RecentMediaItem } from '../../shared/recent-media'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
@@ -514,6 +516,21 @@ export function PhotoEditorPage(): React.JSX.Element {
       return
     }
     fileInputRef.current?.click()
+  }
+
+  const [openingRecent, setOpeningRecent] = useState<string | null>(null)
+  const openRecentPhoto = async (item: RecentMediaItem): Promise<void> => {
+    if (openingRecent) return
+    setOpeningRecent(item.path)
+    try {
+      // HEIC and TIFF come back as a full-size JPEG copy; the original is never changed.
+      const path = await getApi().media.openPhoto(item.path)
+      await loadPhotoFromSrc(localFileUrl(path), item.name)
+    } catch (error) {
+      setEngineError(errorMessage(error, 'Could not open this photo.'))
+    } finally {
+      setOpeningRecent(null)
+    }
   }
 
   const handleFileSelected = async (file: File): Promise<void> => {
@@ -1314,9 +1331,10 @@ export function PhotoEditorPage(): React.JSX.Element {
 
           {/* Empty state when no photo is loaded yet */}
           {!photo && (
+            <div className="photo-empty">
             <div
               className={cn(
-                'glass mx-6 max-w-md rounded-3xl p-7 text-center transition-transform duration-200',
+                'glass w-full max-w-md shrink-0 rounded-3xl p-7 text-center transition-transform duration-200',
                 draggingFile && 'scale-[1.01] shadow-accent-ring'
               )}
             >
@@ -1335,6 +1353,18 @@ export function PhotoEditorPage(): React.JSX.Element {
               <p className="mt-4 text-2xs text-ink-subtle">
                 Or drop a photo here. PNG, JPEG and WebP are exported at full resolution, and .cube colour LUTs work too.
               </p>
+            </div>
+            <RecentMediaBrowser
+              className="glass w-full rounded-3xl p-4"
+              kind="photo"
+              dense
+              title="Recent"
+              description="Your latest photos, newest first."
+              storageKey="stills"
+              pageSize={24}
+              busyPath={openingRecent}
+              onPick={(item) => void openRecentPhoto(item)}
+            />
             </div>
           )}
 
