@@ -19,6 +19,13 @@ interface Slot extends CollagePhoto { id: string; name: string; thumb: string }
 export interface CollageComposerProps {
   /** The photo open in Stills with its edits, as JPEG bytes; null when none is open. */
   getCurrentStill: () => Promise<{ bytes: Uint8Array; name: string } | null>
+  /**
+   * The photo open in Edit: `key` changes when another photo is opened, `version`
+   * whenever its edits change. Null when Edit has no photo.
+   */
+  editPhoto?: { key: object; version: number } | null
+  /** False while Edit is showing; the composer stays mounted so the collage survives. */
+  active?: boolean
 }
 
 const MAX_PHOTOS = 12
@@ -66,7 +73,7 @@ async function faceFocus(slot: Slot): Promise<{ x: number; y: number } | undefin
  * Cinematic collages: pick a template, fill its photo slots, edit its text,
  * then save the slides to the Stills folder or post them to Instagram.
  */
-export function CollageComposer({ getCurrentStill }: CollageComposerProps): React.JSX.Element {
+export function CollageComposer({ getCurrentStill, editPhoto = null, active = true }: CollageComposerProps): React.JSX.Element {
   const [templateId, setTemplateId] = useState(COLLAGE_TEMPLATES[0].id)
   const template = getCollageTemplate(templateId) ?? COLLAGE_TEMPLATES[0]
   const [photos, setPhotos] = useState<(Slot | null)[]>([])
@@ -197,15 +204,63 @@ export function CollageComposer({ getCurrentStill }: CollageComposerProps): Reac
     finally { setBusy(null) }
   }
 
-  const addCurrent = async (at: number | null): Promise<void> => {
+  // The slot that mirrors the photo open in Edit. Removing that slot's photo
+  // (or replacing it) ends the link; the same Edit photo is then not re-added
+  // automatically, only with "Use photo from Edit".
+  const linkRef = useRef<{ key: object; slotId: string; version: number } | null>(null)
+  const dismissedRef = useRef<object | null>(null)
+  const syncingRef = useRef(false)
+  useEffect(() => {
+    const link = linkRef.current
+    if (link && !photos.some((p) => p?.id === link.slotId)) {
+      dismissedRef.current = link.key
+      linkRef.current = null
+    }
+  }, [photos])
+
+  /** Put the Edit photo, with its current edits, in the collage, or refresh the slot already showing it. */
+  const syncFromEdit = useCallback(async (manual: boolean): Promise<void> => {
+    if (syncingRef.current) return
+    if (!editPhoto) {
+      if (manual) setError('Open a photo in Edit first, or open one here.')
+      return
+    }
+    const { key, version } = editPhoto
+    const link = linkRef.current
+    const linked = link && link.key === key && photos.some((p) => p?.id === link.slotId) ? link : null
+    if (linked && linked.version === version) return
+    const empty = drawPhotos.findIndex((p) => !p)
+    if (!linked && !manual && (dismissedRef.current === key || empty < 0)) return
+    syncingRef.current = true
     setBusy('adding'); setError(null)
     try {
       const still = await getCurrentStill()
-      if (!still) { setError('Open a photo in Edit first, or open one here.'); return }
-      await placeSlots([await slotFromBlob(new Blob([still.bytes as BlobPart], { type: 'image/jpeg' }), still.name)], at)
+      if (!still) { if (manual) setError('Open a photo in Edit first, or open one here.'); return }
+      const slot = await slotFromBlob(new Blob([still.bytes as BlobPart], { type: 'image/jpeg' }), still.name)
+      if (linked) {
+        // Same slot id: the cell keeps its own crop, zoom and rotation.
+        const previous = photos.find((p) => p?.id === linked.slotId)
+        slot.id = linked.slotId
+        slot.focus = previous?.focus
+        setPhotos((cur) => cur.map((p) => (p?.id === linked.slotId ? slot : p)))
+        linkRef.current = { key, slotId: slot.id, version }
+      } else {
+        dismissedRef.current = null
+        await placeSlots([slot], manual ? null : empty)
+        linkRef.current = { key, slotId: slot.id, version }
+      }
     } catch (e) { setError(errorMessage(e, 'Could not use the photo from Edit.')) }
-    finally { setBusy(null) }
-  }
+    finally { syncingRef.current = false; setBusy(null) }
+  }, [editPhoto, photos, drawPhotos, getCurrentStill, placeSlots])
+
+  // Opening Collage while a photo is being edited brings it in (or brings its new edits).
+  const syncRef = useRef(syncFromEdit)
+  syncRef.current = syncFromEdit
+  useEffect(() => {
+    if (active && editPhoto) void syncRef.current(false)
+  }, [active, editPhoto?.key, editPhoto?.version])
+
+  const addCurrent = (): Promise<void> => syncFromEdit(true)
 
   const filled = drawPhotos.filter(Boolean).length
   const ready = filled === template.photos
@@ -237,6 +292,8 @@ export function CollageComposer({ getCurrentStill }: CollageComposerProps): Reac
   return (
     <div
       className="collage-composer"
+      style={active ? undefined : { display: 'none' }}
+      aria-hidden={active ? undefined : true}
       onDragOver={(e) => { e.preventDefault(); setDropping(true) }}
       onDragLeave={(e) => { if (e.currentTarget === e.target) setDropping(false) }}
       onDrop={(e) => { e.preventDefault(); setDropping(false); void addFiles([...e.dataTransfer.files], null) }}
@@ -321,7 +378,7 @@ export function CollageComposer({ getCurrentStill }: CollageComposerProps): Reac
           })}
           <div className="collage-slot-actions">
             <Button size="sm" icon={<FolderOpen className="h-3.5 w-3.5" />} disabled={busy !== null} onClick={() => void openPhoto(null)}>Open photo</Button>
-            <Button size="sm" variant="ghost" icon={<Wand2 className="h-3.5 w-3.5" />} disabled={busy !== null} onClick={() => void addCurrent(null)}>Use photo from Edit</Button>
+            <Button size="sm" variant="ghost" icon={<Wand2 className="h-3.5 w-3.5" />} disabled={busy !== null} onClick={() => void addCurrent()}>Use photo from Edit</Button>
             {busy === 'adding' && <Loader2 className="h-3.5 w-3.5 animate-spin text-ink-subtle" aria-label="Adding photo" />}
           </div>
         </div>

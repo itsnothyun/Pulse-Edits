@@ -140,6 +140,8 @@ export function PhotoEditorPage(): React.JSX.Element {
     origY: 0
   })
   const paintingRef = useRef(false)
+  // Mask brush strokes live outside editState; Collage's copy of the photo follows them too.
+  const [maskRevision, setMaskRevision] = useState(0)
   const splitDragRef = useRef(false)
   const flashHandleDragRef = useRef(false)
   const [draggingFlashHandle, setDraggingFlashHandle] = useState(false)
@@ -518,6 +520,17 @@ export function PhotoEditorPage(): React.JSX.Element {
     fileInputRef.current?.click()
   }
 
+  // Changes whenever what Edit would export changes, so Collage can refresh its copy.
+  const editVersionRef = useRef(0)
+  const editVersion = useMemo(() => ++editVersionRef.current, [editState, analysisVersion, aiRelight.active, maskRevision, photo])
+  const getCurrentStill = useCallback(async (): Promise<{ bytes: Uint8Array; name: string } | null> => {
+    const engine = engineRef.current
+    if (!engine || !photo) return null
+    const { bytes } = await engine.exportFullResolutionBytes(usePhotoEditorStore.getState().editState, { format: 'image/jpeg', quality: 0.94, fileName: photo.name })
+    renderFrame()
+    return { bytes, name: photo.name }
+  }, [photo, renderFrame])
+
   const [openingRecent, setOpeningRecent] = useState<string | null>(null)
   const openRecentPhoto = async (item: RecentMediaItem): Promise<void> => {
     if (openingRecent) return
@@ -679,6 +692,7 @@ export function PhotoEditorPage(): React.JSX.Element {
     const maskCanvas = initNeutralMaskCanvas(photo.width, photo.height)
     engineRef.current.setUserMaskCanvas(maskCanvas)
     renderFrame()
+    setMaskRevision((v) => v + 1)
     showToast('Cleared custom mask brush strokes')
   }
 
@@ -798,6 +812,7 @@ export function PhotoEditorPage(): React.JSX.Element {
   }
 
   const handleCanvasPointerUp = (): void => {
+    if (paintingRef.current) setMaskRevision((v) => v + 1)
     paintingRef.current = false
     splitDragRef.current = false
     flashHandleDragRef.current = false
@@ -1133,17 +1148,12 @@ export function PhotoEditorPage(): React.JSX.Element {
       )}
 
       {/* ─── MAIN WORKSPACE: INTERACTIVE STAGE + RIGHT INSPECTOR ────────── */}
-      {mode === 'collage' && (
-        <CollageComposer
-          getCurrentStill={async () => {
-            const engine = engineRef.current
-            if (!engine || !photo) return null
-            const { bytes } = await engine.exportFullResolutionBytes(editState, { format: 'image/jpeg', quality: 0.94, fileName: photo.name })
-            renderFrame()
-            return { bytes, name: photo.name }
-          }}
-        />
-      )}
+      {/* Kept mounted in Edit so the collage (and its link to the Edit photo) survives switching back and forth. */}
+      <CollageComposer
+        active={mode === 'collage'}
+        editPhoto={photo ? { key: photo, version: editVersion } : null}
+        getCurrentStill={getCurrentStill}
+      />
 
       {/* Kept mounted in collage mode so the WebGL engine and the open photo survive. */}
       <div className="photo-editor-workspace" style={mode === 'collage' ? { display: 'none' } : undefined}>
