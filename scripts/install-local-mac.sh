@@ -36,11 +36,14 @@ echo "Signing with $(security find-identity -v -p codesigning | grep "$identity"
 
 npx electron-vite build
 # electron-builder signs inside-out (helpers, frameworks, bundled binaries) with this identity.
+# No secure timestamp: a local build needs none, and timestamping each of the
+# thousands of bundled Python files on Apple's server takes many minutes.
 npx electron-builder --mac "--$ARCH" --dir \
   -c.mac.identity="$identity" \
   -c.mac.entitlements="$ENTITLEMENTS" \
   -c.mac.entitlementsInherit="$ENTITLEMENTS" \
   -c.mac.notarize=false \
+  -c.mac.timestamp=none \
   -c.mac.extendInfo.CFBundleDisplayName="Pulse Edit"
 
 built="$(ls -d dist/mac*/BridgeClip.app | head -1)"
