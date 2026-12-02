@@ -205,10 +205,16 @@ function usePreview(path: string): { ref: (node: HTMLElement | null) => void; pr
 }
 
 function Thumb({ item, preview, settled, className }: { item: RecentMediaItem; preview: RecentMediaPreview | null; settled: boolean; className?: string }): React.JSX.Element {
-  const [failed, setFailed] = useState(false)
-  const [loaded, setLoaded] = useState(false)
-  useEffect(() => { setFailed(false); setLoaded(false) }, [preview?.thumbnail])
-  const src = preview?.thumbnail && !failed ? localFileUrl(preview.thumbnail) : null
+  // Load state is kept per URL, not reset in an effect: a cached image can fire
+  // onLoad before a reset effect runs, which left the tile on its placeholder.
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null)
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
+  const url = preview?.thumbnail ? localFileUrl(preview.thumbnail) : null
+  const src = url && url !== failedSrc ? url : null
+  const loaded = src !== null && loadedSrc === src
+  const markIfComplete = useCallback((node: HTMLImageElement | null) => {
+    if (node?.complete && node.naturalWidth > 0) setLoadedSrc(node.getAttribute('src'))
+  }, [])
   const Icon = item.kind === 'video' ? Film : ImageIcon
   return (
     <span className={cn('recent-media-thumb', className)}>
@@ -220,14 +226,16 @@ function Thumb({ item, preview, settled, className }: { item: RecentMediaItem; p
       )}
       {src && (
         <img
+          key={src}
+          ref={markIfComplete}
           src={src}
           alt=""
           draggable={false}
           loading="lazy"
           decoding="async"
           className={cn('recent-media-img', loaded && 'is-loaded')}
-          onLoad={() => setLoaded(true)}
-          onError={() => setFailed(true)}
+          onLoad={() => setLoadedSrc(src)}
+          onError={() => setFailedSrc(src)}
         />
       )}
     </span>
