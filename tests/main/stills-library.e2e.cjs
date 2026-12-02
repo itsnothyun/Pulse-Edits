@@ -69,6 +69,10 @@ test('Stills is a photo library until a photo is picked, and back again', { skip
   await page.waitForTimeout(600)
   await shot('2-photo-picked')
 
+  // The way back keeps its words even when a narrow window drops the other toolbar labels.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1200, 860))
+  assert.equal((await page.getByRole('button', { name: 'All photos' }).innerText()).trim(), 'All photos')
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960))
   await page.getByRole('button', { name: 'All photos' }).click()
   await grid.waitFor()
   assert.equal(await page.getByRole('button', { name: 'Export' }).count(), 0)
