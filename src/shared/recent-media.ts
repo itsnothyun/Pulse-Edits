@@ -21,3 +21,13 @@ export interface RecentMediaPreview {
 
 export const RECENT_VIDEO_EXTENSIONS = ['mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi', 'flv'] as const
 export const RECENT_PHOTO_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'tif', 'tiff'] as const
+
+/** macOS privacy-protected folders the recent scan uses. */
+export type ProtectedFolderName = 'Downloads' | 'Desktop'
+
+export interface FolderAccessStatus {
+  platform: string
+  /** False until the user has taken the one-time "Allow access" step (macOS only). */
+  asked: boolean
+  folders: { name: ProtectedFolderName; state: 'unknown' | 'granted' | 'denied' | 'missing' }[]
+}

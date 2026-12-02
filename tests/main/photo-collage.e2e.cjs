@@ -33,7 +33,7 @@ test('Stills → Collage: fill a template from Edit and Open, save its slides to
   const shot = async (name) => { if (shots) { fs.mkdirSync(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, `${name}.png`) }) } }
 
   await page.getByRole('button', { name: 'Stills', exact: true }).click()
-  await page.getByRole('button', { name: 'Open Photo' }).first().click()
+  await page.getByRole('button', { name: 'Open Photo', exact: true }).first().click()
   await page.getByText('960×1200').waitFor()
 
   await page.getByRole('radio', { name: 'Collage' }).click()

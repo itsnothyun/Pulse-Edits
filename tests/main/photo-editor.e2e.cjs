@@ -28,12 +28,12 @@ test('Photo Editor renders WebGL2 4-pass Flash filters, presets, compare, and fu
 
   // Navigate to Stills via sidebar
   await page.getByRole('button', { name: 'Stills', exact: true }).click()
-  await page.getByRole('heading', { name: 'Stills', exact: true }).waitFor({ state: 'visible' })
+  await page.getByRole('region', { name: 'All photos' }).waitFor({ state: 'visible' })
 
   // Open the procedural night-portrait fixture through the native file dialog, like a user would.
   const portrait = path.join(__dirname, '..', 'fixtures', 'photo', 'night-portrait.jpg')
   await session.app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }) }, portrait)
-  await page.getByRole('button', { name: 'Open Photo' }).first().click()
+  await page.getByRole('button', { name: 'Open Photo', exact: true }).first().click()
   await page.getByText('960×1200').waitFor({ state: 'visible' })
 
   const sampleCanvasPixelStats = async () =>

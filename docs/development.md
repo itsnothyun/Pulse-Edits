@@ -40,7 +40,7 @@ The in-repo Windows virtual environment is detected automatically. Native Window
 
 ### Packaging
 
-Private release workflows package the in-repo engine and media tools for macOS, Windows, and Linux. For local packaging, follow [the release guide](RELEASING.md) for your platform. On macOS, first run `bash scripts/prepare-resources.sh arm64` (or `x64` on Intel). Signing credentials are still required for signed official builds.
+Private release workflows package the in-repo engine and media tools for macOS, Windows, and Linux. For local packaging, follow [the release guide](RELEASING.md) for your platform. On macOS, first run `bash scripts/prepare-resources.sh arm64` (or `x64` on Intel). Signing credentials are still required for signed official builds. To install a build on your own Mac as Pulse Edit.app, use `bash scripts/install-local-mac.sh` ([local Mac build](build-local-mac.md)): it signs with a stable local identity so macOS keeps folder access across rebuilds.
 
 ## Checks and scripts
 

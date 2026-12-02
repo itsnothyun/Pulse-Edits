@@ -61,7 +61,7 @@ test('Stills → Spotlight → AI relight: consent, OpenRouter call from main, l
   })
 
   await page.getByRole('button', { name: 'Stills', exact: true }).click()
-  await page.getByRole('button', { name: 'Open Photo' }).first().click()
+  await page.getByRole('button', { name: 'Open Photo', exact: true }).first().click()
   await page.getByText('960×1200').waitFor()
   await page.getByRole('tab', { name: 'Spotlight', exact: true }).click()
 

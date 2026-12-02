@@ -3,12 +3,12 @@ import type { RecentMediaItem } from '../../shared/recent-media'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
+  ChevronLeft,
   ClipboardPaste,
   Columns2,
   Copy,
   Download,
   Eye,
-  FolderOpen,
   ImagePlus,
   Loader2,
   Maximize2,
@@ -127,6 +127,8 @@ export function PhotoEditorPage(): React.JSX.Element {
   const [exportOpen, setExportOpen] = useState(false)
   // Edit one photo, or compose a cinematic collage from several.
   const [mode, setMode] = useState<'edit' | 'collage'>('edit')
+  // Library first, like Lightroom: the grid of all recent photos until one is picked.
+  const [browsing, setBrowsing] = useState(true)
   // Library paths of a still just saved for posting; opens Post to Instagram.
   const [postSet, setPostSet] = useState<{ paths: string[]; title: string } | null>(null)
   const [exporting, setExporting] = useState(false)
@@ -316,6 +318,7 @@ export function PhotoEditorPage(): React.JSX.Element {
         const thumbs = engine.renderPresetThumbnails(PHOTO_PRESETS, focus, 136)
         setThumbnails(thumbs)
         setPhoto({ name, width: dims.width, height: dims.height })
+        setBrowsing(false)
         setZoom(1)
         setPan({ x: 0, y: 0 })
         setSplitPos(null)
@@ -894,6 +897,14 @@ export function PhotoEditorPage(): React.JSX.Element {
     }
   }
 
+  const showGrid = mode === 'edit' && (browsing || !photo)
+  const onDropFile = (e: React.DragEvent): void => {
+    e.preventDefault()
+    setDraggingFile(false)
+    const dropped = e.dataTransfer.files?.[0]
+    if (dropped) void handleFileSelected(dropped)
+  }
+
   const defaultExportName = photo ? `${photo.name.replace(/\.[^.]+$/, '')}-flash` : 'bridgeclip-photo'
 
   return (
@@ -931,16 +942,34 @@ export function PhotoEditorPage(): React.JSX.Element {
           onChange={setMode}
           options={[{ value: 'edit', label: 'Edit' }, { value: 'collage', label: 'Collage' }]}
         />
-        {mode === 'edit' && (<>
+        {showGrid && (<>
+          <div className="flex-1" />
+          {photo && (
+            <Button size="sm" variant="ghost" onClick={() => setBrowsing(false)} title={`Back to ${photo.name}`}>
+              <span className="max-w-[220px] truncate">Back to {photo.name}</span>
+            </Button>
+          )}
+        </>)}
+        {mode === 'edit' && !showGrid && (<>
         <div className="flex min-w-0 items-center gap-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<ChevronLeft className="h-3.5 w-3.5" />}
+            onClick={() => setBrowsing(true)}
+            tooltip="Back to all photos"
+          >
+            <span className="photo-tb-label">All photos</span>
+          </Button>
           <Button
             aria-label="Open Photo"
             size="sm"
-            icon={<FolderOpen className="h-3.5 w-3.5" />}
+            variant="ghost"
+            iconOnly
+            tooltip="Open another photo"
+            icon={<ImagePlus className="h-3.5 w-3.5" />}
             onClick={() => void openPhotoPicker()}
-          >
-            <span className="photo-tb-label">Open Photo</span>
-          </Button>
+          />
           
           {photo && (
             <div className="glass-chip photo-tb-meta">
@@ -1155,8 +1184,50 @@ export function PhotoEditorPage(): React.JSX.Element {
         getCurrentStill={getCurrentStill}
       />
 
-      {/* Kept mounted in collage mode so the WebGL engine and the open photo survive. */}
-      <div className="photo-editor-workspace" style={mode === 'collage' ? { display: 'none' } : undefined}>
+      {/* Library: every recent photo, newest first. Picking one opens the editor. */}
+      {showGrid && (
+        <div
+          className={cn('photo-library glass', draggingFile && 'dragging')}
+          onDragOver={(e) => {
+            e.preventDefault()
+            setDraggingFile(true)
+          }}
+          onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDraggingFile(false) }}
+          onDrop={onDropFile}
+        >
+          <div className="photo-library-scroll">
+          <RecentMediaBrowser
+            className="recent-media--library"
+            kind="photo"
+            title="All photos"
+            description="Recent photos on this Mac, newest first. Pick one to edit, or drop a photo here."
+            storageKey="stills"
+            pageSize={48}
+            autoLoadMore
+            busyPath={openingRecent}
+            onPick={(item) => void openRecentPhoto(item)}
+            actions={(
+              <Button
+                aria-label="Open Photo"
+                size="sm"
+                iconOnly
+                tooltip="Open a photo from disk (or drop one here)"
+                icon={<ImagePlus className="h-3.5 w-3.5" />}
+                onClick={() => void openPhotoPicker()}
+              />
+            )}
+          />
+          </div>
+          {draggingFile && (
+            <div className="photo-library-drop" aria-hidden>
+              <div className="glass-thick rounded-2xl px-5 py-3 text-sm font-medium text-ink">Drop to open this photo</div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Kept mounted in collage mode and in the library so the WebGL engine and the open photo survive. */}
+      <div className="photo-editor-workspace" style={mode === 'collage' || showGrid ? { display: 'none' } : undefined}>
         <div
           ref={stageRef}
           className={cn(
@@ -1183,12 +1254,7 @@ export function PhotoEditorPage(): React.JSX.Element {
             setDraggingFile(true)
           }}
           onDragLeave={() => setDraggingFile(false)}
-          onDrop={(e) => {
-            e.preventDefault()
-            setDraggingFile(false)
-            const dropped = e.dataTransfer.files?.[0]
-            if (dropped) void handleFileSelected(dropped)
-          }}
+          onDrop={onDropFile}
         >
           {/* WebGL2 Canvas stays mounted so context is ready immediately upon load */}
           <div
@@ -1336,45 +1402,6 @@ export function PhotoEditorPage(): React.JSX.Element {
             <div className="glass-thick absolute bottom-5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-2 text-xs text-ink">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
               <span>Running Spotlight subject &amp; contour pass…</span>
-            </div>
-          )}
-
-          {/* Empty state when no photo is loaded yet */}
-          {!photo && (
-            <div className="photo-empty">
-            <div
-              className={cn(
-                'glass w-full max-w-md shrink-0 rounded-3xl p-7 text-center transition-transform duration-200',
-                draggingFile && 'scale-[1.01] shadow-accent-ring'
-              )}
-            >
-              <div className="glass-tile mx-auto flex h-12 w-12 items-center justify-center rounded-2xl text-ink">
-                <ImagePlus className="h-6 w-6" />
-              </div>
-              <h1 className="mt-4 text-lg font-semibold text-ink">Stills</h1>
-              <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">
-                Light, colour and framing for photos and frames from your clips.
-              </p>
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-                <Button variant="primary" icon={<FolderOpen className="h-4 w-4" />} onClick={() => void openPhotoPicker()}>
-                  Open Photo
-                </Button>
-              </div>
-              <p className="mt-4 text-2xs text-ink-subtle">
-                Or drop a photo here. PNG, JPEG and WebP are exported at full resolution, and .cube colour LUTs work too.
-              </p>
-            </div>
-            <RecentMediaBrowser
-              className="glass w-full rounded-3xl p-4"
-              kind="photo"
-              dense
-              title="Recent"
-              description="Your latest photos, newest first."
-              storageKey="stills"
-              pageSize={24}
-              busyPath={openingRecent}
-              onPick={(item) => void openRecentPhoto(item)}
-            />
             </div>
           )}
 

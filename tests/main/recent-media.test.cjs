@@ -96,3 +96,25 @@ test('a HEIC photo gets a JPEG thumbnail and opens in Stills as a full-size JPEG
     assert.match(size, /pixelWidth: 1600/)
   } finally { cleanup() }
 })
+
+test('Desktop and Downloads stay out of the scan until the one-time folder step, which asks for both and rescans', { skip: process.platform !== 'darwin' && 'macOS privacy folders' }, async () => {
+  const { dir, cleanup } = tempDir()
+  try {
+    const home = path.join(dir, 'home')
+    write(path.join(home, 'Downloads/a.jpg'), 50_000, 2_000_000)
+    write(path.join(home, 'Desktop/b.jpg'), 50_000, 2_100_000)
+    write(path.join(home, 'Pictures/c.jpg'), 50_000, 1_000_000)
+    const api = load(dir)
+    assert.deepEqual(api.recentMediaRoots('photo', home, '', false).map((root) => root.label), ['Pictures', 'Movies'])
+    // Before the step nothing protected is read, so no prompt can appear by itself.
+    assert.equal(api.folderAccessAsked(), false)
+    const before = await api.folderAccessStatus(home)
+    assert.deepEqual(before, { platform: 'darwin', asked: false, folders: [{ name: 'Downloads', state: 'unknown' }, { name: 'Desktop', state: 'unknown' }] })
+    const after = await api.requestFolderAccess(home)
+    assert.equal(after.asked, true)
+    assert.deepEqual(after.folders.map((f) => f.state), ['granted', 'granted'])
+    assert.equal(api.folderAccessAsked(), true)
+    const photos = await api.scanRecentMedia('photo', api.recentMediaRoots('photo', home, '', api.folderAccessAsked()))
+    assert.deepEqual(photos.map((item) => item.name), ['b.jpg', 'a.jpg', 'c.jpg'])
+  } finally { cleanup() }
+})

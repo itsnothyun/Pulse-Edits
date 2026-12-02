@@ -1,7 +1,7 @@
 import { execFile } from 'child_process'
 import { createHash, randomUUID } from 'crypto'
-import { app, ipcMain, type BrowserWindow } from 'electron'
-import { existsSync, lstatSync, mkdirSync, realpathSync, renameSync, statSync, unlinkSync } from 'fs'
+import { app, ipcMain, shell, type BrowserWindow } from 'electron'
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { readdir, stat } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, extname, join } from 'path'
@@ -11,7 +11,7 @@ import { resolveBinary } from './tools'
 import { assertTrustedSender, authorizeMedia } from './security'
 import {
   RECENT_PHOTO_EXTENSIONS, RECENT_VIDEO_EXTENSIONS,
-  type RecentMediaItem, type RecentMediaKind, type RecentMediaPreview
+  type FolderAccessStatus, type ProtectedFolderName, type RecentMediaItem, type RecentMediaKind, type RecentMediaPreview
 } from '../shared/recent-media'
 
 const execFileAsync = promisify(execFile)
@@ -21,7 +21,8 @@ const PHOTO_EXT = new Set(RECENT_PHOTO_EXTENSIONS.map((ext) => `.${ext}`))
 /** Photos the renderer can decode directly; the rest (HEIC, TIFF) are converted to JPEG first. */
 const BROWSER_PHOTO_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp'])
 
-const MAX_ITEMS = 120
+/** Stills browses all recent photos like a library, so it lists more; tiles load lazily. */
+const MAX_ITEMS: Record<RecentMediaKind, number> = { video: 120, photo: 600 }
 const MAX_ENTRIES = 30000
 const SCAN_BUDGET_MS = 2500
 const CACHE_MS = 30000
@@ -34,15 +35,80 @@ const SKIP_NAMES = new Set(['node_modules', '__pycache__', 'site-packages', 'Cac
 export interface RecentMediaRoot { dir: string; label: string; depth: number }
 
 /** Where recent media comes from: the Library folder first, then the usual user folders. */
-export function recentMediaRoots(kind: RecentMediaKind, home = homedir(), outputDirectory = loadSettings().outputDirectory): RecentMediaRoot[] {
+export function recentMediaRoots(kind: RecentMediaKind, home = homedir(), outputDirectory = loadSettings().outputDirectory, includeProtected = true): RecentMediaRoot[] {
   const roots: RecentMediaRoot[] = []
   if (outputDirectory) roots.push({ dir: outputDirectory, label: 'Library', depth: 4 })
   if (kind === 'video') roots.push({ dir: join(home, 'Movies'), label: 'Movies', depth: 3 })
   roots.push({ dir: join(home, 'Pictures'), label: 'Pictures', depth: 3 })
   if (kind === 'photo') roots.push({ dir: join(home, 'Movies'), label: 'Movies', depth: 2 })
-  roots.push({ dir: join(home, 'Desktop'), label: 'Desktop', depth: 2 })
-  roots.push({ dir: join(home, 'Downloads'), label: 'Downloads', depth: 2 })
+  // Desktop and Downloads are privacy-protected on macOS: until the user has
+  // been asked once (folderAccess), they are left out so no prompt appears mid-scan.
+  if (includeProtected) {
+    roots.push({ dir: join(home, 'Desktop'), label: 'Desktop', depth: 2 })
+    roots.push({ dir: join(home, 'Downloads'), label: 'Downloads', depth: 2 })
+  }
   return roots
+}
+
+// ─── Folder access (macOS privacy) ───────────────────────────────────────────
+// macOS asks once per protected folder; there is no API to ask for several in
+// one dialog. Reading a folder whose answer is still open shows the prompt and
+// blocks until the user answers, so the app asks only when the user clicks
+// "Allow access", both folders back to back, then rescans.
+
+const PROTECTED_FOLDERS: ProtectedFolderName[] = ['Downloads', 'Desktop']
+
+function accessFile(): string { return join(app.getPath('userData'), 'folder-access.json') }
+
+/** Whether the user has been through the one-time folder step (always true off macOS). */
+export function folderAccessAsked(): boolean {
+  if (process.platform !== 'darwin') return true
+  try { return JSON.parse(readFileSync(accessFile(), 'utf8')).asked === true } catch { return false }
+}
+
+function markFolderAccessAsked(): void {
+  try { writeFileSync(accessFile(), JSON.stringify({ asked: true, at: new Date().toISOString() }), { mode: 0o600 }) } catch { /* Asked again next time. */ }
+}
+
+async function probeFolder(dir: string): Promise<'granted' | 'denied' | 'missing'> {
+  try { await readdir(dir); return 'granted' } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    return code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : 'denied'
+  }
+}
+
+/** Never shows a prompt before the user has been asked: unasked folders are not read. */
+export async function folderAccessStatus(home = homedir()): Promise<FolderAccessStatus> {
+  if (process.platform !== 'darwin') return { platform: process.platform, asked: true, folders: [] }
+  if (!folderAccessAsked()) return { platform: 'darwin', asked: false, folders: PROTECTED_FOLDERS.map((name) => ({ name, state: 'unknown' })) }
+  const folders = []
+  for (const name of PROTECTED_FOLDERS) folders.push({ name, state: await probeFolder(join(home, name)) })
+  return { platform: 'darwin', asked: true, folders }
+}
+
+let notifyChanged: () => void = () => {}
+let lastStatus = ''
+
+/** The one-time step: both folder prompts back to back, then a fresh scan. */
+export async function requestFolderAccess(home = homedir()): Promise<FolderAccessStatus> {
+  for (const name of PROTECTED_FOLDERS) await probeFolder(join(home, name))
+  markFolderAccessAsked()
+  const status = await folderAccessStatus(home)
+  lastStatus = JSON.stringify(status)
+  scanCache.clear()
+  notifyChanged()
+  return status
+}
+
+/** On window focus: if a folder was switched on or off in System Settings, rescan. */
+async function recheckFolderAccess(): Promise<void> {
+  if (!folderAccessAsked()) return
+  const status = JSON.stringify(await folderAccessStatus())
+  if (lastStatus && status !== lastStatus) {
+    scanCache.clear()
+    notifyChanged()
+  }
+  lastStatus = status
 }
 
 /**
@@ -50,8 +116,15 @@ export function recentMediaRoots(kind: RecentMediaKind, home = homedir(), output
  * time so a huge Downloads folder cannot stall opening; hidden folders, app
  * bundles and media libraries are skipped.
  */
-export async function scanRecentMedia(kind: RecentMediaKind, roots: RecentMediaRoot[], limit = MAX_ITEMS): Promise<RecentMediaItem[]> {
+export async function scanRecentMedia(kind: RecentMediaKind, roots: RecentMediaRoot[], limit = MAX_ITEMS[kind]): Promise<RecentMediaItem[]> {
   const extensions = kind === 'video' ? VIDEO_EXT : PHOTO_EXT
+  // Open every root first: a privacy prompt blocks the read until answered, and
+  // that wait must not use up the time budget (it left the list half empty).
+  const readable: RecentMediaRoot[] = []
+  for (const root of roots) {
+    try { if (!statSync(root.dir).isDirectory()) continue } catch { continue }
+    if (await probeFolder(root.dir) === 'granted') readable.push(root)
+  }
   const deadline = Date.now() + SCAN_BUDGET_MS
   const found = new Map<string, RecentMediaItem>()
   let visited = 0
@@ -84,10 +157,7 @@ export async function scanRecentMedia(kind: RecentMediaKind, roots: RecentMediaR
     for (const sub of subdirs) await walk(sub, label, depth - 1)
   }
 
-  for (const root of roots) {
-    try { if (!statSync(root.dir).isDirectory()) continue } catch { continue }
-    await walk(root.dir, root.label, root.depth)
-  }
+  for (const root of readable) await walk(root.dir, root.label, root.depth)
   return [...found.values()].sort((a, b) => b.modifiedMs - a.modifiedMs).slice(0, limit)
 }
 
@@ -99,7 +169,7 @@ export async function listRecentMedia(kind: RecentMediaKind, refresh = false): P
   const directory = loadSettings().outputDirectory
   const cached = scanCache.get(kind)
   if (!refresh && cached && cached.directory === directory && Date.now() - cached.at < CACHE_MS) return cached.items
-  const items = scanRecentMedia(kind, recentMediaRoots(kind, homedir(), directory)).then((found) => {
+  const items = scanRecentMedia(kind, recentMediaRoots(kind, homedir(), directory, folderAccessAsked())).then((found) => {
     const usable: RecentMediaItem[] = []
     for (const item of found) {
       try {
@@ -252,4 +322,13 @@ export function registerRecentMediaIpc(getMainWindow: () => BrowserWindow | null
   })
   handle('media:preview', (_event, path: unknown) => recentMediaPreview(path))
   handle('media:openPhoto', (_event, path: unknown) => openRecentPhoto(path))
+  handle('media:folderAccess', () => folderAccessStatus())
+  handle('media:requestFolderAccess', () => requestFolderAccess())
+  handle('media:openPrivacySettings', () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders').then(() => true, () => false))
+  notifyChanged = () => {
+    const win = getMainWindow()
+    if (win && !win.isDestroyed()) win.webContents.send('media:changed')
+  }
+  // Coming back from System Settings: pick up a folder that was just allowed.
+  app.on('browser-window-focus', () => { void recheckFolderAccess() })
 }
