@@ -958,8 +958,10 @@ export function PhotoEditorPage(): React.JSX.Element {
             icon={<ChevronLeft className="h-3.5 w-3.5" />}
             onClick={() => setBrowsing(true)}
             tooltip="Back to all photos"
+            aria-label="All photos"
           >
-            <span className="photo-tb-label">All photos</span>
+            {/* Always labelled, even when the toolbar drops its other labels: it is the way back. */}
+            All photos
           </Button>
           <Button
             aria-label="Open Photo"
