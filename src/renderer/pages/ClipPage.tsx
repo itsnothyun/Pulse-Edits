@@ -11,6 +11,7 @@ import { PageHeader } from '../components/ui/PageHeader'
 import { Page } from '../components/ui/Page'
 import { Callout } from '../components/ui/Callout'
 import type { Page as PageId } from '../components/Sidebar'
+import { RecentMediaBrowser } from '../components/media/RecentMediaBrowser'
 
 /**
  * Create: the setup card (until the OpenRouter key exists) and the clipping wizard. Runs go
@@ -22,6 +23,7 @@ export function ClipPage({ onNavigate }: { onNavigate: (page: PageId) => void })
   const startingRef = useRef(false)
   const [starting, setStarting] = useState(false)
   const [startError, setStartError] = useState<string | null>(null)
+  const pickingSource = useDraftStore((s) => s.step === 'video' && !s.source && !s.started)
 
   const handleSubmit = useCallback(async (config: ClipJobRequest) => {
     if (startingRef.current) return
@@ -75,6 +77,21 @@ export function ClipPage({ onNavigate }: { onNavigate: (page: PageId) => void })
       )}
 
       <JobForm className="mt-4" onSubmit={handleSubmit} onViewJob={viewJob} blockedReason={blockedReason} submitting={starting} />
+
+      {pickingSource && (
+        <RecentMediaBrowser
+          className="mt-8"
+          kind="video"
+          title="Recent videos"
+          description="Pick one to use as the source."
+          storageKey="create"
+          pageSize={12}
+          onPick={(item) => {
+            useDraftStore.getState().update({ source: item.path })
+            document.getElementById('page-scroll')?.scrollTo({ top: 0, behavior: 'smooth' })
+          }}
+        />
+      )}
     </Page>
   )
 }

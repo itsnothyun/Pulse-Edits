@@ -20,6 +20,8 @@ import { Skeleton } from '../components/ui/Skeleton'
 import { ConfirmDialog, type ConfirmRequest } from '../components/ui/ConfirmDialog'
 import { HoverCard } from '../components/ui/HoverCard'
 import { useLibraryMotion } from '../hooks/use-library-motion'
+import { RecentMediaBrowser } from '../components/media/RecentMediaBrowser'
+import { useDraftStore } from '../store/use-draft-store'
 import './library.css'
 import type { Page as AppPage } from '../components/Sidebar'
 
@@ -345,6 +347,21 @@ export function LibraryPage({ onNavigate, initialRun, initialClipIndex }: { onNa
           </div>
         )}
       </div>
+      <RecentMediaBrowser
+        className="mt-10 border-t border-white/[0.08] pt-6"
+        kind="video"
+        title="Videos"
+        description="Recent video files from this Library, Movies, Pictures, Desktop and Downloads. Open one to make clips from it."
+        storageKey="library"
+        pageSize={18}
+        onPick={(item) => {
+          const draft = useDraftStore.getState()
+          if (draft.started) draft.startAnother()
+          useDraftStore.getState().update({ source: item.path })
+          useDraftStore.getState().setStep('video')
+          onNavigate('clip')
+        }}
+      />
       {confirm && <ConfirmDialog request={confirm} onClose={closeConfirm} />}
     </Page>
   )

@@ -20,6 +20,7 @@ import { initNotifications } from './notifications'
 import { registerAssistant, type AssistantRuntime } from './assistant/ipc'
 import { registerPhotoAnalysisIpc, stopPhotoAnalysis } from './photo-analysis'
 import { registerPhotoEditorIpc } from './photo-editor'
+import { registerRecentMediaIpc } from './recent-media'
 import { registerAiRelightIpc } from './photo-ai-relight'
 import { registerLocalRelightIpc, stopLocalRelightForQuit } from './photo-local-relight'
 
@@ -311,6 +312,7 @@ app.whenReady().then(() => {
 
   registerIpcHandlers(() => mainWindow)
   registerPhotoEditorIpc(() => mainWindow)
+  registerRecentMediaIpc(() => mainWindow)
   assistant = registerAssistant(() => mainWindow)
   registerPhotoAnalysisIpc(() => mainWindow)
   registerAiRelightIpc(() => mainWindow)

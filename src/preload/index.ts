@@ -1,3 +1,4 @@
+import type { RecentMediaItem, RecentMediaKind, RecentMediaPreview } from '../shared/recent-media'
 import type { JevThresholdSettings } from '../shared/jev-settings'
 import type { LibraryClipTarget } from '../shared/library-posting'
 import type { AutomationReviewResult } from '../shared/automations'
@@ -288,6 +289,13 @@ export interface BridgeClipAPI {
   dialog: {
     selectVideo: () => Promise<string | null>
   }
+  /** Recent videos and photos on this Mac, newest first, with cached previews. */
+  media: {
+    recent: (kind: RecentMediaKind, refresh?: boolean) => Promise<RecentMediaItem[]>
+    preview: (path: string) => Promise<RecentMediaPreview>
+    /** A listed photo ready for Stills (HEIC/TIFF converted to JPEG). */
+    openPhoto: (path: string) => Promise<string>
+  }
   clips: {
     bulkExport: (clips: { path: string; name: string }[]) => Promise<{ success: boolean; count: number; failedCount: number; destDir?: string }>
   }
@@ -484,6 +492,11 @@ const api: BridgeClipAPI = {
   },
   dialog: {
     selectVideo: () => ipcRenderer.invoke('dialog:selectVideo')
+  },
+  media: {
+    recent: (kind, refresh) => ipcRenderer.invoke('media:recent', kind, refresh === true),
+    preview: (path) => ipcRenderer.invoke('media:preview', path),
+    openPhoto: (path) => ipcRenderer.invoke('media:openPhoto', path)
   },
   clips: {
     bulkExport: (clips) => ipcRenderer.invoke('clips:bulkExport', clips)
