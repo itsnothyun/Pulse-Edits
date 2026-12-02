@@ -53,7 +53,7 @@ test('Open Photo renders a real file from disk and runs local face analysis', { 
 
   await page.getByRole('button', { name: 'Stills', exact: true }).click()
   await app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }) }, photo)
-  await page.getByRole('button', { name: 'Open Photo' }).first().click()
+  await page.getByRole('button', { name: 'Open Photo', exact: true }).first().click()
   await page.getByText('640×400').waitFor()
   const status = page.getByTestId('photo-face-status')
   await page.waitForFunction(() => {
@@ -126,7 +126,7 @@ test('a 48 MP photo exports at its native size (past the WebGL canvas cap)', { t
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [open] })
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: save })
   }, [photo, exported])
-  await page.getByRole('button', { name: 'Open Photo' }).first().click()
+  await page.getByRole('button', { name: 'Open Photo', exact: true }).first().click()
   await page.getByText('6000×8000').waitFor({ timeout: 60000 })
   await page.getByRole('button', { name: 'Export', exact: true }).click()
   const dialog = page.getByRole('dialog')
@@ -155,7 +155,7 @@ test('Auto corrects a dark, warm photo and a 9:16 export has the story shape', {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [open] })
     dialog.showSaveDialog = async (_w, options) => ({ canceled: false, filePath: save, requested: options.defaultPath })
   }, [photo, exported])
-  await page.getByRole('button', { name: 'Open Photo' }).first().click()
+  await page.getByRole('button', { name: 'Open Photo', exact: true }).first().click()
   await page.waitForFunction(() => { const s = document.querySelector('[data-testid="photo-face-status"]')?.dataset.state; return s && s !== 'running' })
 
   await page.getByRole('tab', { name: 'Adjust', exact: true }).click()

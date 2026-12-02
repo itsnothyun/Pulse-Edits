@@ -46,7 +46,7 @@ test('Stills → Export → Post to Instagram posts the edited 4:5 frame as a ph
 
   await page.getByRole('button', { name: 'Stills', exact: true }).click()
   await app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }) }, photo)
-  await page.getByRole('button', { name: 'Open Photo' }).first().click()
+  await page.getByRole('button', { name: 'Open Photo', exact: true }).first().click()
   await page.getByText('1600×1200').waitFor()
   await page.getByRole('button', { name: 'Export', exact: true }).click()
   const exportDialog = page.getByRole('dialog')

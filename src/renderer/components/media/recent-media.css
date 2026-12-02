@@ -32,3 +32,9 @@ div.recent-media-list .recent-media-row { padding:8px; }
   .recent-media-tile:hover:not(:disabled) { transform:none; }
   .recent-media-tile:hover .recent-media-img.is-loaded { transform:none; }
 }
+
+/* One-time macOS folder access step, inside the browser above the grid. */
+.recent-media-access { display:flex; align-items:center; gap:10px; margin-top:12px; padding:8px 8px 8px 12px; border-radius:14px; }
+
+/* Wide library grid (Stills with no photo open): bigger tiles, Lightroom-like. */
+.recent-media--library .recent-media-grid { grid-template-columns:repeat(auto-fill, minmax(168px, 1fr)); gap:12px 10px; }

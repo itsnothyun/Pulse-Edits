@@ -1,4 +1,4 @@
-import type { RecentMediaItem, RecentMediaKind, RecentMediaPreview } from '../shared/recent-media'
+import type { FolderAccessStatus, RecentMediaItem, RecentMediaKind, RecentMediaPreview } from '../shared/recent-media'
 import type { JevThresholdSettings } from '../shared/jev-settings'
 import type { LibraryClipTarget } from '../shared/library-posting'
 import type { AutomationReviewResult } from '../shared/automations'
@@ -295,6 +295,13 @@ export interface BridgeClipAPI {
     preview: (path: string) => Promise<RecentMediaPreview>
     /** A listed photo ready for Stills (HEIC/TIFF converted to JPEG). */
     openPhoto: (path: string) => Promise<string>
+    /** Desktop/Downloads access on macOS; never shows a prompt by itself. */
+    folderAccess: () => Promise<FolderAccessStatus>
+    /** The one-time step: macOS asks for each folder back to back, then the lists rescan. */
+    requestFolderAccess: () => Promise<FolderAccessStatus>
+    openPrivacySettings: () => Promise<boolean>
+    /** Fires when folder access changed and the lists should rescan. */
+    onChanged: (callback: () => void) => () => void
   }
   clips: {
     bulkExport: (clips: { path: string; name: string }[]) => Promise<{ success: boolean; count: number; failedCount: number; destDir?: string }>
@@ -496,7 +503,11 @@ const api: BridgeClipAPI = {
   media: {
     recent: (kind, refresh) => ipcRenderer.invoke('media:recent', kind, refresh === true),
     preview: (path) => ipcRenderer.invoke('media:preview', path),
-    openPhoto: (path) => ipcRenderer.invoke('media:openPhoto', path)
+    openPhoto: (path) => ipcRenderer.invoke('media:openPhoto', path),
+    folderAccess: () => ipcRenderer.invoke('media:folderAccess'),
+    requestFolderAccess: () => ipcRenderer.invoke('media:requestFolderAccess'),
+    openPrivacySettings: () => ipcRenderer.invoke('media:openPrivacySettings'),
+    onChanged: (callback) => subscribe<void>('media:changed', () => callback())
   },
   clips: {
     bulkExport: (clips) => ipcRenderer.invoke('clips:bulkExport', clips)

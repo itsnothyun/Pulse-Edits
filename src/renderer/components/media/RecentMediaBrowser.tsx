@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Film, Image as ImageIcon, LayoutGrid, List, RefreshCw } from 'lucide-react'
+import { Film, FolderLock, Image as ImageIcon, LayoutGrid, List, RefreshCw } from 'lucide-react'
 import { getApi } from '../../lib/ipc'
 import { cn, errorMessage, localFileUrl } from '../../lib/utils'
 import { formatBytes, formatClock, loadRecentPreview } from '../../lib/recent-media'
-import type { RecentMediaItem, RecentMediaKind, RecentMediaPreview } from '../../../shared/recent-media'
+import type { FolderAccessStatus, RecentMediaItem, RecentMediaKind, RecentMediaPreview } from '../../../shared/recent-media'
 import { Button } from '../ui/Button'
 import { Segmented } from '../ui/Segmented'
 import { Skeleton } from '../ui/Skeleton'
@@ -26,6 +26,10 @@ interface RecentMediaBrowserProps {
   /** The item being opened, shown as busy. */
   busyPath?: string | null
   className?: string
+  /** Extra header buttons, after Gallery/List and Refresh. */
+  actions?: React.ReactNode
+  /** Loads the next page by itself when the end of the grid scrolls into view. */
+  autoLoadMore?: boolean
 }
 
 function readView(key: string, fallback: RecentMediaView): RecentMediaView {
@@ -55,7 +59,7 @@ function shortDate(ms: number): string {
  * List. Previews are requested only once a tile scrolls into view.
  */
 export function RecentMediaBrowser({
-  kind, title, description, onPick, pageSize = 24, storageKey, defaultView = 'gallery', dense, busyPath, className
+  kind, title, description, onPick, pageSize = 24, storageKey, defaultView = 'gallery', dense, busyPath, className, actions, autoLoadMore
 }: RecentMediaBrowserProps): React.JSX.Element {
   const [items, setItems] = useState<RecentMediaItem[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -85,6 +89,40 @@ export function RecentMediaBrowser({
     void load(false)
     return () => { request.current++ }
   }, [load])
+
+  // macOS folder access: a one-time step, and a rescan whenever it changes
+  // (a prompt answered, or a folder switched on in System Settings).
+  const [access, setAccess] = useState<FolderAccessStatus | null>(null)
+  const [asking, setAsking] = useState(false)
+  useEffect(() => {
+    const media = getApi().media
+    if (!media.folderAccess) return
+    let active = true
+    const check = (): void => { void media.folderAccess().then((status) => { if (active) setAccess(status) }, () => {}) }
+    check()
+    const off = media.onChanged(() => {
+      check()
+      void load(true)
+    })
+    return () => { active = false; off() }
+  }, [load])
+  const allowAccess = async (): Promise<void> => {
+    setAsking(true)
+    try { setAccess(await getApi().media.requestFolderAccess()) } catch { /* The banner stays. */ } finally { setAsking(false) }
+  }
+  const denied = access?.folders.filter((folder) => folder.state === 'denied').map((folder) => folder.name) ?? []
+
+  const sentinel = useRef<HTMLDivElement | null>(null)
+  const more = items !== null && items.length > shown
+  useEffect(() => {
+    const node = sentinel.current
+    if (!autoLoadMore || !more || !node) return
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setShown((n) => n + pageSize)
+    }, { rootMargin: '600px' })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [autoLoadMore, more, pageSize, shown])
 
   const changeView = (value: RecentMediaView): void => {
     setView(value)
@@ -124,7 +162,22 @@ export function RecentMediaBrowser({
           onClick={() => void load(true)}
           icon={<RefreshCw className={cn('h-3.5 w-3.5', refreshing && 'animate-spin')} />}
         />
+        {actions}
       </div>
+
+      {access && access.platform === 'darwin' && (!access.asked || denied.length > 0) && (
+        <div className="recent-media-access glass-tile" role="note">
+          <FolderLock className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden />
+          <p className="min-w-0 flex-1 text-xs text-ink-muted">
+            {!access.asked
+              ? <>Show {noun}s from <span className="text-ink">Desktop and Downloads</span> too. macOS asks once for each folder.</>
+              : <><span className="text-ink">{denied.join(' and ')}</span> {denied.length > 1 ? 'are' : 'is'} off for Pulse Edit. Switch {denied.length > 1 ? 'them' : 'it'} on in System Settings; this list updates when you come back.</>}
+          </p>
+          {!access.asked
+            ? <Button size="sm" variant="primary" disabled={asking} onClick={() => void allowAccess()}>{asking ? 'Waiting for macOS…' : 'Allow access'}</Button>
+            : <Button size="sm" onClick={() => void getApi().media.openPrivacySettings()}>Open Settings</Button>}
+        </div>
+      )}
 
       {error && <p role="alert" className="mt-3 text-xs text-danger">{error}</p>}
 
@@ -160,7 +213,8 @@ export function RecentMediaBrowser({
             ))}
           </ul>
         )}
-        {items && items.length > shown && (
+        {more && autoLoadMore && <div ref={sentinel} aria-hidden className="h-px" />}
+        {more && (
           <div className="mt-3 flex justify-center">
             <Button variant="ghost" size="sm" onClick={() => setShown((n) => n + pageSize)}>
               Show more {noun}s
