@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Film, FolderLock, Image as ImageIcon, LayoutGrid, List, RefreshCw } from 'lucide-react'
+import { Check, Film, FolderLock, Image as ImageIcon, LayoutGrid, List, RefreshCw, X } from 'lucide-react'
 import { getApi } from '../../lib/ipc'
 import { cn, errorMessage, localFileUrl } from '../../lib/utils'
 import { formatBytes, formatClock, loadRecentPreview } from '../../lib/recent-media'
@@ -30,7 +30,16 @@ interface RecentMediaBrowserProps {
   actions?: React.ReactNode
   /** Loads the next page by itself when the end of the grid scrolls into view. */
   autoLoadMore?: boolean
+  /**
+   * Several items can be picked: ⌘/Ctrl-click toggles one, Shift-click adds a
+   * range, and "Select" turns plain clicks into picks. The bar that appears
+   * shows `selectionActions` for the picked items, in the order they were picked.
+   */
+  selectable?: boolean
+  selectionActions?: (selected: RecentMediaItem[], clear: () => void) => React.ReactNode
 }
+
+type PickEvent = Pick<React.MouseEvent, 'metaKey' | 'ctrlKey' | 'shiftKey'>
 
 function readView(key: string, fallback: RecentMediaView): RecentMediaView {
   try {
@@ -59,7 +68,8 @@ function shortDate(ms: number): string {
  * List. Previews are requested only once a tile scrolls into view.
  */
 export function RecentMediaBrowser({
-  kind, title, description, onPick, pageSize = 24, storageKey, defaultView = 'gallery', dense, busyPath, className, actions, autoLoadMore
+  kind, title, description, onPick, pageSize = 24, storageKey, defaultView = 'gallery', dense, busyPath, className, actions, autoLoadMore,
+  selectable, selectionActions
 }: RecentMediaBrowserProps): React.JSX.Element {
   const [items, setItems] = useState<RecentMediaItem[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -132,6 +142,37 @@ export function RecentMediaBrowser({
   const visible = items?.slice(0, shown) ?? []
   const noun = kind === 'video' ? 'video' : 'photo'
 
+  // Multi-select, in pick order (a collage fills its frames in this order).
+  const [selected, setSelected] = useState<string[]>([])
+  const [selectMode, setSelectMode] = useState(false)
+  const anchor = useRef<number | null>(null)
+  const clearSelection = useCallback(() => { setSelected([]); anchor.current = null }, [])
+  const activate = (item: RecentMediaItem, event: PickEvent): void => {
+    const index = visible.findIndex((v) => v.path === item.path)
+    if (selectable && event.shiftKey && anchor.current !== null && index >= 0) {
+      const [a, b] = anchor.current <= index ? [anchor.current, index] : [index, anchor.current]
+      const range = visible.slice(a, b + 1).map((v) => v.path)
+      // Keep the anchor's order direction: picking upwards adds them upwards.
+      const ordered = anchor.current <= index ? range : range.reverse()
+      setSelected((cur) => [...cur, ...ordered.filter((p) => !cur.includes(p))])
+      return
+    }
+    if (selectable && (event.metaKey || event.ctrlKey || event.shiftKey || selectMode)) {
+      anchor.current = index
+      setSelected((cur) => (cur.includes(item.path) ? cur.filter((p) => p !== item.path) : [...cur, item.path]))
+      return
+    }
+    onPick(item)
+  }
+  useEffect(() => {
+    if (selected.length === 0 && !selectMode) return
+    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') { clearSelection(); setSelectMode(false) } }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selected.length, selectMode, clearSelection])
+  const selectedItems = selected.map((p) => items?.find((i) => i.path === p)).filter((i): i is RecentMediaItem => Boolean(i))
+  const picking = selectMode || selected.length > 0
+
   return (
     <section className={cn('recent-media', dense && 'recent-media--dense', className)} aria-label={title}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -162,6 +203,13 @@ export function RecentMediaBrowser({
           onClick={() => void load(true)}
           icon={<RefreshCw className={cn('h-3.5 w-3.5', refreshing && 'animate-spin')} />}
         />
+        {selectable && (
+          <Button size="sm" variant={selectMode ? 'primary' : 'ghost'} aria-pressed={selectMode}
+            tooltip={selectMode ? 'Stop selecting' : `Pick several ${noun}s (or ⌘-click, Shift-click)`}
+            onClick={() => { if (selectMode) { setSelectMode(false); clearSelection() } else setSelectMode(true) }}>
+            {selectMode ? 'Done' : 'Select'}
+          </Button>
+        )}
         {actions}
       </div>
 
@@ -200,7 +248,7 @@ export function RecentMediaBrowser({
           <ul className="recent-media-grid">
             {visible.map((item) => (
               <li key={item.path}>
-                <MediaTile item={item} onPick={onPick} busy={busyPath === item.path} />
+                <MediaTile item={item} onActivate={activate} busy={busyPath === item.path} picking={picking} order={selected.indexOf(item.path)} />
               </li>
             ))}
           </ul>
@@ -208,7 +256,7 @@ export function RecentMediaBrowser({
           <ul className="recent-media-list glass">
             {visible.map((item) => (
               <li key={item.path}>
-                <MediaRow item={item} onPick={onPick} busy={busyPath === item.path} />
+                <MediaRow item={item} onActivate={activate} busy={busyPath === item.path} picking={picking} order={selected.indexOf(item.path)} />
               </li>
             ))}
           </ul>
@@ -222,7 +270,28 @@ export function RecentMediaBrowser({
           </div>
         )}
       </div>
+
+      {selectable && picking && (
+        <div className="recent-media-selection glass-thick" role="toolbar" aria-label="Selected photos">
+          <span className="text-xs tabular-nums text-ink">
+            {selected.length === 0 ? `Click ${noun}s to pick them` : `${selected.length} selected`}
+          </span>
+          <div className="flex-1" />
+          {selected.length > 0 && selectionActions?.(selectedItems, clearSelection)}
+          <Button size="sm" variant="ghost" iconOnly aria-label="Clear selection" tooltip="Clear (Esc)" icon={<X className="h-3.5 w-3.5" />}
+            onClick={() => { clearSelection(); setSelectMode(false) }} />
+        </div>
+      )}
     </section>
+  )
+}
+
+/** Pick order badge on a selected tile. */
+function PickMark({ order }: { order: number }): React.JSX.Element {
+  return (
+    <span className={cn('recent-media-pick', order >= 0 && 'is-picked')} aria-hidden>
+      {order >= 0 ? order + 1 : <Check className="h-3 w-3" />}
+    </span>
   )
 }
 
@@ -296,20 +365,32 @@ function Thumb({ item, preview, settled, className }: { item: RecentMediaItem; p
   )
 }
 
-function MediaTile({ item, onPick, busy }: { item: RecentMediaItem; onPick: (item: RecentMediaItem) => void; busy: boolean }): React.JSX.Element {
+interface ItemProps {
+  item: RecentMediaItem
+  onActivate: (item: RecentMediaItem, event: PickEvent) => void
+  busy: boolean
+  /** Selecting: clicks pick instead of open. */
+  picking?: boolean
+  /** Position in the selection, -1 when not picked. */
+  order?: number
+}
+
+function MediaTile({ item, onActivate, busy, picking = false, order = -1 }: ItemProps): React.JSX.Element {
   const { ref, preview, settled } = usePreview(item.path)
   return (
     <button
       ref={ref}
       type="button"
-      className="recent-media-tile group"
-      onClick={() => onPick(item)}
+      className={cn('recent-media-tile group', order >= 0 && 'is-selected')}
+      onClick={(e) => onActivate(item, e)}
       disabled={busy}
       aria-busy={busy || undefined}
+      aria-pressed={picking ? order >= 0 : undefined}
       title={item.path}
-      aria-label={`Open ${item.name}`}
+      aria-label={picking ? `Select ${item.name}` : `Open ${item.name}`}
     >
       <span className={cn('recent-media-frame', item.kind === 'photo' && 'recent-media-frame--square')}>
+        {(picking || order >= 0) && <PickMark order={order} />}
         <Thumb item={item} preview={preview} settled={settled} />
         {item.kind === 'video' && preview?.durationSeconds != null && (
           <span className="glass-chip recent-media-duration">{formatClock(preview.durationSeconds)}</span>
@@ -322,19 +403,21 @@ function MediaTile({ item, onPick, busy }: { item: RecentMediaItem; onPick: (ite
   )
 }
 
-function MediaRow({ item, onPick, busy }: { item: RecentMediaItem; onPick: (item: RecentMediaItem) => void; busy: boolean }): React.JSX.Element {
+function MediaRow({ item, onActivate, busy, picking = false, order = -1 }: ItemProps): React.JSX.Element {
   const { ref, preview, settled } = usePreview(item.path)
   return (
     <button
       ref={ref}
       type="button"
-      className="recent-media-row group"
-      onClick={() => onPick(item)}
+      className={cn('recent-media-row group', order >= 0 && 'is-selected')}
+      onClick={(e) => onActivate(item, e)}
       disabled={busy}
       aria-busy={busy || undefined}
+      aria-pressed={picking ? order >= 0 : undefined}
       title={item.path}
-      aria-label={`Open ${item.name}`}
+      aria-label={picking ? `Select ${item.name}` : `Open ${item.name}`}
     >
+      {(picking || order >= 0) && <PickMark order={order} />}
       <Thumb item={item} preview={preview} settled={settled} className={cn('recent-media-row-thumb', item.kind === 'photo' && 'recent-media-row-thumb--square')} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm text-ink">{item.name}</span>

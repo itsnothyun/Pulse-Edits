@@ -20,15 +20,21 @@ export function coverCrop(imgW: number, imgH: number, cellW: number, cellH: numb
 
 /** Canvas size in pixels for a template (all slides side by side). */
 export function canvasSize(template: CollageTemplate, scale = 1): { width: number; height: number; slideWidth: number } {
-  const slide = SLIDE_SIZE[template.format]
+  const slide = template.size ?? SLIDE_SIZE[template.format]
   const slideWidth = Math.round(slide.width * scale)
   return { width: slideWidth * template.slides, height: Math.round(slide.height * scale), slideWidth }
 }
 
-/** A template rectangle (slide units) in canvas pixels. */
+/**
+ * A template rectangle (slide units) in canvas pixels. Edges land on whole
+ * pixels, so frames authored in pixels stay crisp and touching frames share
+ * an edge exactly, at any export scale.
+ */
 export function toPixels(r: Rect, template: CollageTemplate, scale = 1): Rect {
   const { height, slideWidth } = canvasSize(template, scale)
-  return { x: r.x * slideWidth, y: r.y * height, w: r.w * slideWidth, h: r.h * height }
+  const x0 = Math.round(r.x * slideWidth), y0 = Math.round(r.y * height)
+  const x1 = Math.round((r.x + r.w) * slideWidth), y1 = Math.round((r.y + r.h) * height)
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
 }
 
 /** Plausible film timecode for the n-th panel of a storyboard. */

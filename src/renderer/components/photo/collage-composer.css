@@ -161,6 +161,33 @@
 
 .collage-template.wide { grid-column: span 2; }
 
+.collage-template-thumb { position: relative; display: block; }
+
+/* Slot count, top right of each template; filled when it fits the photos picked together. */
+.collage-template-badge {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: rgb(255 255 255 / 0.92);
+  background: rgb(0 0 0 / 0.55);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14);
+}
+
+.collage-template-badge.fits {
+  color: rgb(var(--accent-ink, 255 255 255));
+  background: rgb(var(--accent));
+  box-shadow: none;
+}
+
 .collage-template img,
 .collage-template-blank {
   width: 100%;
@@ -206,3 +233,59 @@
 
 .collage-cell-handle.selected,
 .collage-cell-handle:focus-visible { box-shadow: inset 0 0 0 2px rgb(var(--accent) / 0.9); }
+
+/* What slot 1 is in this layout (Background / Hero). */
+.collage-slot-role {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  z-index: 1;
+  padding: 0 5px;
+  border-radius: 6px;
+  font-size: 9px;
+  line-height: 15px;
+  color: #fff;
+  background: rgb(0 0 0 / 0.6);
+  pointer-events: none;
+}
+
+.collage-slot.filled { cursor: grab; }
+.collage-slot.swap-target { box-shadow: 0 0 0 2px rgb(var(--accent) / 0.9); }
+.collage-slot-unused { flex-shrink: 0; }
+
+.collage-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22), 0 0 0 1px rgb(0 0 0 / 0.25);
+  transition: transform 120ms ease;
+}
+.collage-swatch--sm { width: 16px; height: 16px; }
+.collage-swatch:hover { transform: scale(1.08); }
+.collage-swatch.selected { box-shadow: 0 0 0 2px rgb(var(--accent)), inset 0 0 0 1px rgb(0 0 0 / 0.2); }
+
+.collage-color-input {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+.collage-color-input::-webkit-color-swatch-wrapper { padding: 2px; }
+.collage-color-input::-webkit-color-swatch { border: 0; border-radius: 6px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.2); }
+
+.collage-size-input {
+  width: 56px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: rgb(var(--ink));
+  background: rgb(0 0 0 / 0.25);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+}
+
+.collage-text-row + .collage-text-row { padding-top: 10px; border-top: 1px solid rgb(255 255 255 / 0.06); }

@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, FlipHorizontal2, FolderOpen, ImagePlus, Loader2, Maximize, Minimize, RotateCcw, RotateCw, Save, Send, Undo2, Wand2, X } from 'lucide-react'
+import { AlignCenter, AlignLeft, AlignRight, Check, FlipHorizontal2, FolderOpen, ImagePlus, Loader2, Maximize, Minimize, RotateCcw, RotateCw, Save, Send, Undo2, Wand2, X } from 'lucide-react'
 import { getApi } from '../../lib/ipc'
 import { cn, errorMessage, localFileUrl } from '../../lib/utils'
 import { photoAnalysisSize } from '../../../shared/photo-analysis'
-import { COLLAGE_TEMPLATES, getCollageTemplate, type CollageTemplate, type CollageText } from '../../lib/photo/collage/templates'
+import { COLLAGE_CATEGORIES, COLLAGE_TEMPLATES, getCollageTemplate, templatesForCount, type CollageFont, type CollageTemplate, type CollageText, type CollageTextStyle } from '../../lib/photo/collage/templates'
 import { canvasSize, clampCellAdjust, fitZoom, MAX_CELL_ZOOM, MIN_CELL_ZOOM, panCellAdjust, toPixels, type CellAdjust } from '../../lib/photo/collage/layout'
-import { cellAdjust, ensureCollageFonts, renderCollage, renderCollageSlides, type CollagePhoto } from '../../lib/photo/collage/render'
+import { cellAdjust, COLLAGE_FONT_CHOICES, ensureCollageFonts, renderCollage, renderCollageSlides, resolveText, type CollagePhoto } from '../../lib/photo/collage/render'
 import { Button } from '../ui/Button'
 import { Callout } from '../ui/Callout'
-import { Field, TextInput } from '../ui/Field'
+import { Field, TextArea, TextInput } from '../ui/Field'
+import { Segmented } from '../ui/Segmented'
+import { Select } from '../ui/Select'
 import { PhotoPostDialog } from './PhotoPostDialog'
 import { PhotoSlider } from './PhotoSlider'
 import './collage-composer.css'
@@ -26,18 +28,53 @@ export interface CollageComposerProps {
   editPhoto?: { key: object; version: number } | null
   /** False while Edit is showing; the composer stays mounted so the collage survives. */
   active?: boolean
+  /**
+   * Photos picked together in the library ("Make collage"), in selection order.
+   * A new `id` replaces the collage's photos and picks a template for that many.
+   */
+  incoming?: { id: number; paths: { path: string; name: string }[] } | null
 }
 
-const MAX_PHOTOS = 12
-const GROUPS: { label: string; match: (t: CollageTemplate) => boolean }[] = [
-  { label: 'Simple', match: (t) => Boolean(t.simple) },
-  { label: 'Single post', match: (t) => !t.simple && t.slides === 1 && t.format !== 'story' },
-  { label: 'Carousel', match: (t) => t.slides > 1 },
-  { label: 'Story', match: (t) => !t.simple && t.format === 'story' }
-]
-const TEXT_LABELS: Record<CollageText['key'], string> = {
+export const MAX_COLLAGE_PHOTOS = 12
+const MAX_PHOTOS = MAX_COLLAGE_PHOTOS
+const TEXT_LABELS: Record<string, string> = {
   title: 'Title', credit: 'Credit line', scene: 'Scene heading', caption: 'Caption',
   subtitle1: 'Line 1', subtitle2: 'Line 2', subtitle3: 'Line 3'
+}
+function textLabel(t: CollageText, index: number): string {
+  return t.label ?? TEXT_LABELS[t.key] ?? `Label ${index + 1}`
+}
+/** Paper colours offered for templates on plain paper. */
+const PAPERS: { color: string; name: string }[] = [
+  { color: '#ffffff', name: 'White' }, { color: '#f4f2ee', name: 'Warm white' }, { color: '#efebe4', name: 'Oat' },
+  { color: '#d8d0c2', name: 'Sand' }, { color: '#a8322d', name: 'Red' }, { color: '#1b1b1d', name: 'Ink' }
+]
+const INK_COLORS = ['#1c1c1c', '#ffffff', '#6b6b6b', '#a8322d', '#e39a3b']
+
+/** What photo 0 is in a template: the background, the hero, or just the first frame. */
+function firstSlotRole(t: CollageTemplate): 'Background' | 'Hero' | null {
+  const cells = t.cells.filter((c) => c.photo === 0)
+  if (cells.some((c) => c.layer === 'background')) return 'Background'
+  if (t.category === 'hero') return 'Hero'
+  const area = (p: number): number => t.cells.filter((c) => c.photo === p).reduce((s, c) => s + c.w * c.h, 0)
+  const others = Array.from({ length: t.photos - 1 }, (_, i) => area(i + 1))
+  return t.photos > 2 && others.every((a) => area(0) >= a * 1.8) ? 'Hero' : null
+}
+
+/** Load a photo file into a slot. */
+async function slotFromPath(path: string, name: string): Promise<Slot> {
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight
+      c.getContext('2d')?.drawImage(img, 0, 0)
+      c.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not read that photo.'))), 'image/png')
+    }
+    img.onerror = () => reject(new Error('Could not read that photo.'))
+    img.src = localFileUrl(path)
+  })
+  return slotFromBlob(blob, name)
 }
 
 /** Decode image bytes into something the compositor can draw, plus a slot thumbnail. */
@@ -73,11 +110,19 @@ async function faceFocus(slot: Slot): Promise<{ x: number; y: number } | undefin
  * Cinematic collages: pick a template, fill its photo slots, edit its text,
  * then save the slides to the Stills folder or post them to Instagram.
  */
-export function CollageComposer({ getCurrentStill, editPhoto = null, active = true }: CollageComposerProps): React.JSX.Element {
+export function CollageComposer({ getCurrentStill, editPhoto = null, active = true, incoming = null }: CollageComposerProps): React.JSX.Element {
   const [templateId, setTemplateId] = useState(COLLAGE_TEMPLATES[0].id)
   const template = getCollageTemplate(templateId) ?? COLLAGE_TEMPLATES[0]
   const [photos, setPhotos] = useState<(Slot | null)[]>([])
-  const [texts, setTexts] = useState<Partial<Record<CollageText['key'], string>>>({})
+  const [texts, setTexts] = useState<Partial<Record<string, string>>>({})
+  const [textStyles, setTextStyles] = useState<Record<string, CollageTextStyle>>({})
+  // Paper colour per template, for templates on plain paper.
+  const [papers, setPapers] = useState<Record<string, string>>({})
+  const [exportScale, setExportScale] = useState<'1' | '2'>('1')
+  // How many photos came in together from the library: those templates are listed first.
+  const [pickedCount, setPickedCount] = useState<number | null>(null)
+  const [swapOver, setSwapOver] = useState<number | null>(null)
+  const [paneTab, setPaneTab] = useState<'layouts' | 'style'>('layouts')
   const [busy, setBusy] = useState<null | 'adding' | 'saving' | 'posting'>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -132,6 +177,7 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
   }, [framing, adjustKey])
   useEffect(() => { setSelectedCell(null) }, [templateId])
 
+  const paper = template.paper ? papers[template.id] : undefined
   // Live preview, fitted to the stage, drawn at device resolution.
   const size = canvasSize(template)
   const fit = stage ? Math.min((stage.w - 32) / size.width, (stage.h - 32) / size.height) : 0
@@ -139,10 +185,10 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
     const canvas = previewRef.current
     if (!canvas || fit <= 0) return
     const raf = requestAnimationFrame(() => {
-      renderCollage({ template, photos: drawPhotos, texts, adjust: cellAdjusts, scale: fit * (window.devicePixelRatio || 1) }, canvas)
+      renderCollage({ template, photos: drawPhotos, texts, textStyles, background: paper, adjust: cellAdjusts, scale: fit * (window.devicePixelRatio || 1) }, canvas)
     })
     return () => cancelAnimationFrame(raf)
-  }, [template, drawPhotos, texts, cellAdjusts, fit, fontsReady])
+  }, [template, drawPhotos, texts, textStyles, paper, cellAdjusts, fit, fontsReady])
 
   // Gallery thumbnails with the user's own photos (placeholders until there are some).
   useEffect(() => {
@@ -150,12 +196,12 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
       const next: Record<string, string> = {}
       for (const t of COLLAGE_TEMPLATES) {
         const ph = Array.from({ length: t.photos }, (_, i) => photos[i] ?? null)
-        next[t.id] = renderCollage({ template: t, photos: ph, texts, scale: 220 / canvasSize(t).width }).toDataURL('image/jpeg', 0.8)
+        next[t.id] = renderCollage({ template: t, photos: ph, texts, textStyles, background: t.paper ? papers[t.id] : undefined, scale: 220 / canvasSize(t).width }).toDataURL('image/jpeg', 0.8)
       }
       setThumbs(next)
     }, 120)
     return () => clearTimeout(timer)
-  }, [photos, texts, fontsReady])
+  }, [photos, texts, textStyles, papers, fontsReady])
 
   const placeSlots = useCallback(async (incoming: Slot[], at: number | null) => {
     // Faces first, so the crop is right the first time it's drawn.
@@ -188,18 +234,7 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
     if (!path) { targetSlotRef.current = at; fileInputRef.current?.click(); return }
     setBusy('adding'); setError(null)
     try {
-      const blob = await new Promise<Blob>((resolve, reject) => {
-        const img = new Image()
-        img.crossOrigin = 'anonymous'
-        img.onload = () => {
-          const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight
-          c.getContext('2d')?.drawImage(img, 0, 0)
-          c.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not read that photo.'))), 'image/png')
-        }
-        img.onerror = () => reject(new Error('Could not read that photo.'))
-        img.src = localFileUrl(path)
-      })
-      await placeSlots([await slotFromBlob(blob, path.split(/[\\/]/).pop() ?? 'Photo')], at)
+      await placeSlots([await slotFromPath(path, path.split(/[\\/]/).pop() ?? 'Photo')], at)
     } catch (e) { setError(errorMessage(e, 'Could not open that photo.')) }
     finally { setBusy(null) }
   }
@@ -262,11 +297,48 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
 
   const addCurrent = (): Promise<void> => syncFromEdit(true)
 
+  // Photos picked together in the library: they replace the collage's photos in
+  // selection order (photo 0 is the background or hero), and the best template
+  // for that many is chosen.
+  const incomingSeen = useRef<number | null>(null)
+  useEffect(() => {
+    if (!incoming || incoming.id === incomingSeen.current) return
+    incomingSeen.current = incoming.id
+    // The user chose these photos; don't slip the Edit photo in beside them.
+    if (editPhoto) dismissedRef.current = editPhoto.key
+    linkRef.current = null
+    const picked = incoming.paths.slice(0, MAX_PHOTOS)
+    setPickedCount(picked.length)
+    const best = templatesForCount(picked.length)[0]
+    if (best) setTemplateId(best.id)
+    setBusy('adding'); setError(null); setNotice(null)
+    void (async () => {
+      try {
+        const slots = await Promise.all(picked.map((p) => slotFromPath(p.path, p.name)))
+        await Promise.all(slots.map(async (slot) => { slot.focus = await faceFocus(slot).catch(() => undefined) }))
+        setPhotos(slots)
+        if (incoming.paths.length > MAX_PHOTOS) setNotice(`Using the first ${MAX_PHOTOS} of ${incoming.paths.length} photos.`)
+      } catch (e) { setError(errorMessage(e, 'Could not open those photos.')) }
+      finally { setBusy(null) }
+    })()
+  }, [incoming, editPhoto])
+
+  /** Swap the photos in two slots; each frame keeps its own framing for the photo it now shows. */
+  const swapSlots = (a: number, b: number): void => {
+    if (a === b) return
+    setPhotos((cur) => {
+      const next = [...cur]
+      while (next.length <= Math.max(a, b)) next.push(null)
+      ;[next[a], next[b]] = [next[b], next[a]]
+      return next
+    })
+  }
+
   const filled = drawPhotos.filter(Boolean).length
   const ready = filled === template.photos
 
   const saveSlides = async (): Promise<string[]> => {
-    const blobs = await renderCollageSlides({ template, photos: drawPhotos, texts, adjust: cellAdjusts }, { type: 'image/jpeg', quality: 0.92 })
+    const blobs = await renderCollageSlides({ template, photos: drawPhotos, texts, textStyles, background: paper, adjust: cellAdjusts, scale: Number(exportScale) }, { type: 'image/jpeg', quality: 0.92 })
     const images = await Promise.all(blobs.map(async (b) => new Uint8Array(await b.arrayBuffer())))
     const saved = await getApi().photoAnalysis.saveStills({ name: template.name, images })
     return saved.paths
@@ -286,6 +358,25 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
     finally { setBusy(null) }
   }
 
+  // Full-bleed background frames sit under the others, so their handles go first (underneath).
+  const handleOrder = useMemo(() => template.cells.map((c, i) => ({ c, i })).sort((a, b) => Number(b.c.layer === 'background') - Number(a.c.layer === 'background')), [template])
+  const role = firstSlotRole(template)
+  const gallery = useMemo(() => {
+    const groups: { label: string; templates: CollageTemplate[] }[] = []
+    if (pickedCount !== null) {
+      const fits = templatesForCount(pickedCount).filter((t) => t.photos === pickedCount)
+      if (fits.length > 0) groups.push({ label: `Fits your ${pickedCount} photo${pickedCount === 1 ? '' : 's'}`, templates: fits })
+    }
+    for (const c of COLLAGE_CATEGORIES) {
+      const list = COLLAGE_TEMPLATES.filter((t) => t.category === c.id)
+      if (list.length > 0) groups.push({ label: c.label, templates: pickedCount === null ? list : templatesForCount(pickedCount, list) })
+    }
+    return groups
+  }, [pickedCount])
+  const hasStyle = Boolean(template.paper) || template.texts.length > 0
+  const unused = photos.slice(template.photos).filter(Boolean).length
+  const exportSize = canvasSize(template, Number(exportScale))
+
   const first = drawPhotos[0]
   const panoramaTooTall = template.id === 'panorama' && first && first.width / first.height < 1.5
 
@@ -294,7 +385,7 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
       className="collage-composer"
       style={active ? undefined : { display: 'none' }}
       aria-hidden={active ? undefined : true}
-      onDragOver={(e) => { e.preventDefault(); setDropping(true) }}
+      onDragOver={(e) => { e.preventDefault(); if (!e.dataTransfer.types.includes('application/x-collage-slot')) setDropping(true) }}
       onDragLeave={(e) => { if (e.currentTarget === e.target) setDropping(false) }}
       onDrop={(e) => { e.preventDefault(); setDropping(false); void addFiles([...e.dataTransfer.files], null) }}
     >
@@ -307,12 +398,12 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
         <div ref={stageRef} className={cn('collage-stage glass-well', dropping && 'dragging')}>
           <div className="collage-preview" style={{ width: size.width * fit, height: size.height * fit }}>
             <canvas ref={previewRef} aria-label={`${template.name} collage preview`} style={{ width: '100%', height: '100%' }} />
-            {template.cells.map((c, i) => drawPhotos[c.photo] && (
+            {handleOrder.map(({ c, i }) => drawPhotos[c.photo] && (
               <button
                 key={i}
                 type="button"
                 className={cn('collage-cell-handle', selectedCell === i && 'selected')}
-                style={{ left: `${(c.x / template.slides) * 100}%`, top: `${c.y * 100}%`, width: `${(c.w / template.slides) * 100}%`, height: `${c.h * 100}%` }}
+                style={{ left: `${(c.x / template.slides) * 100}%`, top: `${c.y * 100}%`, width: `${(c.w / template.slides) * 100}%`, height: `${c.h * 100}%`, ...(c.angle ? { transform: `rotate(${c.angle}deg)` } : null) }}
                 aria-label={`Frame ${i + 1}: drag to move, scroll to zoom`}
                 aria-pressed={selectedCell === i}
                 onFocus={() => setSelectedCell(i)}
@@ -324,8 +415,13 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
                 onPointerMove={(e) => {
                   const d = dragRef.current
                   if (!d || d.pointer !== e.pointerId || fit <= 0) return
-                  const dx = (e.clientX - d.x) / fit, dy = (e.clientY - d.y) / fit
+                  let dx = (e.clientX - d.x) / fit, dy = (e.clientY - d.y) / fit
                   d.x = e.clientX; d.y = e.clientY
+                  if (c.angle) {
+                    // The photo turns with its print: move it along the print's own axes.
+                    const t = (-c.angle * Math.PI) / 180
+                    ;[dx, dy] = [dx * Math.cos(t) - dy * Math.sin(t), dx * Math.sin(t) + dy * Math.cos(t)]
+                  }
                   updateCell(i, (a, f) => panCellAdjust(a, dx, dy, f.photo.width, f.photo.height, f.r.w, f.r.h))
                 }}
                 onPointerUp={() => { dragRef.current = null }}
@@ -358,10 +454,27 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
           {Array.from({ length: template.photos }, (_, i) => {
             const slot = drawPhotos[i]
             return (
-              <div key={i} role="listitem" className={cn('collage-slot glass-tile', slot && 'filled')}>
+              <div
+                key={i}
+                role="listitem"
+                className={cn('collage-slot glass-tile', slot && 'filled', swapOver === i && 'swap-target')}
+                draggable={Boolean(slot)}
+                title={slot ? `${slot.name}: drag onto another photo to swap` : undefined}
+                onDragStart={(e) => { e.dataTransfer.setData('application/x-collage-slot', String(i)); e.dataTransfer.effectAllowed = 'move' }}
+                onDragOver={(e) => { if (e.dataTransfer.types.includes('application/x-collage-slot')) { e.preventDefault(); e.stopPropagation(); setSwapOver(i) } }}
+                onDragLeave={() => setSwapOver((cur) => (cur === i ? null : cur))}
+                onDrop={(e) => {
+                  const from = e.dataTransfer.getData('application/x-collage-slot')
+                  if (from === '') return
+                  e.preventDefault(); e.stopPropagation(); setSwapOver(null); setDropping(false)
+                  swapSlots(Number(from), i)
+                }}
+                onDragEnd={() => setSwapOver(null)}
+              >
+                {i === 0 && role && <span className="collage-slot-role">{role}</span>}
                 {slot ? (
                   <>
-                    <img src={slot.thumb} alt={slot.name} />
+                    <img src={slot.thumb} alt={slot.name} draggable={false} />
                     <button type="button" className="collage-slot-clear glass-chip" aria-label={`Remove photo ${i + 1}`}
                       onClick={() => setPhotos((cur) => cur.map((p, k) => (k === i ? null : p)))}>
                       <X className="h-3 w-3" />
@@ -376,6 +489,7 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
               </div>
             )
           })}
+          {unused > 0 && <span className="collage-slot-unused text-2xs text-ink-subtle">+{unused} not in this layout</span>}
           <div className="collage-slot-actions">
             <Button size="sm" icon={<FolderOpen className="h-3.5 w-3.5" />} disabled={busy !== null} onClick={() => void openPhoto(null)}>Open photo</Button>
             <Button size="sm" variant="ghost" icon={<Wand2 className="h-3.5 w-3.5" />} disabled={busy !== null} onClick={() => void addCurrent()}>Use photo from Edit</Button>
@@ -414,11 +528,78 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
             )
           })()}
 
-          {GROUPS.map((group) => (
-            <section key={group.label} className="space-y-2">
+          {hasStyle && (
+            <Segmented<'layouts' | 'style'> label="Collage panel" size="sm" className="self-start" value={paneTab} onChange={setPaneTab}
+              options={[{ value: 'layouts', label: 'Layouts' }, { value: 'style', label: template.paper ? 'Text & paper' : 'Text' }]} />
+          )}
+
+          {paneTab === 'style' && template.paper && (
+            <section className="space-y-2" aria-label="Paper">
+              <p className="eyebrow">Paper</p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {PAPERS.map((p) => (
+                  <button key={p.color} type="button" className={cn('collage-swatch', (paper ?? template.background) === p.color && 'selected')} style={{ background: p.color }}
+                    aria-label={`${p.name} paper`} aria-pressed={(paper ?? template.background) === p.color} title={p.name}
+                    onClick={() => setPapers((cur) => ({ ...cur, [template.id]: p.color }))} />
+                ))}
+                <input type="color" className="collage-color-input" aria-label="Custom paper colour" value={paper ?? template.background}
+                  onChange={(e) => setPapers((cur) => ({ ...cur, [template.id]: e.target.value }))} />
+              </div>
+            </section>
+          )}
+
+          {paneTab === 'style' && template.texts.length > 0 && (
+            <section className="space-y-3" aria-label="Text">
+              <p className="eyebrow">Text</p>
+              {template.texts.map((t, index) => {
+                const style = textStyles[t.key] ?? {}
+                const shown = resolveText(t, style)
+                const designHeight = canvasSize(template).height
+                const setStyle = (change: CollageTextStyle): void => setTextStyles((cur) => ({ ...cur, [t.key]: { ...cur[t.key], ...change } }))
+                const value = texts[t.key] ?? t.default
+                const label = textLabel(t, index)
+                return (
+                  <div key={t.key} className="collage-text-row space-y-1.5">
+                    <Field label={label} htmlFor={`collage-text-${t.key}`}>
+                      {t.wrap || value.includes('\n')
+                        ? <TextArea id={`collage-text-${t.key}`} rows={2} value={value} maxLength={240} onChange={(e) => setTexts((cur) => ({ ...cur, [t.key]: e.target.value }))} />
+                        : <TextInput id={`collage-text-${t.key}`} value={value} maxLength={120} onChange={(e) => setTexts((cur) => ({ ...cur, [t.key]: e.target.value }))} />}
+                    </Field>
+                    <div className="flex items-center gap-1.5">
+                      <Select size="sm" className="min-w-0 flex-1" title={`${label} font`} value={shown.font}
+                        options={COLLAGE_FONT_CHOICES.map((f) => ({ value: f.id, label: f.label }))}
+                        onChange={(v) => setStyle({ font: v as CollageFont })} />
+                      <input type="number" className="collage-size-input" aria-label={`${label} size in pixels`} title="Size (px)"
+                        min={8} max={400} value={Math.round(shown.size * designHeight)}
+                        onChange={(e) => { const v = Number(e.target.value); if (v >= 4 && v <= 600) setStyle({ size: v / designHeight }) }} />
+                      <input type="color" className="collage-color-input" aria-label={`${label} colour`} value={/^#[0-9a-f]{6}$/i.test(shown.color) ? shown.color : '#ffffff'}
+                        onChange={(e) => setStyle({ color: e.target.value })} />
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Segmented<CollageText['align']> label={`${label} alignment`} size="sm" value={shown.align} onChange={(v) => setStyle({ align: v })}
+                        options={[
+                          { value: 'left', label: <AlignLeft className="h-3.5 w-3.5" aria-label="Left" /> },
+                          { value: 'center', label: <AlignCenter className="h-3.5 w-3.5" aria-label="Centre" /> },
+                          { value: 'right', label: <AlignRight className="h-3.5 w-3.5" aria-label="Right" /> }
+                        ]} />
+                      <div className="flex flex-1 justify-end gap-1">
+                        {INK_COLORS.map((c) => (
+                          <button key={c} type="button" className={cn('collage-swatch collage-swatch--sm', shown.color.toLowerCase() === c && 'selected')} style={{ background: c }}
+                            aria-label={`${label} colour ${c}`} onClick={() => setStyle({ color: c })} />
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+            </section>
+          )}
+
+          {(paneTab === 'layouts' || !hasStyle) && gallery.map((group) => (
+            <section key={group.label} className="space-y-2" aria-label={group.label}>
               <p className="eyebrow">{group.label}</p>
               <div className="collage-template-grid">
-                {COLLAGE_TEMPLATES.filter(group.match).map((t) => (
+                {group.templates.map((t) => (
                   <button
                     key={t.id}
                     type="button"
@@ -427,30 +608,17 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
                     className={cn('collage-template glass-tile glass-tile-hover', t.id === templateId && 'glass-selected', t.slides > 1 && 'wide')}
                     title={t.description}
                   >
-                    {thumbs[t.id] ? <img src={thumbs[t.id]} alt="" /> : <span className="collage-template-blank" />}
+                    <span className="collage-template-thumb">
+                      {thumbs[t.id] ? <img src={thumbs[t.id]} alt="" /> : <span className="collage-template-blank" />}
+                      <span className={cn('collage-template-badge', pickedCount !== null && t.photos === pickedCount && 'fits')} aria-hidden>{t.photos}</span>
+                    </span>
                     <span className="collage-template-name">{t.name}</span>
-                    <span className="collage-template-meta">{t.slides > 1 ? `${t.slides} slides` : `${t.photos} photo${t.photos === 1 ? '' : 's'}`}</span>
+                    <span className="collage-template-meta">{t.photos} photo{t.photos === 1 ? '' : 's'}{t.slides > 1 ? ` · ${t.slides} slides` : ''}</span>
                   </button>
                 ))}
               </div>
             </section>
           ))}
-
-          {template.texts.length > 0 && (
-            <section className="space-y-2.5">
-              <p className="eyebrow">Text</p>
-              {template.texts.map((t) => (
-                <Field key={t.key} label={TEXT_LABELS[t.key]} htmlFor={`collage-text-${t.key}`}>
-                  <TextInput
-                    id={`collage-text-${t.key}`}
-                    value={texts[t.key] ?? t.default}
-                    maxLength={120}
-                    onChange={(e) => setTexts((cur) => ({ ...cur, [t.key]: e.target.value }))}
-                  />
-                </Field>
-              ))}
-            </section>
-          )}
 
           {panoramaTooTall && (
             <Callout tone="info" action={<Button size="sm" onClick={() => setTemplateId('seamless-story')}>Try Seamless Story</Button>}>
@@ -462,6 +630,11 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
         <div className="collage-pane-footer">
           {error && <Callout tone="danger" onDismiss={() => setError(null)}>{error}</Callout>}
           {notice && <p className="flex items-center gap-1.5 text-xs text-success" role="status"><Check className="h-3.5 w-3.5" />{notice}</p>}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-2xs text-ink-subtle">Export{template.slides > 1 ? ` ${template.slides} slides, each` : ''} {exportSize.slideWidth} × {exportSize.height}</span>
+            <Segmented<'1' | '2'> label="Export size" size="sm" value={exportScale} onChange={setExportScale}
+              options={[{ value: '1', label: '1×' }, { value: '2', label: '2×' }]} />
+          </div>
           {!ready && <p className="text-2xs text-ink-subtle">Add {template.photos - filled} more photo{template.photos - filled === 1 ? '' : 's'} to finish this collage.</p>}
           <div className="flex gap-2">
             <Button className="flex-1" icon={<Save className="h-3.5 w-3.5" />} loading={busy === 'saving'} disabled={!ready || busy !== null} onClick={() => void save()}>Save</Button>
