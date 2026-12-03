@@ -99,7 +99,7 @@ export function AssistantPage({ onOpenSettings }: { onOpenSettings: (section?: '
         !checked ? 'Checking your assistants…'
           : !connected.length ? 'Connect Claude, OpenAI, Gemini or OpenRouter to chat'
             : needsRouterModel ? 'Choose an OpenRouter model below to start'
-              : conversation ? 'Reply to Pulse Edit…' : 'Ask Pulse Edit to clip, post or organize…'
+              : conversation ? 'Reply to Pulse…' : 'Ask Pulse to clip, post or organize…'
       }
       picker={(
         <ModelMenu
@@ -273,7 +273,7 @@ function Composer({ inputRef, draft, onDraft, onSubmit, onStop, busy, sending, c
       <textarea
         ref={inputRef}
         autoFocus
-        aria-label="Message Pulse Edit"
+        aria-label="Message Pulse"
         rows={1}
         maxLength={ASSISTANT_PROMPT_MAX_CHARS}
         value={draft}
