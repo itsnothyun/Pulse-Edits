@@ -65,7 +65,8 @@ from clip_engine.services.audio_analysis import default_beat_grid
 from clip_engine.services.event_model import CONTENT_TYPES, EDIT_STYLES, SignalTimeline
 from clip_engine.services.signal_scan import scan_timeline
 from clip_engine.services.sports_signals import enrich_timeline
-from clip_engine.services.director import apply_beat_sync, build_edit_decision
+from clip_engine.services.director import (apply_beat_sync, apply_music_beat_sync, build_edit_decision,
+                                           music_timeline, music_tolerance_ms)
 from clip_engine.services.video_downloader import (
     DownloadResult,
     VideoDownloaderService,
@@ -634,8 +635,27 @@ class AIClippingPipeline:
             # clip. This never changes the transcript-first path.
             edl_entries: list[dict] = []
             music_bed_path = request.music_path
+            music_track = None
             if highlight_enabled and signal_timeline is not None and clip_plan.segments:
-                if request.beat_sync and selected_content_type != "talking":
+                if music_bed_path is None and request.edit_style == "highlight":
+                    music_bed_path = getattr(self.settings, "background_music_path", None)
+                if request.beat_sync and selected_content_type != "talking" and music_bed_path:
+                    # A chosen soundtrack drives the beat: its own grid, placed
+                    # at each clip start where the music bed begins.
+                    music_track = await asyncio.to_thread(self._music_track_beats, music_bed_path)
+                if music_track is not None:
+                    beat_changes = apply_music_beat_sync(
+                        clip_plan.segments,
+                        music_track,
+                        int(round(video_duration * 1000)),
+                        int(getattr(self.settings, "beat_snap_tolerance_ms", 80)),
+                    )
+                    edit_audit['beat_sync'] = beat_changes
+                    edit_audit['music_beats'] = {
+                        "bpm": music_track.get("bpm"), "beats": len(music_track.get("beats") or []),
+                        "duration_ms": music_track.get("duration_ms"),
+                    }
+                elif request.beat_sync and selected_content_type != "talking":
                     if not signal_timeline.beats.available:
                         signal_timeline.beats = default_beat_grid(
                             int(round(video_duration * 1000)), bpm=120
@@ -647,21 +667,25 @@ class AIClippingPipeline:
                         int(getattr(self.settings, "beat_snap_tolerance_ms", 80)),
                     )
                     edit_audit['beat_sync'] = beat_changes
-                if music_bed_path is None and request.edit_style == "highlight":
-                    music_bed_path = getattr(self.settings, "background_music_path", None)
                 for segment in clip_plan.segments:
                     decision = build_edit_decision(
                         segment.start_time_ms,
                         segment.end_time_ms,
-                        signal_timeline,
+                        music_timeline(signal_timeline, music_track, segment.start_time_ms, segment.end_time_ms)
+                        if music_track is not None else signal_timeline,
                         selected_content_type,
                         request.edit_style,
                         request.pacing,
                         music_path=music_bed_path,
                         music_gain_db=float(getattr(self.settings, "background_music_gain_db", -18.0)),
                         duck_db=float(getattr(self.settings, "background_music_duck_db", -9.0)),
-                        snap=bool(request.beat_sync),
-                        tolerance_ms=int(getattr(self.settings, "beat_snap_tolerance_ms", 80)),
+                        # Music ends were already fitted to the track; the start is where it begins.
+                        snap=bool(request.beat_sync) and music_track is None,
+                        tolerance_ms=(
+                            music_tolerance_ms(music_track, int(getattr(self.settings, "beat_snap_tolerance_ms", 80)))
+                            if music_track is not None
+                            else int(getattr(self.settings, "beat_snap_tolerance_ms", 80))
+                        ),
                     )
                     edl_entries.append(decision.to_dict())
                 if self.local_mode and edl_entries:
@@ -1305,6 +1329,20 @@ class AIClippingPipeline:
         output_dir = os.path.join(self.settings.local_output_dir, job_id)
         os.makedirs(output_dir, exist_ok=True)
         return output_dir
+
+    @staticmethod
+    def _music_track_beats(path: str) -> Optional[dict]:
+        """The soundtrack's own beat grid, or None to keep the source's beats."""
+        try:
+            from clip_engine.services.beat_detection import track_beats
+            track = track_beats(path)
+        except Exception as exc:  # noqa: BLE001 - a bad track falls back to source beats
+            logger.warning("Soundtrack beat scan failed, using source beats: %s", type(exc).__name__)
+            return None
+        if not track.get("beats"):
+            return None
+        logger.info("Soundtrack beats: %s at %.1f BPM", len(track["beats"]), track.get("bpm") or 0)
+        return track
 
     def _save_local_json(self, job_id: str, name: str, data: dict, compact: bool = False) -> str:
         """Save a JSON artifact to the local output directory."""

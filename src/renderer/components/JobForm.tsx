@@ -1,8 +1,7 @@
 import { normalizeVideoSource, twitchSourceError } from '../../shared/video-source'
 import { useEffect, useMemo, type ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, Clock3, ListVideo, Minus, Music2, Plus, Sparkles } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, Clock3, ListVideo, Minus, Plus, Sparkles } from 'lucide-react'
 import { cn, MOD_KEY, parseTimecode, sourceLabel } from '../lib/utils'
-import { getApi } from '../lib/ipc'
 import { useDraftStore, type ClipDraft, type WizardStep } from '../store/use-draft-store'
 import { useActiveJobs } from '../store/use-job-store'
 import type { ClipJobRequest } from '../../shared/jobs'
@@ -22,6 +21,7 @@ import { useModelStore } from '../store/use-model-store'
 import { useSettingsStore } from '../store/use-settings-store'
 import { ModelPicker } from './ModelPicker'
 import { WorkflowPicker } from './WorkflowPicker'
+import { SoundtrackHost, SoundtrackPicker } from './sound/Soundtrack'
 
 const DURATIONS = DURATION_OPTIONS
 
@@ -166,6 +166,7 @@ export function JobForm({ onSubmit, onViewJob, blockedReason, submitting, classN
 
   return (
     <div className={cn('space-y-3', className)}>
+      <SoundtrackHost draft={draft} update={update} />
       <Stepper current={step} reachable={videoValid ? WIZARD_STEPS.length - 1 : 0} onSelect={goTo} />
 
       {step === 'captions' && draft.workflow === 'review' && (
@@ -444,34 +445,12 @@ export function FormatStep({ draft, update }: { draft: ClipDraft; update: Update
             <SettingRow
               className="mt-3"
               title="Cut on the beat"
-              description="Moves clip boundaries to the nearest detected beat (within 80 ms)."
+              description={draft.musicPath ? "Fits each clip's length to the soundtrack's beat, so cuts land on it." : "Moves clip boundaries to the nearest detected beat (within 80 ms)."}
               control={<Switch label="Beat-synced cuts" checked={draft.beatSync} onChange={(beatSync) => update({ beatSync })} />}
-            />
-            <SettingRow
-              className="mt-3"
-              title="Background music"
-              description="Optional local track, mixed under the clip and ducked while people speak."
-              control={
-                <div className="flex items-center gap-2">
-                  {draft.musicPath && (
-                    <span className="max-w-[150px] truncate text-xs text-ink-muted" title={draft.musicPath}>
-                      {draft.musicPath.split(/[\\/]/).pop()}
-                    </span>
-                  )}
-                  <Button size="sm" variant="secondary" icon={<Music2 className="h-3.5 w-3.5" />} onClick={async () => {
-                    const path = await getApi().settings.selectMusicFile()
-                    if (path) update({ musicPath: path })
-                  }}>
-                    {draft.musicPath ? 'Change' : 'Choose'}
-                  </Button>
-                  {draft.musicPath && (
-                    <Button size="sm" variant="ghost" onClick={() => update({ musicPath: null })}>Remove</Button>
-                  )}
-                </div>
-              }
             />
           </>
         )}
+        <SoundtrackPicker draft={draft} update={update} />
       </Group>
 
       <Group label="Pacing">

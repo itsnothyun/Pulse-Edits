@@ -31,6 +31,7 @@ Pulse Edits is a desktop studio for short-form content. Give it a long video and
 - Pick **Quality**, **Economy** or **Advanced** mode. Advanced lets you choose your own models.
 - Use the optional editorial review, source research and visual context checks for each run.
 - **Highlight intelligence** (opt-in) finds highlights from audio, motion and visual signals, not just the transcript. Set the content type and edit style, and cuts can land on the music beat. See [docs/HIGHLIGHT_INTELLIGENCE.md](docs/HIGHLIGHT_INTELLIGENCE.md).
+- **Soundtrack from a link**: in Create → Clips → Highlight intelligence, choose **Paste link** (or paste a TikTok or YouTube link anywhere on the Create page). Pulse Edit shows the title, creator, length and thumbnail, then saves only the audio to `Soundtracks` in your library, lets you trim it on a beat-snapped waveform, and uses it as the clip's soundtrack: cuts land on its beats. Imported sounds stay in **Recent sounds**. **Use audio you have the rights to.** Pulse Edit never posts a sound anywhere on its own, and uses no cookies or browser logins. See [docs/soundtrack-links.md](docs/soundtrack-links.md).
 
 ### Edit clips
 

@@ -23,6 +23,7 @@ import { registerPhotoAnalysisIpc, stopPhotoAnalysis } from './photo-analysis'
 import { registerPhotoEditorIpc } from './photo-editor'
 import { registerRecentMediaIpc } from './recent-media'
 import { registerStillsSessionIpc } from './stills-session'
+import { registerSoundLinkIpc } from './sound-link'
 import { registerAiRelightIpc } from './photo-ai-relight'
 import { registerLocalRelightIpc, stopLocalRelightForQuit } from './photo-local-relight'
 
@@ -268,7 +269,8 @@ app.whenReady().then(() => {
       const mimeType: Record<string, string> = {
         '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mkv': 'video/x-matroska', '.webm': 'video/webm',
         '.avi': 'video/x-msvideo', '.mov': 'video/quicktime', '.flv': 'video/x-flv',
-        '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp'
+        '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp',
+        '.m4a': 'audio/mp4', '.wav': 'audio/wav'
       }
       const headers = new Headers({
         'Content-Type': mimeType[extname(media.canonical).toLowerCase()] ?? 'application/octet-stream',
@@ -326,6 +328,7 @@ app.whenReady().then(() => {
   registerPhotoEditorIpc(() => mainWindow)
   registerRecentMediaIpc(() => mainWindow)
   registerStillsSessionIpc(() => mainWindow)
+  registerSoundLinkIpc(() => mainWindow)
   assistant = registerAssistant(() => mainWindow)
   registerPhotoAnalysisIpc(() => mainWindow)
   registerAiRelightIpc(() => mainWindow)
