@@ -26,6 +26,9 @@ MUSIC_FADE_OUT_S = 0.8
 EDGE_FADE_S = 0.012   # per-shot source audio fades, so cuts never click
 
 
+COLOR_TAGS = ["-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
+
+
 class RenderError(Exception):
     pass
 
@@ -108,7 +111,7 @@ def video_filter(shot: dict[str, Any], size: tuple[int, int], fps: int, src_fps_
         parts.append("setpts=PTS-STARTPTS")
     parts.append(f"fps={fps}")
     parts.append(f"crop={w}:{h}:{x}:{y}")
-    parts.append(f"scale={out_w}:{out_h}:flags=lanczos")
+    parts.append(f"scale={out_w}:{out_h}:flags=lanczos:out_color_matrix=bt709:out_range=tv")
     zoom = zoom_expression(shot, fps)
     if zoom:
         parts.append(f"scale=w='trunc({out_w}*{zoom}/2)*2':h='trunc({out_h}*{zoom}/2)*2':eval=frame:flags=bicubic")
@@ -134,7 +137,7 @@ def render_shot(shot: dict[str, Any], source: dict[str, Any], out_path: str, siz
     encode = h264_args(6 if preview else 40, 26 if preview else 12, "ultrafast" if preview else "veryfast")
     command = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *inputs,
                "-filter_complex", f"[0:v]{video_filter(shot, size, fps)}[v]", "-map", "[v]",
-               "-frames:v", str(frames), "-an", *encode, "-bf", "0", "-g", str(fps),
+               "-frames:v", str(frames), "-an", *encode, "-bf", "0", "-g", str(fps), *COLOR_TAGS,
                "-r", str(fps), "-video_track_timescale", str(fps * 512), out_path]
     _run(command, canceller)
 
@@ -208,7 +211,9 @@ def render_montage(
             source = sources[shot["source"]]
             shot_path = os.path.join(temp, f"shot{i:03d}.mp4")
             render_shot(shot, source, shot_path, size, fps, preview, canceller)
-            listing.append(f"file '{shot_path}'")
+            # Exact durations: a still's file can lack its last frame's duration,
+            # which would start the next shot one frame early.
+            listing.append(f"file '{shot_path}'\nduration {(shot['end_frame'] - shot['start_frame']) / fps:.6f}")
             done += 1
             if progress:
                 progress(done / steps)
@@ -224,8 +229,12 @@ def render_montage(
             handle.write("\n".join(listing) + "\n")
         inputs = ["-f", "concat", "-safe", "0", "-i", concat, "-i", music_path]
         fade_out = max(0.0, seconds - MUSIC_FADE_OUT_S)
-        graph = [f"[0:v]fps={fps},setsar=1,format=yuv420p[v]",
-                 f"[1:a]aresample={AUDIO_RATE},aformat=channel_layouts=stereo,atrim=0:{seconds:.4f},asetpts=PTS-STARTPTS,"
+        # Shots are already exact CFR: stamp frames by index. An fps filter here
+        # re-snaps concat timestamps and can drop/duplicate a frame at a cut.
+        graph = [f"[0:v]setpts=N/({fps}*TB),setsar=1,format=yuv420p[v]",
+                 # No asetpts here: on an AAC input that starts at a negative PTS (encoder
+                 # priming) it deadlocks FFmpeg 8's scheduler once video hits -frames:v.
+                 f"[1:a]aresample={AUDIO_RATE},aformat=channel_layouts=stereo,atrim=0:{seconds:.4f},"
                  f"afade=t=in:d={MUSIC_FADE_IN_S},afade=t=out:st={fade_out:.4f}:d={MUSIC_FADE_OUT_S},apad,"
                  f"atrim=end_sample={total_frames * AUDIO_RATE // fps}[m]"]
         if source_mix:
@@ -242,10 +251,11 @@ def render_montage(
         partial = f"{out_path}.partial.mp4"
         command = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *inputs,
                    "-filter_complex", ";".join(graph), "-map", "[v]", "-map", audio_label,
-                   *encoder, "-r", str(fps), "-frames:v", str(total_frames),
+                   *encoder, *COLOR_TAGS, "-fps_mode", "passthrough", "-frames:v", str(total_frames),
                    "-c:a", "aac", "-b:a", "192k", "-ar", str(AUDIO_RATE), "-movflags", "+faststart",
                    "-video_track_timescale", str(fps * 512), partial]
-        _run(command, canceller)
+        # A stalled encoder must not hold the worker for half an hour.
+        _run(command, canceller, timeout=max(180.0, seconds * 12))
         os.replace(partial, out_path)
         if progress:
             progress(1.0)

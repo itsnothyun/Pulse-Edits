@@ -208,7 +208,9 @@ def build_moments(sources: Sequence[dict[str, Any]]) -> list[Moment]:
         for a, b in _segments(frames, step):
             local = smooth[a:b].copy()
             picked = 0
-            while picked < MAX_MOMENTS_PER_SEGMENT and local.size and local.max() > 0.05:
+            # One continuous phone take has no cuts: allow a moment per ~4 s of it.
+            limit = max(MAX_MOMENTS_PER_SEGMENT, int((b - a) * step / 4000))
+            while picked < limit and local.size and local.max() > 0.05:
                 k = int(np.argmax(local))
                 peak = frames[a + k]["t"]
                 seg_start = frames[a]["t"]
@@ -311,21 +313,24 @@ def rank_moments(
     used: dict[int, int] = {}
     for m in picked:
         used[m.source] = used.get(m.source, 0) + 1
+    def value(m: Moment, fair: float) -> float:
+        look_alike = max((similarity(m.signature, p.signature) for p in picked), default=0.0)
+        share = used.get(m.source, 0)
+        v = effective[m.id] - 0.30 * look_alike - 0.22 * max(0.0, share - fair + 1) / max(1.0, fair)
+        return v + (0.25 if share == 0 else 0.0)  # every input gets a shot before any input gets a third
+
     while len(picked) < count and pool:
-        best, best_value = None, -1e9
         fair = (len(picked) + 1) / max(1, len(sources))
-        for m in pool:
-            if any(near_duplicate(m, p) for p in picked):
-                continue
-            look_alike = max((similarity(m.signature, p.signature) for p in picked), default=0.0)
-            share = used.get(m.source, 0)
-            value = effective[m.id] - 0.30 * look_alike - 0.22 * max(0.0, share - fair + 1) / max(1.0, fair)
-            if share == 0:
-                value += 0.25  # every input gets a shot before any input gets a third
-            if value > best_value:
-                best, best_value = m, value
-        if best is None:
+        strict = [m for m in pool if not any(near_duplicate(m, p) for p in picked)]
+        if not strict:
+            # Strict pool exhausted (e.g. a fixed camera where every moment looks
+            # alike): a different moment that merely looks similar still beats
+            # repeating one. Only true repeats (same take within 2.5 s) stay out.
+            strict = [m for m in pool if not any(m.id == p.id or (m.source == p.source and m.kind == "video"
+                      and abs(m.peak_ms - p.peak_ms) < SAME_SOURCE_GAP_MS) for p in picked)]
+        if not strict:
             break
+        best = max(strict, key=lambda m: value(m, fair))
         picked.append(best)
         pool.remove(best)
         used[best.source] = used.get(best.source, 0) + 1
