@@ -46,7 +46,7 @@ npx electron-builder --mac "--$ARCH" --dir \
   -c.mac.timestamp=none \
   -c.mac.extendInfo.CFBundleDisplayName="Pulse Edit"
 
-built="$(ls -d dist/mac*/BridgeClip.app | head -1)"
+built="$(ls -d dist/mac*/Pulse\ Edit.app | head -1)"
 codesign --verify --deep --strict "$built"
 echo "Designated requirement:"
 codesign -d -r- "$built" 2>&1 | grep designated

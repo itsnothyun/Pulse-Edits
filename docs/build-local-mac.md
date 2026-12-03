@@ -68,3 +68,15 @@ Auto-update stays off for local builds.
   Security → Files and Folders). macOS sends no notification when a switch
   changes; the app checks again whenever its window is focused and rescans when
   access changed.
+
+## Names
+
+The bundle is `Pulse Edit.app` (electron-builder `productName`), so the Dock,
+menu bar, About panel and notifications say Pulse Edit. Internal identity is
+unchanged on purpose: the bundle id stays `com.bridgemind.bridgeclip` (macOS
+folder access and the signing requirement key on it), and package.json
+`productName` stays `BridgeClip`, because Electron derives `app.name` from it
+and `app.name` names the keychain item that encrypts saved API keys
+(`BridgeClip Safe Storage`) and the logs folder (`~/Library/Logs/BridgeClip`).
+userData is pinned to `~/Library/Application Support/BridgeClip` in
+`src/main/index.ts`, and the default Library folder stays `~/BridgeClip`.

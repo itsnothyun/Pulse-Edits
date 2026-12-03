@@ -62,7 +62,7 @@ function describe(update: UpdateState): string {
     case 'off':
       return {
         development: 'Updates are off when running from source. Pull the latest code to update.',
-        unofficial: 'Updates are off for builds not signed by BridgeMind. Download the official app from bridgeclip.ai to get updates.',
+        unofficial: 'Updates are off for this local build of Pulse Edit. Install a newer build to update.',
         'move-to-applications': 'Move Pulse Edit to your Applications folder to get updates.',
         disabled: 'Updates are turned off (BRIDGECLIP_DISABLE_AUTO_UPDATE).'
       }[update.reason]

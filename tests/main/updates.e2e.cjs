@@ -80,7 +80,7 @@ test('About shows output storage and update state, and restart installs updates'
 
   await report({ status: 'ready', version: '0.1.18' })
   await page.getByText('Version 0.1.18 is ready.', { exact: false }).waitFor()
-  const sidebar = page.getByRole('button', { name: 'BridgeClip 0.1.18 is ready. Restart to update' })
+  const sidebar = page.getByRole('button', { name: 'Pulse Edit 0.1.18 is ready. Restart to update' })
   await sidebar.waitFor()
   if (shots) {
     await page.locator('#settings-about').scrollIntoViewIfNeeded()
@@ -104,7 +104,7 @@ test('About shows output storage and update state, and restart installs updates'
   const preload = fs.readFileSync(preloadPath, 'utf8')
   assert.match(preload, /^\s*storageUsage:.*$/m)
   for (const [implementation, message] of [
-    ['undefined', 'Restart BridgeClip to load the storage display.'],
+    ['undefined', 'Restart Pulse Edit to load the storage display.'],
     ['() => { throw new Error("Storage unavailable") }', 'Could not read the output folder.']
   ]) {
     fs.writeFileSync(preloadPath, preload.replace(/^(\s*)storageUsage:.*$/m, `$1storageUsage: ${implementation},`))

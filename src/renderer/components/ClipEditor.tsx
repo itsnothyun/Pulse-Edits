@@ -371,7 +371,7 @@ export function ClipEditor({ outputDir, leading, onExports, onNavigate }: { outp
       if (saved) { await load(); setUndo([]); setRedo([]) }
       const message = errorMessage(e)
       setError((action === 'scan-cameras' || action === 'scan-beats') && message.includes('Invalid editor operation')
-        ? 'Restart BridgeClip to load audio scanning. Your edits are saved.'
+        ? 'Restart Pulse Edit to load audio scanning. Your edits are saved.'
         : message)
       if (message.includes(EDITOR_REVISION_CONFLICT)) setConflict(true)
     } finally { active = false; window.clearInterval(polling); setBusy(null); setBatch(undefined); setProgress(undefined) }

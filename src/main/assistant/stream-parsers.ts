@@ -237,7 +237,7 @@ export function describeCliFailure(provider: 'claude' | 'codex' | 'antigravity',
       return 'Your Claude subscription has reached its usage limit for now. Try again after it resets.'
     }
     if (/unknown option|unknown argument/.test(text)) {
-      return 'This version of Claude Code is too old for BridgeClip. Run `claude update`, then try again.'
+      return 'This version of Claude Code is too old for Pulse Edit. Run `claude update`, then try again.'
     }
   } else if (provider === 'codex') {
     if (/not logged in|codex login|login required|not authenticated|401 unauthorized/.test(text)) {
@@ -247,7 +247,7 @@ export function describeCliFailure(provider: 'claude' | 'codex' | 'antigravity',
       return 'Your ChatGPT plan has reached its Codex usage limit for now. Try again after it resets.'
     }
     if (/unexpected argument|unrecognized subcommand/.test(text)) {
-      return 'This version of Codex is too old for BridgeClip. Run `codex update`, then try again.'
+      return 'This version of Codex is too old for Pulse Edit. Run `codex update`, then try again.'
     }
   }
   const tail = stderr.trim().split('\n').filter(Boolean).slice(-3).join(' ')

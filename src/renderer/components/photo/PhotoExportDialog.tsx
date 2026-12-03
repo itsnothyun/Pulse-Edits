@@ -130,7 +130,7 @@ export function PhotoExportDialog({
             id="photo-export-name"
             value={fileName}
             onChange={(e) => setFileName(e.target.value)}
-            placeholder="bridgeclip-flash-edit"
+            placeholder="pulse-edit-photo"
           />
         </div>
       </div>

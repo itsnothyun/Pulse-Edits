@@ -45,6 +45,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   ...JEV_FEATURE_DEFAULTS,
   openrouterApiKey: '',
   zernioApiKey: '',
+  // Folder name kept from before the Pulse Edit rename: existing Libraries live there.
   outputDirectory: join(app.getPath('home'), 'BridgeClip'),
   pythonPath: process.platform === 'win32' ? 'python' : 'python3',
   customVocabulary: '',

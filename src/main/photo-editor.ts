@@ -144,7 +144,7 @@ function sanitizeFileName(name: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 120)
-  return cleaned || 'bridgeclip-photo'
+  return cleaned || 'pulse-edit-photo'
 }
 
 function isLoopbackHost(hostname: string): boolean {

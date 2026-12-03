@@ -298,7 +298,7 @@ async function ensureProfile(client: ZernioClient): Promise<string> {
     return (await client.createProfile(APP_NAME)).id
   } catch (error) {
     if (error instanceof ZernioApiError && error.status === 403 && !error.code) {
-      throw new ZernioApiError("Your Zernio plan's profile limit is reached, so BridgeClip couldn't create a profile. Free one up in Zernio and try again.", 403, 'profile_limit')
+      throw new ZernioApiError("Your Zernio plan's profile limit is reached, so Pulse Edit couldn't create a profile. Free one up in Zernio and try again.", 403, 'profile_limit')
     }
     throw error
   }
@@ -462,7 +462,7 @@ export async function connectZernioAccount(
           platform,
           success: false,
           ended: 'timeout',
-          error: 'BridgeClip stopped waiting for the browser after 10 minutes. If you finished signing in, refresh; otherwise connect again.'
+          error: 'Pulse Edit stopped waiting for the browser after 10 minutes. If you finished signing in, refresh; otherwise connect again.'
         } satisfies ZernioConnectResult)
       }
     })
@@ -479,14 +479,14 @@ export async function connectZernioAccount(
     if (!isTrustedConnectUrl(start.authUrl, platform)) {
       const host = connectUrlHost(start.authUrl)
       logger.warn('zernio.connect.untrustedLink', { platform, host })
-      throw new ZernioApiError(`Zernio sent a sign-in link to an unexpected site (${host}), so BridgeClip didn't open it. Please report this issue.`, 502, 'untrusted_link')
+      throw new ZernioApiError(`Zernio sent a sign-in link to an unexpected site (${host}), so Pulse Edit didn't open it. Please report this issue.`, 502, 'untrusted_link')
     }
 
     pending = connect
     pendingCleanup = cleanupCreatedProfile
     stage = 'open_browser'
     await openInBrowser(start.authUrl).catch(() => {
-      throw new Error("BridgeClip couldn't open your web browser. Check that a default browser is set, then try again.")
+      throw new Error("Pulse Edit couldn't open your web browser. Check that a default browser is set, then try again.")
     })
     if (!isCurrent()) throw new Error('This sign-in was cancelled.')
     logger.info('zernio.connect.start', { platform, reconnect })
@@ -502,7 +502,7 @@ export async function connectZernioAccount(
     const retainedProfile = wasCurrent && workspaceGeneration === generation && createdProfile && !profileRemoved ? createdProfile : null
     if (retainedProfile) {
       updateCache((overview) => ({ ...overview, profiles: [...overview.profiles.filter((profile) => profile.id !== retainedProfile.id), retainedProfile] }))
-      info.message = `The profile was created, but connecting ${ZERNIO_PLATFORM_NAMES[platform]} failed. ${info.message} BridgeClip could not remove the new profile; check it in Zernio before creating another.`
+      info.message = `The profile was created, but connecting ${ZERNIO_PLATFORM_NAMES[platform]} failed. ${info.message} Pulse Edit could not remove the new profile; check it in Zernio before creating another.`
     }
     logger.warn('zernio.connect.failed', { traceId: client?.traceId ?? null, platform, stage, profileCreated: Boolean(createdProfile), profileRemoved, kind: info.kind, status: error instanceof ZernioApiError ? error.status : null })
     return { status: 'failed', platform, profileId: targetProfileId, error: info, ...(retainedProfile ? { createdProfile: retainedProfile } : {}) }
