@@ -36,6 +36,14 @@ test('Stills text tool: boxes over a photo in Edit and on a collage, styled, kep
     await page.mouse.up()
   }
 
+  // Frames on the canvas: + opens a picker; Browse files… uses the stubbed open dialog.
+  const addFromFiles = async (n) => {
+    await page.getByRole('button', { name: `Add photo ${n}`, exact: true }).click()
+    await page.getByRole('dialog', { name: /^Add / }).getByRole('button', { name: 'Browse files…' }).click()
+    await page.getByRole('button', { name: `Add photo ${n}`, exact: true }).waitFor({ state: 'detached' })
+  }
+  const filled = (n) => page.locator(`.collage-cell-handle[data-photo-index="${n - 1}"]`).first().waitFor()
+
   // ── Edit: text over the photo ──
   await page.getByRole('button', { name: 'Stills', exact: true }).click()
   await page.getByRole('button', { name: 'Open Photo', exact: true }).first().click()
@@ -93,9 +101,8 @@ test('Stills text tool: boxes over a photo in Edit and on a collage, styled, kep
   // ── Collage: free text anywhere, with snapping guides ──
   await page.getByRole('radio', { name: 'Collage' }).click()
   await page.getByRole('button', { name: 'Postcard' }).click()
-  await page.getByRole('button', { name: 'Remove photo 1' }).waitFor()
-  await page.getByRole('button', { name: 'Add photo 2' }).click()
-  await page.getByRole('button', { name: 'Remove photo 2' }).waitFor()
+  await filled(1)
+  await addFromFiles(2)
   await page.getByRole('radio', { name: /^Text/ }).click()
   const collageBoxes = page.locator('.collage-composer [data-text-id]')
   await page.getByRole('button', { name: 'Add Magazine title' }).click()
@@ -155,6 +162,7 @@ test('Stills text tool: boxes over a photo in Edit and on a collage, styled, kep
     if (await add.count() === 0) break
     const n = await add.count()
     await add.first().click()
+    await page.getByRole('dialog', { name: /^Add / }).getByRole('button', { name: 'Browse files…' }).click()
     await page.waitForFunction((k) => document.querySelectorAll('button[aria-label^="Add photo "]').length < k, n)
   }
   await page.getByRole('radio', { name: '1×' }).click()

@@ -56,6 +56,7 @@ import { TextInspector } from '../components/text/TextInspector'
 import { loadTextFonts } from '../lib/text/fonts'
 import { createTextLayer, drawTextLayers, duplicateTextLayer, layerFromPreset, reorderLayer, sanitizeTextLayer, type TextLayer, type TextPreset } from '../lib/text/layers'
 import { useStillsTextLayers, useStillsTextStore } from '../store/use-stills-text-store'
+import { createSessionSaver, dataUrlBytes, loadStillsSession, pathFromLocalFileUrl, storeSessionFile } from '../lib/photo/stills-session'
 
 interface LoadedPhotoMeta {
   /** Identifies the photo for its text boxes (its file URL, or name and size for pasted images). */
@@ -63,6 +64,16 @@ interface LoadedPhotoMeta {
   name: string
   width: number
   height: number
+  /** Where it was loaded from (a local-file URL or a data URL), to keep a copy for the next launch. */
+  src: string
+}
+
+/** What a saved Edit session puts back on top of a freshly loaded photo. */
+interface EditRestore {
+  key: string
+  editState: unknown
+  /** The mask brush strokes, as a readable PNG path. */
+  maskPath: string | null
 }
 
 const PREVIEW_MAX_DIM = 1920
@@ -328,7 +339,7 @@ export function PhotoEditorPage(): React.JSX.Element {
   }, [renderFrame])
 
   const loadPhotoFromSrc = useCallback(
-    async (src: string, name: string): Promise<void> => {
+    async (src: string, name: string, restore?: EditRestore): Promise<void> => {
       setEngineError(null)
       setRelightStatus(null)
       setAiRelight({ busy: false, active: false, status: null })
@@ -376,7 +387,13 @@ export function PhotoEditorPage(): React.JSX.Element {
         }
 
         const maskCanvas = initNeutralMaskCanvas(dims.width, dims.height)
+        if (restore?.maskPath) {
+          const strokes = await loadHtmlImage(localFileUrl(restore.maskPath)).catch(() => null)
+          if (strokes) maskCanvas.getContext('2d')?.drawImage(strokes, 0, 0, maskCanvas.width, maskCanvas.height)
+        }
         engine.setUserMaskCanvas(maskCanvas)
+        // A saved session: its edits replace the automatic starting point.
+        if (restore) usePhotoEditorStore.getState().restoreEditState(restore.editState)
 
         const focus = autoAnalysisRef.current
           ? {
@@ -389,7 +406,7 @@ export function PhotoEditorPage(): React.JSX.Element {
         // Render live preset thumbnail previews from this exact photo
         const thumbs = engine.renderPresetThumbnails(PHOTO_PRESETS, focus, 136)
         setThumbnails(thumbs)
-        setPhoto({ key: src.startsWith('data:') ? `${name}:${dims.width}x${dims.height}` : src, name, width: dims.width, height: dims.height })
+        setPhoto({ key: restore?.key ?? (src.startsWith('data:') ? `${name}:${dims.width}x${dims.height}` : src), name, width: dims.width, height: dims.height, src })
         setBrowsing(false)
         setZoom(1)
         setPan({ x: 0, y: 0 })
@@ -436,7 +453,7 @@ export function PhotoEditorPage(): React.JSX.Element {
               const focus = { focusX: subject.focusX, focusY: subject.focusY, focusRadius: subject.focusRadius }
               // Move the flash anchor only if the user has not placed it by hand meanwhile.
               const current = usePhotoEditorStore.getState().editState.flash
-              if (current.focusX === autoFocus.focusX && current.focusY === autoFocus.focusY) updateFlash(focus)
+              if (!restore && current.focusX === autoFocus.focusX && current.focusY === autoFocus.focusY) updateFlash(focus)
               setThumbnails(engine.renderPresetThumbnails(PHOTO_PRESETS, focus, 136))
               const count = analysis.faces.length
               setAnalysisVersion((v) => v + 1)
@@ -597,15 +614,79 @@ export function PhotoEditorPage(): React.JSX.Element {
 
   // Changes whenever what Edit would export changes, so Collage can refresh its copy.
   const editVersionRef = useRef(0)
-  const editVersion = useMemo(() => ++editVersionRef.current, [editState, analysisVersion, aiRelight.active, maskRevision, photo])
+  const editVersion = useMemo(() => ++editVersionRef.current, [editState, analysisVersion, aiRelight.active, maskRevision, photo, textLayers, textFontsReady])
   const getCurrentStill = useCallback(async (): Promise<{ bytes: Uint8Array; name: string } | null> => {
     const engine = engineRef.current
     if (!engine || !photo) return null
-    // Without Edit's text boxes: a collage frame crops the photo, and the collage has its own text tool.
-    const { bytes } = await engine.exportFullResolutionBytes(usePhotoEditorStore.getState().editState, { format: 'image/jpeg', quality: 0.94, fileName: photo.name })
+    // With Edit's text boxes drawn in, like an Edit export: the frame shows the photo as edited.
+    const { bytes } = await engine.exportFullResolutionBytes(usePhotoEditorStore.getState().editState, { format: 'image/jpeg', quality: 0.94, fileName: photo.name }, textOverlayForExport)
     renderFrame()
     return { bytes, name: photo.name }
-  }, [photo, renderFrame])
+  }, [photo, renderFrame, textOverlayForExport])
+
+  // ─── Session: Edit survives quitting (photo copy, edits, mask strokes, text, mode) ───
+  const [sessionRestored, setSessionRestored] = useState(false)
+  const editFileRef = useRef<{ photoKey: string; src: string; id: string } | null>(null)
+  const maskFileRef = useRef<{ photoKey: string | null; revision: number; id: string | null }>({ photoKey: null, revision: 0, id: null })
+  const saveEditSession = useMemo(() => createSessionSaver('edit'), [])
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      const saved = await loadStillsSession()
+      const edit = saved?.edit as { v?: number; photo?: { file: string; key: string; name: string } | null; editState?: unknown; textByPhoto?: Record<string, TextLayer[]>; mode?: string; browsing?: boolean; mask?: string | null } | null
+      try {
+        if (cancelled || !saved || !edit || edit.v !== 1) return
+        if (edit.textByPhoto && typeof edit.textByPhoto === 'object') {
+          for (const [key, layers] of Object.entries(edit.textByPhoto)) {
+            if (Array.isArray(layers)) setTextLayersFor(key, () => layers.map((l) => sanitizeTextLayer(l)))
+          }
+        }
+        const path = edit.photo ? saved.files[edit.photo.file] : undefined
+        if (edit.photo && path) {
+          editFileRef.current = { photoKey: edit.photo.key, src: localFileUrl(path), id: edit.photo.file }
+          const maskPath = edit.mask ? saved.files[edit.mask] ?? null : null
+          if (maskPath && edit.mask) maskFileRef.current = { photoKey: edit.photo.key, revision: maskRevision, id: edit.mask }
+          await loadPhotoFromSrc(localFileUrl(path), edit.photo.name, { key: edit.photo.key, editState: edit.editState, maskPath })
+          if (!cancelled) setBrowsing(edit.browsing === true)
+        }
+        if (!cancelled && edit.mode === 'collage') setMode('collage')
+      } finally {
+        if (!cancelled) setSessionRestored(true)
+      }
+    })()
+    return () => { cancelled = true }
+    // Once, on launch.
+  }, [])
+  const textByPhoto = useStillsTextStore((s) => s.byPhoto)
+  useEffect(() => {
+    if (!sessionRestored) return
+    saveEditSession(async () => {
+      let file: string | null = null
+      if (photo) {
+        const kept = editFileRef.current
+        if (kept && kept.photoKey === photo.key && kept.src === photo.src) file = kept.id
+        else {
+          const path = pathFromLocalFileUrl(photo.src)
+          const bytes = path ? null : dataUrlBytes(photo.src)
+          const stored = path ? await storeSessionFile({ path }) : bytes ? await storeSessionFile({ bytes }) : null
+          if (stored) { file = stored.id; editFileRef.current = { photoKey: photo.key, src: photo.src, id: stored.id } }
+        }
+      }
+      // Mask strokes: kept as a small PNG whenever they change; a newly opened photo starts without.
+      if (photo && maskFileRef.current.photoKey !== photo.key) maskFileRef.current = { photoKey: photo.key, revision: maskRevision, id: null }
+      if (photo && maskRevision !== maskFileRef.current.revision && maskCanvasRef.current) {
+        const blob = await new Promise<Blob | null>((r) => maskCanvasRef.current!.toBlob(r, 'image/png'))
+        const stored = blob ? await storeSessionFile({ bytes: new Uint8Array(await blob.arrayBuffer()) }) : null
+        maskFileRef.current = { photoKey: photo.key, revision: maskRevision, id: stored?.id ?? null }
+      }
+      const mask = photo && file ? maskFileRef.current.id : null
+      const textKeep = Object.fromEntries(Object.entries(textByPhoto).filter(([, layers]) => layers.length > 0))
+      return {
+        state: { v: 1, photo: photo && file ? { file, key: photo.key, name: photo.name } : null, editState: usePhotoEditorStore.getState().editState, textByPhoto: textKeep, mode, browsing, mask },
+        files: [file, mask].filter((f): f is string => Boolean(f))
+      }
+    })
+  }, [sessionRestored, photo, editState, textByPhoto, mode, browsing, maskRevision, saveEditSession])
 
   // Photos picked together in the library, handed to Collage in pick order.
   const [collageIncoming, setCollageIncoming] = useState<{ id: number; paths: { path: string; name: string }[] } | null>(null)
@@ -1286,7 +1367,7 @@ export function PhotoEditorPage(): React.JSX.Element {
       {/* Kept mounted in Edit so the collage (and its link to the Edit photo) survives switching back and forth. */}
       <CollageComposer
         active={mode === 'collage'}
-        editPhoto={photo ? { key: photo, version: editVersion } : null}
+        editPhoto={photo ? { key: photo, id: photo.key, version: editVersion } : null}
         getCurrentStill={getCurrentStill}
         incoming={collageIncoming}
       />

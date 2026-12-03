@@ -29,6 +29,8 @@ export interface CollageInput {
   layers?: readonly TextLayer[]
   /** A free text box being typed into is drawn by the editor, not the canvas. */
   hiddenLayerId?: string | null
+  /** False in the live preview, where each empty frame has its own interactive + over the canvas. */
+  placeholderMarks?: boolean
 }
 
 const FONTS: Record<CollageFont, { family: string; weight: number; style: string }> = {
@@ -75,9 +77,10 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   else ctx.rect(x, y, w, h)
 }
 
-function drawPlaceholder(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
+function drawPlaceholder(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, mark = true): void {
   ctx.fillStyle = '#2a2b31'
   ctx.fillRect(x, y, w, h)
+  if (!mark) return
   ctx.strokeStyle = 'rgba(255,255,255,0.32)'
   ctx.lineWidth = Math.max(1.5, Math.min(w, h) * 0.012)
   const s = Math.min(w, h) * 0.12, cx = x + w / 2, cy = y + h / 2
@@ -272,7 +275,7 @@ function drawCell(ctx: CanvasRenderingContext2D, cell: CollageCell, index: numbe
   roundRect(ctx, r.x, r.y, r.w, r.h, radius)
   ctx.clip()
   if (photo) drawCellPhoto(ctx, photo, r, cellAdjust(photo, cell, template, adjust[index]), background)
-  else drawPlaceholder(ctx, r.x, r.y, r.w, r.h)
+  else drawPlaceholder(ctx, r.x, r.y, r.w, r.h, input.placeholderMarks !== false)
   ctx.restore()
   if (cell.outline) {
     // Centred on the edge, so frames that touch share one line of the same weight.

@@ -13,6 +13,7 @@
  */
 
 import { DESIGNED_TEMPLATES } from './designed'
+import { withSafeCaptions } from './safe-area'
 
 export type CollageFont = 'title' | 'subtitle' | 'mono' | 'display' | 'label' | 'caption' | 'grotesk' | 'serif'
 
@@ -186,7 +187,7 @@ const SIMPLE_TEMPLATES: CollageTemplate[] = [
   simple('story-stack-3', 'Story Stack', 'Three photos stacked edge to edge on a story.', 'story', strips(3, 'rows'))
 ]
 
-export const COLLAGE_TEMPLATES: readonly CollageTemplate[] = [
+const ALL_TEMPLATES: readonly CollageTemplate[] = [
   ...SIMPLE_TEMPLATES,
   ...DESIGNED_TEMPLATES,
   {
@@ -304,6 +305,9 @@ export const COLLAGE_TEMPLATES: readonly CollageTemplate[] = [
     ]
   }
 ]
+
+/** Every template, its captions kept clear of the profile-grid crop (safe-area.ts). */
+export const COLLAGE_TEMPLATES: readonly CollageTemplate[] = ALL_TEMPLATES.map(withSafeCaptions)
 
 export function getCollageTemplate(id: string): CollageTemplate | undefined {
   return COLLAGE_TEMPLATES.find((t) => t.id === id)

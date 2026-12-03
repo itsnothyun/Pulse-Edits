@@ -89,9 +89,37 @@ Scrapbook (4 tilted polaroid prints with notes), Polaroid Pair (overlapping then
 Hero: Hero + 3, Hero + 4, Hero Frames (5 outlined squares on a photo). Carousel: Span Two, Span Three,
 Gallery Walk, Seam Frame.
 
-## Open questions for the owner
+## Filling frames (2026-12-03)
 
-- Instagram's profile grid crop (3:4) is the reason captions avoid the outer 34 px; if the account only cares
-  about the feed, the reference positions at x = 46 could move further out.
-- The reference labels are lower-case 20 px. If posts are often read on small phones, 22–24 px is the safer
-  default; the size is editable per caption either way.
+There is no slot tray under the canvas. Each empty frame shows a **+**; clicking it (or the background area, for
+a template with a background layer, labelled "Background") opens a small picker anchored there: **Browse files…**,
+**Use photo from Edit** when a photo is open in Edit, and the 30 most recent photos (the Stills grid's source).
+A recent photo or a file can also be dragged straight onto any frame. A filled frame shows **Replace / Crop /
+Swap / Remove** on hover (or while selected): Swap is a grip dragged onto another frame; Crop opens the frame's
+zoom, straighten, rotate, flip, fit and fill controls in the side pane, and the photo itself can still be dragged
+and scrolled in place. Hover is a soft highlight with the + scaling to 1.05 over ~160 ms (none with reduced
+motion). All of it is DOM over the canvas; the preview draws empty frames without their + and exports never
+contain any of it. "Make collage" from the library grid and the Edit photo's automatic pickup work as before.
+
+## Owner decisions (2026-12-03)
+
+- **Caption size stays 20 px** on the 1080 px page, as in the references.
+- **Captions keep clear of the profile-grid crop, 34 px on each side** of every 4:5 slide (on carousels, of each
+  slide). `src/renderer/lib/photo/collage/safe-area.ts` applies the rule to every 4:5 template at load
+  (`withSafeCaptions`): a caption's anchor (its left edge, centre or right edge, which is the measured position)
+  stays where it was measured unless it lies inside the margin, in which case it moves inward to the margin line;
+  a caption box (its maximum width, which the text is fitted or wrapped to) that reaches past the margin is
+  narrowed. Square and story templates have no side crop and are unchanged.
+- **Checked all 43 templates** (37 of them 4:5; the 24 designed ones all are). No caption anchor was inside the
+  margin, so **no caption moved**; the four caption boxes that reached past it were narrowed, positions unchanged:
+
+  | Template | Caption | Box before (px) | Box after (px) |
+  |---|---|---|---|
+  | Gallery Walk | "No. 2" (left) | 928–1228 | 928–1046 |
+  | Gallery Walk | "No. 4" (left, slide 2) | 1900–2200 | 1900–2126 |
+  | Seamless Story | title "Somewhere new" (left) | 86–1058 | 86–1046 |
+  | Seamless Story | subtitle "We kept driving." (centred at 896) | 248–1544 | 747–1046 |
+
+- **While editing**, a faint dashed guide marks the 34 px margins on every slide, and a free text box dragged on
+  the collage is held inside the safe span of the slide it is on (its turned box, not just its centre). Template
+  captions are not dragged; their boxes are already inside. Guides are page overlays and never reach an export.
