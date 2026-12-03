@@ -5,12 +5,12 @@ const path = require('node:path')
 const { buildSync } = require('esbuild')
 
 const code = buildSync({
-  stdin: { contents: "export * from './src/renderer/lib/photo/collage/templates'; export * from './src/renderer/lib/photo/collage/layout'", resolveDir: path.resolve(__dirname, '..'), loader: 'ts' },
+  stdin: { contents: "export * from './src/renderer/lib/photo/collage/templates'; export * from './src/renderer/lib/photo/collage/layout'; export * from './src/renderer/lib/photo/collage/designed'", resolveDir: path.resolve(__dirname, '..'), loader: 'ts' },
   bundle: true, platform: 'node', format: 'cjs', write: false, logLevel: 'silent'
 }).outputFiles[0].text
 const mod = { exports: {} }
 new Function('module', 'exports', 'require', code)(mod, mod.exports, require)
-const { COLLAGE_TEMPLATES, SLIDE_SIZE, coverCrop, canvasSize, panelTimecode, frameNumber, defaultCellAdjust, clampCellAdjust, panCellAdjust, fitZoom } = mod.exports
+const { COLLAGE_TEMPLATES, COLLAGE_CATEGORIES, SLIDE_SIZE, DESIGN_WIDTH, DESIGN_HEIGHT, templatesForCount, toPixels, coverCrop, canvasSize, panelTimecode, frameNumber, defaultCellAdjust, clampCellAdjust, panCellAdjust, fitZoom } = mod.exports
 
 const EPS = 1e-6
 const inside = (r, slides) => r.x >= -EPS && r.y >= -EPS && r.x + r.w <= slides + EPS && r.y + r.h <= 1 + EPS
@@ -35,9 +35,11 @@ test('every template is well formed: unique ids, cells inside the canvas, photo 
 })
 
 test('cells on one slide do not overlap, and seamless carousels really cross slide edges', () => {
-  for (const t of COLLAGE_TEMPLATES) {
+  for (const t of COLLAGE_TEMPLATES.filter((x) => !x.overlap)) {
     for (let i = 0; i < t.cells.length; i++) for (let j = i + 1; j < t.cells.length; j++) {
       const a = t.cells[i], b = t.cells[j]
+      // Full-bleed background photos sit under the framed ones on purpose.
+      if (a.layer === 'background' || b.layer === 'background') continue
       const overlap = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > EPS && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > EPS
       assert.ok(!overlap, `${t.id}: cells ${i} and ${j} overlap`)
     }
@@ -140,4 +142,97 @@ test('framing: Fit shows the whole photo inside the cell', () => {
   // Rotated 90°, the photo stands up and fits by height.
   const zr = fitZoom(3000, 2000, 400, 800, 90)
   assert.ok(Math.abs(Math.max(2000 * cover * zr / 400, 3000 * cover * zr / 800) - 1) < 1e-6)
+})
+
+// ── Designed templates: exact pixels on 1080 × 1350 ──
+
+const designed = COLLAGE_TEMPLATES.filter((t) => t.size)
+const REFERENCE_LAYOUTS = ['postcard', 'side-notes', 'twin-halves', 'film-row', 'contact-band', 'window-grid', 'film-column', 'side-reel']
+const px = (t, c) => toPixels(c, t, 1)
+
+test('the eight reference layouts and at least twelve originals are there, each in a known category', () => {
+  const ids = designed.map((t) => t.id)
+  for (const id of REFERENCE_LAYOUTS) assert.ok(ids.includes(id), id)
+  assert.ok(designed.length - REFERENCE_LAYOUTS.length >= 12, `${designed.length - REFERENCE_LAYOUTS.length} originals`)
+  const categories = new Set(COLLAGE_CATEGORIES.map((c) => c.id))
+  for (const t of COLLAGE_TEMPLATES) assert.ok(categories.has(t.category), `${t.id}: ${t.category}`)
+  for (const c of ['editorial', 'film', 'frames', 'scrapbook', 'moodboard', 'hero', 'carousel']) {
+    assert.ok(designed.some((t) => t.category === c), `no designed template in ${c}`)
+  }
+  assert.ok(designed.filter((t) => t.category === 'carousel').every((t) => t.slides >= 2))
+})
+
+test('designed geometry lands on whole pixels at 1×, 2× and slide edges', () => {
+  for (const t of designed) {
+    assert.deepEqual(t.size, { width: DESIGN_WIDTH, height: DESIGN_HEIGHT })
+    assert.deepEqual(canvasSize(t), { width: 1080 * t.slides, height: 1350, slideWidth: 1080 })
+    for (const c of t.cells) {
+      for (const [v, unit] of [[c.x, 1080], [c.w, 1080], [c.y, 1350], [c.h, 1350]]) {
+        const p = v * unit
+        assert.ok(Math.abs(p - Math.round(p)) < 1e-6, `${t.id}: ${p} is not a whole pixel`)
+      }
+      // Doubling for a 2× export keeps edges whole too.
+      const a = toPixels(c, t, 2), b = px(t, c)
+      assert.deepEqual([a.x, a.y, a.w, a.h], [b.x * 2, b.y * 2, b.w * 2, b.h * 2], t.id)
+    }
+  }
+})
+
+test('reference layouts keep their measured geometry', () => {
+  const get = (id) => designed.find((t) => t.id === id)
+  const rects = (id) => get(id).cells.map((c) => { const r = px(get(id), c); return [r.x, r.y, r.w, r.h] })
+  assert.deepEqual(rects('postcard'), [[0, 0, 1080, 700], [324, 842, 432, 328]])
+  assert.deepEqual(rects('side-notes'), [[540, 0, 540, 1350], [96, 522, 312, 390]])
+  assert.deepEqual(rects('twin-halves'), [[0, 0, 540, 1350], [540, 0, 540, 1350]])
+  assert.deepEqual(rects('film-column').slice(1), [[440, 171, 200, 252], [440, 423, 200, 252], [440, 675, 200, 252], [440, 927, 200, 252]])
+  // Insets centred on the canvas (the references sit 11–16 px off; see the design notes).
+  for (const id of ['film-row', 'window-grid', 'film-column']) {
+    const insets = get(id).cells.filter((c) => !c.layer).map((c) => px(get(id), c))
+    const left = Math.min(...insets.map((r) => r.x)), right = Math.max(...insets.map((r) => r.x + r.w))
+    assert.equal(left + right, 1080, `${id} is centred`)
+  }
+  // Outlines on the framed layouts, and touching strip frames share one line.
+  assert.ok(get('window-grid').cells.slice(1).every((c) => Math.round(c.outline.width * 1350) === 4))
+})
+
+test('captions stay inside the 3:4 profile-grid crop and on their slide', () => {
+  const crop = (1080 - 1350 * 3 / 4) / 2 // 33.75 px each side
+  for (const t of designed) for (const x of t.texts) {
+    const ax = x.x * 1080, w = x.w * 1080
+    const left = x.align === 'left' ? ax : x.align === 'center' ? ax - w / 2 : ax - w
+    const slide = Math.floor((x.align === 'right' ? ax - 1 : ax) / 1080)
+    const inSlide = (v) => v - slide * 1080
+    if (x.angle) continue
+    // The edge the text is anchored to sits inside the crop; on a single slide the whole box does.
+    if (x.align !== 'right') assert.ok(inSlide(left) >= crop - 1e-6, `${t.id}: ${x.key} starts in the crop`)
+    if (x.align !== 'left') assert.ok(inSlide(left + w) <= 1080 - crop + 1e-6, `${t.id}: ${x.key} ends in the crop`)
+    if (t.slides === 1) assert.ok(left >= crop - 1e-6 && left + w <= 1080 - crop + 1e-6, `${t.id}: ${x.key} box fits the slide`)
+    assert.ok(x.size * 1350 >= 16, `${t.id}: ${x.key} is at least 16 px`)
+  }
+})
+
+test('photo 0 is the background or the hero, so a selection fills it first', () => {
+  for (const t of designed) {
+    const area = (p) => t.cells.filter((c) => c.photo === p).reduce((s, c) => s + c.w * c.h, 0)
+    const zero = t.cells.filter((c) => c.photo === 0)
+    const background = zero.some((c) => c.layer === 'background')
+    const largest = Array.from({ length: t.photos }, (_, i) => area(i)).every((a) => area(0) >= a - 1e-9)
+    assert.ok(background || largest, `${t.id}: photo 0 is neither background nor largest`)
+    // Background cells are never smaller than what is drawn over them.
+    if (t.cells.some((c) => c.layer === 'background')) assert.ok(t.cells.filter((c) => c.layer === 'background').every((c) => c.photo <= 1), t.id)
+  }
+})
+
+test('templates for a photo count: exact fits first, designed before the rest, then the nearest that use every photo', () => {
+  for (const n of [1, 2, 3, 4, 5, 6, 9]) {
+    const list = templatesForCount(n)
+    assert.equal(list.length, COLLAGE_TEMPLATES.length)
+    assert.equal(list[0].photos, n, `first for ${n}`)
+    assert.ok(list[0].size, `a designed template leads for ${n}`)
+    const firstNonExact = list.findIndex((t) => t.photos !== n)
+    assert.ok(list.slice(firstNonExact).every((t) => t.photos !== n), 'exact fits are together at the top')
+    if (firstNonExact >= 0 && list[firstNonExact].photos < n) assert.ok(!list.some((t) => t.photos > n))
+  }
+  // Two photos: the reference diptychs come up.
+  assert.ok(templatesForCount(2).slice(0, 6).map((t) => t.id).includes('side-notes'))
 })

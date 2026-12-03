@@ -10,6 +10,7 @@ import {
   Download,
   Eye,
   ImagePlus,
+  LayoutGrid,
   Loader2,
   Maximize2,
   Paintbrush,
@@ -533,6 +534,25 @@ export function PhotoEditorPage(): React.JSX.Element {
     renderFrame()
     return { bytes, name: photo.name }
   }, [photo, renderFrame])
+
+  // Photos picked together in the library, handed to Collage in pick order.
+  const [collageIncoming, setCollageIncoming] = useState<{ id: number; paths: { path: string; name: string }[] } | null>(null)
+  const [makingCollage, setMakingCollage] = useState(false)
+  const makeCollage = async (items: RecentMediaItem[], clear: () => void): Promise<void> => {
+    if (makingCollage || items.length === 0) return
+    setMakingCollage(true)
+    try {
+      // HEIC and TIFF come back as full-size JPEG copies; originals are never changed.
+      const paths = await Promise.all(items.map(async (item) => ({ path: await getApi().media.openPhoto(item.path), name: item.name })))
+      setCollageIncoming({ id: Date.now(), paths })
+      setMode('collage')
+      clear()
+    } catch (error) {
+      setEngineError(errorMessage(error, 'Could not open those photos.'))
+    } finally {
+      setMakingCollage(false)
+    }
+  }
 
   const [openingRecent, setOpeningRecent] = useState<string | null>(null)
   const openRecentPhoto = async (item: RecentMediaItem): Promise<void> => {
@@ -1184,6 +1204,7 @@ export function PhotoEditorPage(): React.JSX.Element {
         active={mode === 'collage'}
         editPhoto={photo ? { key: photo, version: editVersion } : null}
         getCurrentStill={getCurrentStill}
+        incoming={collageIncoming}
       />
 
       {/* Library: every recent photo, newest first. Picking one opens the editor. */}
@@ -1202,12 +1223,20 @@ export function PhotoEditorPage(): React.JSX.Element {
             className="recent-media--library"
             kind="photo"
             title="All photos"
-            description="Recent photos on this Mac, newest first. Pick one to edit, or drop a photo here."
+            description="Recent photos on this Mac, newest first. Pick one to edit, ⌘-click several to make a collage, or drop a photo here."
             storageKey="stills"
             pageSize={48}
             autoLoadMore
             busyPath={openingRecent}
             onPick={(item) => void openRecentPhoto(item)}
+            selectable
+            selectionActions={(selected, clear) => (
+              <Button size="sm" variant="primary" loading={makingCollage} icon={<LayoutGrid className="h-3.5 w-3.5" />}
+                disabled={selected.length < 2} tooltip={selected.length < 2 ? 'Pick at least two photos' : `Open Collage with these ${selected.length} photos`}
+                onClick={() => void makeCollage(selected, clear)}>
+                Make collage
+              </Button>
+            )}
             actions={(
               <Button
                 aria-label="Open Photo"

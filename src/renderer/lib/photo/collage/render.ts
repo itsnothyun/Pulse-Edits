@@ -1,5 +1,5 @@
 import { canvasSize, clampCellAdjust, defaultCellAdjust, frameNumber, panelTimecode, toPixels, type CellAdjust } from './layout'
-import type { CollageDecor, CollageFont, CollageTemplate, CollageText } from './templates'
+import type { CollageCell, CollageDecor, CollageFont, CollageTemplate, CollageText, CollageTextStyle } from './templates'
 
 export interface CollagePhoto {
   source: CanvasImageSource
@@ -12,8 +12,12 @@ export interface CollagePhoto {
 export interface CollageInput {
   template: CollageTemplate
   photos: (CollagePhoto | null)[]
-  texts?: Partial<Record<CollageText['key'], string>>
-  /** 1 = SLIDE_SIZE (1440 wide); thumbnails use ~0.12. */
+  texts?: Partial<Record<string, string>>
+  /** The user's font, size, alignment and colour per text key. */
+  textStyles?: Partial<Record<string, CollageTextStyle>>
+  /** Paper colour in place of the template's background. */
+  background?: string
+  /** 1 = the template's slide size (1080 or 1440 wide); thumbnails use ~0.15, 2 exports at double size. */
   scale?: number
   /** Grain pattern seed, so re-renders and exports match. */
   seed?: number
@@ -26,8 +30,23 @@ const FONTS: Record<CollageFont, { family: string; weight: number; style: string
   subtitle: { family: 'Geist, system-ui, sans-serif', weight: 600, style: 'normal' },
   mono: { family: '"Geist Mono", ui-monospace, monospace', weight: 500, style: 'normal' },
   display: { family: 'Anton, Impact, sans-serif', weight: 400, style: 'normal' },
-  label: { family: 'Geist, system-ui, sans-serif', weight: 500, style: 'normal' }
+  label: { family: 'Geist, system-ui, sans-serif', weight: 500, style: 'normal' },
+  caption: { family: 'Geist, system-ui, sans-serif', weight: 400, style: 'normal' },
+  grotesk: { family: '"Schibsted Grotesk", Geist, system-ui, sans-serif', weight: 600, style: 'normal' },
+  serif: { family: 'Georgia, "Times New Roman", serif', weight: 400, style: 'normal' }
 }
+
+/** Fonts the caption editor offers, in menu order. */
+export const COLLAGE_FONT_CHOICES: readonly { id: CollageFont; label: string }[] = [
+  { id: 'caption', label: 'Sans' },
+  { id: 'label', label: 'Sans medium' },
+  { id: 'grotesk', label: 'Grotesk' },
+  { id: 'title', label: 'Serif italic' },
+  { id: 'serif', label: 'Serif' },
+  { id: 'mono', label: 'Mono' },
+  { id: 'display', label: 'Condensed' },
+  { id: 'subtitle', label: 'Sans bold' }
+]
 
 /** Make sure the collage fonts are ready before drawing text (call before exporting). */
 export async function ensureCollageFonts(): Promise<void> {
@@ -53,10 +72,37 @@ function drawPlaceholder(ctx: CanvasRenderingContext2D, x: number, y: number, w:
   ctx.stroke()
 }
 
+/** A text with the user's style applied; changing the alignment keeps the text in its box. */
+export function resolveText(t: CollageText, style?: CollageTextStyle): CollageText {
+  if (!style) return t
+  const align = style.align ?? t.align
+  let x = t.x
+  if (align !== t.align) {
+    const left = t.align === 'left' ? t.x : t.align === 'center' ? t.x - t.w / 2 : t.x - t.w
+    x = align === 'left' ? left : align === 'center' ? left + t.w / 2 : left + t.w
+  }
+  return { ...t, x, align, font: style.font ?? t.font, size: style.size ?? t.size, color: style.color ?? t.color }
+}
+
+/** Break text into lines that fit `maxW` (explicit line breaks are kept). */
+function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxW: number): string[] {
+  const lines: string[] = []
+  for (const paragraph of text.split('\n')) {
+    const words = paragraph.split(/\s+/).filter(Boolean)
+    let line = ''
+    for (const word of words) {
+      const next = line ? `${line} ${word}` : word
+      if (line && ctx.measureText(next).width > maxW) { lines.push(line); line = word } else line = next
+    }
+    lines.push(line)
+  }
+  return lines
+}
+
 function drawText(ctx: CanvasRenderingContext2D, t: CollageText, value: string, template: CollageTemplate, scale: number): void {
   if (!value.trim()) return
   const { height, slideWidth } = canvasSize(template, scale)
-  const font = FONTS[t.font]
+  const font = FONTS[t.font] ?? FONTS.caption
   const text = t.uppercase ? value.toUpperCase() : value
   const maxW = t.w * slideWidth
   let size = t.size * height
@@ -66,25 +112,55 @@ function drawText(ctx: CanvasRenderingContext2D, t: CollageText, value: string, 
     ;(ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = `${tracking * size}px`
   }
   apply()
-  // Shrink to fit the text box rather than overflow it.
-  while (ctx.measureText(text).width > maxW && size > 6) { size *= 0.94; apply() }
+  let lines: string[]
+  if (t.wrap) lines = wrapLines(ctx, text, maxW)
+  else {
+    lines = text.split('\n')
+    // Shrink to fit the text box rather than overflow it.
+    const widest = (): number => Math.max(...lines.map((l) => ctx.measureText(l).width))
+    while (widest() > maxW && size > 6) { size *= 0.94; apply() }
+  }
+  const lineHeight = size * (t.lineHeight ?? 1.25)
   ctx.textAlign = t.align
-  ctx.textBaseline = 'middle'
   const x = t.x * slideWidth, y = t.y * height
-  if (t.shadow) { ctx.shadowColor = 'rgba(0,0,0,0.85)'; ctx.shadowBlur = size * 0.35; ctx.shadowOffsetY = size * 0.05 }
+  ctx.save()
+  if (t.angle) { ctx.translate(x, y); ctx.rotate((t.angle * Math.PI) / 180); ctx.translate(-x, -y) }
+  if (t.shadow === 'soft') { ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = Math.max(1, size * 0.25); ctx.shadowOffsetY = Math.max(0.5, size * 0.04) }
+  else if (t.shadow) { ctx.shadowColor = 'rgba(0,0,0,0.85)'; ctx.shadowBlur = size * 0.35; ctx.shadowOffsetY = size * 0.05 }
   ctx.fillStyle = t.color
-  ctx.fillText(text, x, y)
-  ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0
+  if (t.anchor === 'top') {
+    // y is where the capitals start: put the first baseline one cap height below it.
+    ctx.textBaseline = 'alphabetic'
+    const capHeight = ctx.measureText('H').actualBoundingBoxAscent || size * 0.7
+    lines.forEach((line, i) => ctx.fillText(line, x, y + capHeight + i * lineHeight))
+  } else {
+    ctx.textBaseline = 'middle'
+    const top = y - ((lines.length - 1) * lineHeight) / 2
+    lines.forEach((line, i) => ctx.fillText(line, x, top + i * lineHeight))
+  }
+  ctx.restore()
   ;(ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '0px'
 }
 
 function drawDecor(ctx: CanvasRenderingContext2D, d: CollageDecor, template: CollageTemplate, scale: number): void {
   const r = toPixels(d, template, scale)
+  if (d.kind === 'panel') {
+    ctx.save()
+    if (d.shadow) { ctx.shadowColor = 'rgba(0,0,0,0.28)'; ctx.shadowBlur = r.h * 0.02 + 6 * scale; ctx.shadowOffsetY = 4 * scale }
+    ctx.fillStyle = d.color ?? '#ffffff'
+    ctx.fillRect(r.x, r.y, r.w, r.h)
+    ctx.restore()
+    return
+  }
   if (d.kind === 'sprockets') {
-    const hole = r.w * 0.62, gap = hole * 0.9
-    ctx.fillStyle = 'rgba(236, 230, 216, 0.82)'
-    for (let y = r.y + gap * 0.5; y + hole * 0.72 < r.y + r.h; y += hole * 0.72 + gap) {
-      roundRect(ctx, r.x + (r.w - hole) / 2, y, hole, hole * 0.72, hole * 0.16)
+    // Holes along the strip's long side.
+    const across = r.w <= r.h
+    const thick = across ? r.w : r.h, length = across ? r.h : r.w
+    const hole = thick * 0.62, gap = hole * 0.9
+    ctx.fillStyle = d.color ?? 'rgba(236, 230, 216, 0.82)'
+    for (let p = gap * 0.5; p + hole * 0.72 < length; p += hole * 0.72 + gap) {
+      if (across) roundRect(ctx, r.x + (r.w - hole) / 2, r.y + p, hole, hole * 0.72, hole * 0.16)
+      else roundRect(ctx, r.x + p, r.y + (r.h - hole) / 2, hole * 0.72, hole, hole * 0.16)
       ctx.fill()
     }
     return
@@ -97,7 +173,7 @@ function drawDecor(ctx: CanvasRenderingContext2D, d: CollageDecor, template: Col
     ctx.textAlign = 'left'
     ctx.fillText(`${String((d.cell ?? 0) + 1).padStart(2, '0')}   TC ${panelTimecode(d.cell ?? 0)}`, r.x, r.y + r.h / 2)
   } else if (d.kind === 'frame-number') {
-    ctx.fillStyle = '#e39a3b'
+    ctx.fillStyle = d.color ?? '#e39a3b'
     ctx.textAlign = 'left'
     ctx.fillText(frameNumber(d.cell ?? 0), r.x, r.y + r.h / 2)
   } else if (d.kind === 'edge-print') {
@@ -152,9 +228,46 @@ function drawGrain(ctx: CanvasRenderingContext2D, width: number, height: number,
   ctx.restore()
 }
 
+/** Draw one cell: its mat (card), its photo or a placeholder, then its frame line. */
+function drawCell(ctx: CanvasRenderingContext2D, cell: CollageCell, index: number, input: CollageInput, background: string): void {
+  const { template, photos, scale = 1, adjust = [] } = input
+  const { height, slideWidth } = canvasSize(template, scale)
+  const r = toPixels(cell, template, scale)
+  const radius = (cell.radius ?? 0) * slideWidth
+  const photo = photos[cell.photo] ?? null
+  ctx.save()
+  if (cell.angle) {
+    const cx = r.x + r.w / 2, cy = r.y + r.h / 2
+    ctx.translate(cx, cy); ctx.rotate((cell.angle * Math.PI) / 180); ctx.translate(-cx, -cy)
+  }
+  if (cell.mat) {
+    const m = cell.mat
+    ctx.save()
+    if (m.shadow) { ctx.shadowColor = 'rgba(0,0,0,0.22)'; ctx.shadowBlur = 18 * (height / 1350); ctx.shadowOffsetY = 6 * (height / 1350) }
+    ctx.fillStyle = m.color
+    ctx.fillRect(r.x - m.left * height, r.y - m.top * height, r.w + (m.left + m.right) * height, r.h + (m.top + m.bottom) * height)
+    ctx.restore()
+  }
+  ctx.save()
+  roundRect(ctx, r.x, r.y, r.w, r.h, radius)
+  ctx.clip()
+  if (photo) drawCellPhoto(ctx, photo, r, cellAdjust(photo, cell, template, adjust[index]), background)
+  else drawPlaceholder(ctx, r.x, r.y, r.w, r.h)
+  ctx.restore()
+  if (cell.outline) {
+    // Centred on the edge, so frames that touch share one line of the same weight.
+    ctx.strokeStyle = cell.outline.color
+    ctx.lineWidth = Math.max(1, cell.outline.width * height)
+    roundRect(ctx, r.x, r.y, r.w, r.h, radius)
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+
 /** Render the whole collage (all slides side by side) to a canvas. */
 export function renderCollage(input: CollageInput, target?: HTMLCanvasElement): HTMLCanvasElement {
-  const { template, photos, texts = {}, scale = 1, seed = 7, adjust = [] } = input
+  const { template, texts = {}, textStyles = {}, scale = 1, seed = 7 } = input
+  const background = input.background ?? template.background
   const { width, height } = canvasSize(template, scale)
   const canvas = target ?? document.createElement('canvas')
   canvas.width = width
@@ -162,26 +275,17 @@ export function renderCollage(input: CollageInput, target?: HTMLCanvasElement): 
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('Canvas 2D unavailable')
   ctx.imageSmoothingQuality = 'high'
-  ctx.fillStyle = template.background
+  ctx.fillStyle = background
   ctx.fillRect(0, 0, width, height)
 
-  template.cells.forEach((cell, index) => {
-    const r = toPixels(cell, template, scale)
-    const radius = (cell.radius ?? 0) * canvasSize(template, scale).slideWidth
-    const photo = photos[cell.photo] ?? null
-    ctx.save()
-    roundRect(ctx, r.x, r.y, r.w, r.h, radius)
-    ctx.clip()
-    if (photo) {
-      drawCellPhoto(ctx, photo, r, cellAdjust(photo, cell, template, adjust[index]), template.background)
-    } else {
-      drawPlaceholder(ctx, r.x, r.y, r.w, r.h)
-    }
-    ctx.restore()
-  })
+  // Full-bleed background photos first, then panels (paper strips), then the framed photos on top.
+  const order = template.cells.map((cell, index) => ({ cell, index }))
+  for (const { cell, index } of order) if (cell.layer === 'background') drawCell(ctx, cell, index, input, background)
+  for (const d of template.decor ?? []) if (d.kind === 'panel' || d.kind === 'sprockets') drawDecor(ctx, d, template, scale)
+  for (const { cell, index } of order) if (cell.layer !== 'background') drawCell(ctx, cell, index, input, background)
   drawGrain(ctx, width, height, template.grain ?? 0, seed)
-  for (const d of template.decor ?? []) drawDecor(ctx, d, template, scale)
-  for (const t of template.texts) drawText(ctx, t, texts[t.key] ?? t.default, template, scale)
+  for (const d of template.decor ?? []) if (d.kind !== 'panel' && d.kind !== 'sprockets') drawDecor(ctx, d, template, scale)
+  for (const t of template.texts) drawText(ctx, resolveText(t, textStyles[t.key]), texts[t.key] ?? t.default, template, scale)
   return canvas
 }
 

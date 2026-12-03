@@ -1,18 +1,33 @@
 /**
- * Cinematic collage templates for Stills.
+ * Collage templates for Stills.
  *
  * A template is a canvas of one or more slides laid side by side (a carousel
  * swipes across them, so frames may cross slide edges and connect), with photo
  * cells and text layers. All geometry is in slide units: x in [0, slides],
- * y in [0, 1], so 0.5 is half a slide's width or height.
+ * y in [0, 1], so 0.5 is half a slide's width or height. Lengths that are not
+ * positions (text size, outline width, mats) are in slide-height units.
  *
- * Our own designs, built around film language that fits stills pulled from
- * clips: widescreen letterbox frames, subtitles, storyboards, film strips and
- * title cards. Inspired by the carousel/collage category (e.g. crsel.app), not
- * copied from it.
+ * Two families live here: the cinematic set (film language that fits stills
+ * pulled from clips) and the designed set in ./designed.ts, which is authored
+ * in exact pixels on a 1080 × 1350 grid and converted to slide units once.
  */
 
-export type CollageFont = 'title' | 'subtitle' | 'mono' | 'display' | 'label'
+import { DESIGNED_TEMPLATES } from './designed'
+
+export type CollageFont = 'title' | 'subtitle' | 'mono' | 'display' | 'label' | 'caption' | 'grotesk' | 'serif'
+
+export type CollageCategory = 'simple' | 'editorial' | 'film' | 'frames' | 'scrapbook' | 'moodboard' | 'hero' | 'carousel' | 'cinematic'
+
+/** A card under a photo (polaroid, print border), in slide-height units around the photo. */
+export interface CollageMat {
+  top: number
+  right: number
+  bottom: number
+  left: number
+  color: string
+  /** Soft drop shadow under the card. */
+  shadow?: boolean
+}
 
 export interface CollageCell {
   x: number
@@ -23,15 +38,26 @@ export interface CollageCell {
   radius?: number
   /** Which photo fills this cell (index into the photo slots). */
   photo: number
+  /** 'background' cells are drawn first, under everything else (full-bleed photos under insets). */
+  layer?: 'background'
+  /** A thin frame line, centred on the cell edge so touching frames share one line. */
+  outline?: { width: number; color: string }
+  /** Degrees clockwise, around the cell centre (scrapbook prints). */
+  angle?: number
+  mat?: CollageMat
 }
 
 export interface CollageText {
-  /** Slot key, so the user's text survives switching templates. */
-  key: 'title' | 'credit' | 'subtitle1' | 'subtitle2' | 'subtitle3' | 'scene' | 'caption'
+  /** Slot key, so the user's text survives switching templates that share it. */
+  key: string
+  /** Shown in the text editor; defaults to a name derived from the key. */
+  label?: string
   default: string
+  /** Anchor x: the left edge, centre or right edge of the text, by `align`. */
   x: number
+  /** Centre line of the text, or its cap top when `anchor` is 'top'. */
   y: number
-  /** Max width in slide units; text is fitted (shrunk) to it. */
+  /** Max width in slide units; text is fitted (shrunk) or wrapped to it. */
   w: number
   /** Font size in slide-height units. */
   size: number
@@ -41,19 +67,40 @@ export interface CollageText {
   /** Letter spacing in em. */
   tracking?: number
   uppercase?: boolean
-  /** Soft black shadow for text drawn over photos (subtitles). */
-  shadow?: boolean
+  /** Black shadow for text drawn over photos: true for subtitles, 'soft' for small labels. */
+  shadow?: boolean | 'soft'
+  /** 'top': `y` is where the capitals start (designed templates measure captions this way). */
+  anchor?: 'middle' | 'top'
+  /** Wrap onto more lines inside `w` instead of shrinking. */
+  wrap?: boolean
+  /** Line height as a multiple of the size. */
+  lineHeight?: number
+  /** Degrees clockwise around the anchor point. */
+  angle?: number
 }
 
-/** Decorations drawn by the compositor (timecodes, frame numbers, sprocket holes). */
+/** The user's style for one text: what the caption editor changes. */
+export interface CollageTextStyle {
+  font?: CollageFont
+  /** Slide-height units, like CollageText.size. */
+  size?: number
+  align?: CollageText['align']
+  color?: string
+}
+
+/** Decorations drawn by the compositor (timecodes, frame numbers, sprocket holes, paper panels). */
 export interface CollageDecor {
-  kind: 'timecode' | 'frame-number' | 'sprockets' | 'edge-print'
+  kind: 'timecode' | 'frame-number' | 'sprockets' | 'edge-print' | 'panel'
   x: number
   y: number
   w: number
   h: number
   /** For per-cell marks: the cell they label. */
   cell?: number
+  /** Fill for panels, ink for marks. */
+  color?: string
+  /** Soft drop shadow under a panel. */
+  shadow?: boolean
 }
 
 export type CollageFormat = 'post' | 'square' | 'story'
@@ -63,10 +110,13 @@ export interface CollageTemplate {
   name: string
   description: string
   format: CollageFormat
+  category: CollageCategory
   /** Slides side by side; > 1 is an Instagram carousel that swipes seamlessly. */
   slides: number
   background: string
-  /** Number of distinct photos the template takes. */
+  /** The background is plain paper the user may recolour (no full-bleed photo covers it). */
+  paper?: boolean
+  /** Number of distinct photos the template takes. Photo 0 is the background or hero when there is one. */
   photos: number
   cells: CollageCell[]
   texts: CollageText[]
@@ -75,6 +125,10 @@ export interface CollageTemplate {
   grain?: number
   /** Plain edge-to-edge layouts, listed first. */
   simple?: boolean
+  /** Slide size in pixels when it is not the format's default (designed templates: 1080 × 1350). */
+  size?: { width: number; height: number }
+  /** Frames may overlap on purpose (scrapbook prints). */
+  overlap?: boolean
 }
 
 /** Slide size in pixels per format (Instagram's recommended sizes, at 1440 wide). */
@@ -111,7 +165,7 @@ function grid(cols: number, rows: number): CollageCell[] {
 }
 
 function simple(id: string, name: string, description: string, format: CollageFormat, cells: CollageCell[]): CollageTemplate {
-  return { id, name, description, format, slides: 1, background: BLACK, photos: cells.length, cells, texts: [], simple: true }
+  return { id, name, description, format, category: 'simple', slides: 1, background: BLACK, photos: cells.length, cells, texts: [], simple: true }
 }
 
 const SIMPLE_TEMPLATES: CollageTemplate[] = [
@@ -130,11 +184,12 @@ const SIMPLE_TEMPLATES: CollageTemplate[] = [
 
 export const COLLAGE_TEMPLATES: readonly CollageTemplate[] = [
   ...SIMPLE_TEMPLATES,
+  ...DESIGNED_TEMPLATES,
   {
     id: 'widescreen-trio',
     name: 'Widescreen Trio',
     description: 'Three widescreen frames stacked on black, each with a line of dialogue.',
-    format: 'post', slides: 1, background: BLACK, photos: 3, grain: 0.18,
+    format: 'post', category: 'cinematic', slides: 1, background: BLACK, photos: 3, grain: 0.18,
     // Three 2.39:1 frames, 0.8 wide (0.268 tall), each with a subtitle line below.
     cells: [0, 1, 2].map((i) => frame(0.1, 0.05 + i * 0.315, 0.8, SCOPE, POST, i)),
     texts: [0, 1, 2].map((i) => ({
@@ -146,7 +201,7 @@ export const COLLAGE_TEMPLATES: readonly CollageTemplate[] = [
     id: 'opening-title',
     name: 'Opening Title',
     description: 'One widescreen frame with a serif title above and a credit line below.',
-    format: 'post', slides: 1, background: BLACK, photos: 1, grain: 0.2,
+    format: 'post', category: 'cinematic', slides: 1, background: BLACK, photos: 1, grain: 0.2,
     cells: [frame(0.05, 0.3, 0.9, SCOPE, POST, 0)],
     texts: [
       { key: 'title', default: 'The Long Weekend', x: 0.5, y: 0.2, w: 0.86, size: 0.075, font: 'title', align: 'center', color: WHITE },
@@ -157,7 +212,7 @@ export const COLLAGE_TEMPLATES: readonly CollageTemplate[] = [
     id: 'storyboard',
     name: 'Storyboard',
     description: 'Six 16:9 panels with timecodes and a scene header, like a shot list.',
-    format: 'post', slides: 1, background: '#f1eee6', photos: 6,
+    format: 'post', category: 'cinematic', slides: 1, background: '#f1eee6', photos: 6,
     cells: [0, 1, 2, 3, 4, 5].map((i) => frame(0.06 + (i % 2) * 0.46, 0.13 + Math.floor(i / 2) * 0.285, 0.42, WIDE, POST, i, 0.008)),
     texts: [
       { key: 'scene', default: 'Scene 01 · Interior · Night', x: 0.06, y: 0.075, w: 0.88, size: 0.022, font: 'mono', align: 'left', color: '#2a2a2a', uppercase: true, tracking: 0.08 }
@@ -168,7 +223,7 @@ export const COLLAGE_TEMPLATES: readonly CollageTemplate[] = [
     id: 'two-shot',
     name: 'Two Shot',
     description: 'Two 16:9 frames with subtitles over the picture, like a scene in conversation.',
-    format: 'post', slides: 1, background: BLACK, photos: 2, grain: 0.16,
+    format: 'post', category: 'cinematic', slides: 1, background: BLACK, photos: 2, grain: 0.16,
     cells: [frame(0, 0.06, 1, WIDE, POST, 0), frame(0, 0.06 + 1 / WIDE * POST + 0.02, 1, WIDE, POST, 1)],
     texts: [
       { key: 'subtitle1', default: 'Did you see that?', x: 0.5, y: 0.06 + 1 / WIDE * POST - 0.05, w: 0.86, size: 0.028, font: 'subtitle', align: 'center', color: SUB, shadow: true },
@@ -179,7 +234,7 @@ export const COLLAGE_TEMPLATES: readonly CollageTemplate[] = [
     id: 'film-strip',
     name: 'Film Strip',
     description: 'Four frames on a strip of film with sprocket holes and frame numbers, for stories.',
-    format: 'story', slides: 1, background: '#121110', photos: 4, grain: 0.22,
+    format: 'story', category: 'cinematic', slides: 1, background: '#121110', photos: 4, grain: 0.22,
     // Four 3:2 frames, 0.6 wide (0.225 tall), 0.245 apart.
     cells: [0, 1, 2, 3].map((i) => frame(0.2, 0.02 + i * 0.245, 0.6, 3 / 2, STORY, i, 0.006)),
     texts: [],
@@ -193,7 +248,7 @@ export const COLLAGE_TEMPLATES: readonly CollageTemplate[] = [
     id: 'diptych',
     name: 'Diptych',
     description: 'Two tall frames side by side with a thin gap and a small caption.',
-    format: 'square', slides: 1, background: BLACK, photos: 2, grain: 0.12,
+    format: 'square', category: 'cinematic', slides: 1, background: BLACK, photos: 2, grain: 0.12,
     cells: [{ x: 0.04, y: 0.06, w: 0.45, h: 0.8, photo: 0 }, { x: 0.51, y: 0.06, w: 0.45, h: 0.8, photo: 1 }],
     texts: [{ key: 'caption', default: 'Before / After', x: 0.5, y: 0.92, w: 0.9, size: 0.03, font: 'title', align: 'center', color: WHITE }]
   },
@@ -201,7 +256,7 @@ export const COLLAGE_TEMPLATES: readonly CollageTemplate[] = [
     id: 'contact-sheet',
     name: 'Contact Sheet',
     description: 'Twelve small frames with frame numbers and edge print, like a developed roll.',
-    format: 'post', slides: 1, background: '#0d0d0c', photos: 12, grain: 0.2,
+    format: 'post', category: 'cinematic', slides: 1, background: '#0d0d0c', photos: 12, grain: 0.2,
     cells: Array.from({ length: 12 }, (_, i) => frame(0.05 + (i % 3) * 0.305, 0.08 + Math.floor(i / 3) * 0.215, 0.29, 3 / 2, POST, i)),
     texts: [],
     decor: [
@@ -213,7 +268,7 @@ export const COLLAGE_TEMPLATES: readonly CollageTemplate[] = [
     id: 'reel-cover',
     name: 'Reel Cover',
     description: 'A widescreen frame centred on a tall cover with a bold title, for Reels and stories.',
-    format: 'story', slides: 1, background: BLACK, photos: 1, grain: 0.16,
+    format: 'story', category: 'cinematic', slides: 1, background: BLACK, photos: 1, grain: 0.16,
     cells: [frame(0, 0.36, 1, SCOPE, STORY, 0)],
     texts: [
       { key: 'title', default: 'NIGHT SHIFT', x: 0.5, y: 0.3, w: 0.9, size: 0.06, font: 'display', align: 'center', color: WHITE, tracking: 0.02 },
@@ -224,7 +279,7 @@ export const COLLAGE_TEMPLATES: readonly CollageTemplate[] = [
     id: 'panorama',
     name: 'Panorama',
     description: 'One photo across three slides that swipe as a single seamless picture.',
-    format: 'post', slides: 3, background: BLACK, photos: 1,
+    format: 'post', category: 'carousel', slides: 3, background: BLACK, photos: 1,
     cells: [{ x: 0, y: 0, w: 3, h: 1, photo: 0 }],
     texts: []
   },
@@ -232,7 +287,7 @@ export const COLLAGE_TEMPLATES: readonly CollageTemplate[] = [
     id: 'seamless-story',
     name: 'Seamless Story',
     description: 'A three-slide carousel where frames cross the slide edges, so each swipe continues the scene.',
-    format: 'post', slides: 3, background: BLACK, photos: 3, grain: 0.16,
+    format: 'post', category: 'carousel', slides: 3, background: BLACK, photos: 3, grain: 0.16,
     // Frame 1 spans slides 1–2, frame 2 spans slides 2–3, frame 3 closes on slide 3.
     cells: [
       frame(0.08, 0.16, 1.5, WIDE, POST, 0),
@@ -248,4 +303,31 @@ export const COLLAGE_TEMPLATES: readonly CollageTemplate[] = [
 
 export function getCollageTemplate(id: string): CollageTemplate | undefined {
   return COLLAGE_TEMPLATES.find((t) => t.id === id)
+}
+
+/** Gallery sections, in order. */
+export const COLLAGE_CATEGORIES: readonly { id: CollageCategory; label: string }[] = [
+  { id: 'simple', label: 'Simple' },
+  { id: 'editorial', label: 'Editorial' },
+  { id: 'frames', label: 'Framed on a photo' },
+  { id: 'film', label: 'Film strips & contact sheets' },
+  { id: 'hero', label: 'Hero + photos' },
+  { id: 'moodboard', label: 'Mood boards' },
+  { id: 'scrapbook', label: 'Scrapbook' },
+  { id: 'carousel', label: 'Carousel' },
+  { id: 'cinematic', label: 'Cinematic' }
+]
+
+/**
+ * Templates ordered for a set of `count` photos: exact fits first (designed
+ * ones before the rest), then the nearest counts that use every photo, then
+ * those that leave photos out.
+ */
+export function templatesForCount(count: number, templates: readonly CollageTemplate[] = COLLAGE_TEMPLATES): CollageTemplate[] {
+  const rank = (t: CollageTemplate): number => {
+    if (t.photos === count) return t.size ? 0 : 1
+    if (t.photos > count) return 2 + (t.photos - count)
+    return 100 + (count - t.photos)
+  }
+  return [...templates].sort((a, b) => rank(a) - rank(b))
 }
