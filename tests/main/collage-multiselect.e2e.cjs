@@ -93,7 +93,7 @@ test('Stills: pick several photos, Make collage fills a template in pick order a
   // A three-slide carousel: background across all slides, a framed photo on each.
   await pane.getByRole('button', { name: /^Span Three/ }).first().click()
   await slots.getByText('Background').waitFor()
-  await pane.getByRole('radio', { name: 'Text', exact: true }).click()
+  await pane.getByRole('radio', { name: 'Captions', exact: true }).click()
   await page.getByLabel('Title', { exact: true }).fill('Weekend away')
   await page.waitForTimeout(400)
   await shot('3-span-three')
@@ -116,7 +116,7 @@ test('Stills: pick several photos, Make collage fills a template in pick order a
   // Caption styling: size and alignment change the text, and the reference layouts are all here.
   await pane.getByRole('radio', { name: 'Layouts', exact: true }).click()
   await pane.getByRole('button', { name: /^Postcard/ }).first().click()
-  await pane.getByRole('radio', { name: 'Text & paper', exact: true }).click()
+  await pane.getByRole('radio', { name: 'Captions & paper', exact: true }).click()
   await pane.getByRole('button', { name: 'Sand paper' }).click()
   await page.getByLabel('Caption below size in pixels').fill('28')
   await pane.getByRole('radiogroup', { name: 'Caption below alignment' }).getByRole('radio').first().click()

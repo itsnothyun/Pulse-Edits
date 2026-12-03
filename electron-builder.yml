@@ -39,6 +39,8 @@ extraResources:
     to: THIRD_PARTY_NOTICES.md
   - from: src/renderer/assets/fonts/Geist-OFL.txt
     to: Geist-OFL.txt
+  - from: src/renderer/assets/fonts/text/licenses
+    to: text-fonts-licenses
   - from: bridge
     to: bridge
     filter:

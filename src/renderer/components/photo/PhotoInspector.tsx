@@ -30,7 +30,7 @@ import { TextInput } from '../ui/Field'
 import { PhotoSlider } from './PhotoSlider'
 import { AiRelightPanel, type AiRelightPanelProps } from './AiRelightPanel'
 
-export type PhotoInspectorTab = 'presets' | 'flash' | 'clean' | 'adjust'
+export type PhotoInspectorTab = 'presets' | 'flash' | 'clean' | 'adjust' | 'text'
 
 interface PhotoInspectorProps {
   tab: PhotoInspectorTab
@@ -48,6 +48,8 @@ interface PhotoInspectorProps {
   onRunFlashAnalysis: () => void
   onClearMask: () => void
   onImportCube: () => void
+  /** The text tool's controls, shown in the Text tab. */
+  textPanel?: React.ReactNode
 }
 
 function describeFlashDirection(lightX: number, lightY: number): string {
@@ -72,7 +74,8 @@ export function PhotoInspector({
   onResetFlashDirection,
   onRunFlashAnalysis,
   onClearMask,
-  onImportCube
+  onImportCube,
+  textPanel
 }: PhotoInspectorProps): React.JSX.Element {
   const bodyRef = useRef<HTMLDivElement>(null)
   const tabIdPrefix = useId()
@@ -184,7 +187,8 @@ export function PhotoInspector({
             { value: 'presets', label: 'Presets' },
             { value: 'flash', label: 'Spotlight' },
             { value: 'clean', label: 'Clean' },
-            { value: 'adjust', label: 'Adjust' }
+            { value: 'adjust', label: 'Adjust' },
+            { value: 'text', label: 'Text' }
           ]}
         />
       </div>
@@ -977,6 +981,8 @@ export function PhotoInspector({
             </section>
           </>
         )}
+
+        {tab === 'text' && textPanel}
       </div>
     </aside>
   )

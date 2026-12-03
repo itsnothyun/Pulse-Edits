@@ -58,7 +58,7 @@ test('Stills → Collage: fill a template from Edit and Open, save its slides to
   await page.getByRole('button', { name: 'Try Seamless Story' }).click()
   await page.getByRole('button', { name: 'Add photo 3' }).click()
   await page.getByRole('button', { name: 'Remove photo 3' }).waitFor()
-  await page.getByRole('radio', { name: 'Text', exact: true }).click()
+  await page.getByRole('radio', { name: 'Captions', exact: true }).click()
   await page.getByLabel('Title', { exact: true }).fill('Night drive')
   await page.getByRole('radio', { name: 'Layouts', exact: true }).click()
   await shot('collage-seamless-story')

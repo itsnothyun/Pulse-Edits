@@ -1,5 +1,7 @@
 import { canvasSize, clampCellAdjust, defaultCellAdjust, frameNumber, panelTimecode, toPixels, type CellAdjust } from './layout'
 import type { CollageCell, CollageDecor, CollageFont, CollageTemplate, CollageText, CollageTextStyle } from './templates'
+import { getTextFont, loadTextFonts, nearestWeight, textFontFamily } from '../../text/fonts'
+import { drawTextLayers, type TextLayer } from '../../text/layers'
 
 export interface CollagePhoto {
   source: CanvasImageSource
@@ -23,6 +25,10 @@ export interface CollageInput {
   seed?: number
   /** The user's framing per cell (index into template.cells); cover framing when missing. */
   adjust?: (CellAdjust | null | undefined)[]
+  /** Free text boxes from the text tool, drawn over everything (first = bottom). */
+  layers?: readonly TextLayer[]
+  /** A free text box being typed into is drawn by the editor, not the canvas. */
+  hiddenLayerId?: string | null
 }
 
 const FONTS: Record<CollageFont, { family: string; weight: number; style: string }> = {
@@ -51,7 +57,16 @@ export const COLLAGE_FONT_CHOICES: readonly { id: CollageFont; label: string }[]
 /** Make sure the collage fonts are ready before drawing text (call before exporting). */
 export async function ensureCollageFonts(): Promise<void> {
   if (typeof document === 'undefined' || !document.fonts) return
-  await Promise.all(Object.values(FONTS).map((f) => document.fonts.load(`${f.style} ${f.weight} 48px ${f.family}`).catch(() => [])))
+  await Promise.all([
+    ...Object.values(FONTS).map((f) => document.fonts.load(`${f.style} ${f.weight} 48px ${f.family}`).catch(() => [])),
+    loadTextFonts()
+  ])
+}
+
+/** CSS for previewing a template font's name in a menu. */
+export function collageFontCss(id: CollageFont): { fontFamily: string; fontWeight: number; fontStyle: string } {
+  const f = FONTS[id] ?? FONTS.caption
+  return { fontFamily: f.family, fontWeight: f.weight, fontStyle: f.style }
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
@@ -81,7 +96,9 @@ export function resolveText(t: CollageText, style?: CollageTextStyle): CollageTe
     const left = t.align === 'left' ? t.x : t.align === 'center' ? t.x - t.w / 2 : t.x - t.w
     x = align === 'left' ? left : align === 'center' ? left + t.w / 2 : left + t.w
   }
-  return { ...t, x, align, font: style.font ?? t.font, size: style.size ?? t.size, color: style.color ?? t.color }
+  // A template font chosen after a library font clears it (fontId: null).
+  const fontId = style.fontId === null ? undefined : style.fontId ?? (style.font ? undefined : t.fontId)
+  return { ...t, x, align, font: style.font ?? t.font, fontId, size: style.size ?? t.size, color: style.color ?? t.color }
 }
 
 /** Break text into lines that fit `maxW` (explicit line breaks are kept). */
@@ -102,7 +119,10 @@ function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxW: number): s
 function drawText(ctx: CanvasRenderingContext2D, t: CollageText, value: string, template: CollageTemplate, scale: number): void {
   if (!value.trim()) return
   const { height, slideWidth } = canvasSize(template, scale)
-  const font = FONTS[t.font] ?? FONTS.caption
+  const lib = t.fontId ? getTextFont(t.fontId) : null
+  const font = lib
+    ? { family: textFontFamily(lib), weight: nearestWeight(lib, FONTS[t.font]?.weight ?? 400), style: 'normal' }
+    : FONTS[t.font] ?? FONTS.caption
   const text = t.uppercase ? value.toUpperCase() : value
   const maxW = t.w * slideWidth
   let size = t.size * height
@@ -264,6 +284,12 @@ function drawCell(ctx: CanvasRenderingContext2D, cell: CollageCell, index: numbe
   ctx.restore()
 }
 
+/** The page free text boxes live on: the whole canvas (all slides) at scale 1. */
+export function collagePage(template: CollageTemplate): { w: number; h: number } {
+  const { width, height } = canvasSize(template, 1)
+  return { w: width, h: height }
+}
+
 /** Render the whole collage (all slides side by side) to a canvas. */
 export function renderCollage(input: CollageInput, target?: HTMLCanvasElement): HTMLCanvasElement {
   const { template, texts = {}, textStyles = {}, scale = 1, seed = 7 } = input
@@ -286,6 +312,9 @@ export function renderCollage(input: CollageInput, target?: HTMLCanvasElement): 
   drawGrain(ctx, width, height, template.grain ?? 0, seed)
   for (const d of template.decor ?? []) if (d.kind !== 'panel' && d.kind !== 'sprockets') drawDecor(ctx, d, template, scale)
   for (const t of template.texts) drawText(ctx, resolveText(t, textStyles[t.key]), texts[t.key] ?? t.default, template, scale)
+  if (input.layers?.length) {
+    drawTextLayers(ctx, input.layers, { page: collagePage(template), scale: width / canvasSize(template, 1).width, hiddenId: input.hiddenLayerId })
+  }
   return canvas
 }
 
