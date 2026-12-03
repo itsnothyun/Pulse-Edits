@@ -3,8 +3,8 @@
 The renderer's WebGL pipeline relights, grades and smooths skin in real time,
 but it only sees colours. This pass runs once per image, locally (no network),
 and gives it what colour alone cannot: where the faces are, a skin model fitted
-to those faces, and a soft subject matte. Meitu splits Flash the same way: a
-one-off analysis, then an instant intensity slider.
+to those faces, and a soft subject matte. Flash is split the same way: a
+one-off analysis here, then an instant intensity slider in the renderer.
 
 - Faces: the bundled YuNet detector with five landmarks per face.
 - Skin: a Gaussian in CrCb fitted to each face's own cheeks and forehead, so it

@@ -2,12 +2,11 @@ import { clamp, smoothstep } from './types'
 import { rgbLuma } from './color-science'
 
 /**
- * Stills "Looks": colour grades modelled on the filter families popular in
- * mobile photo apps such as Meitu (美图秀秀) — film negative, instant film, Japanese "airy" and magazine
- * styles, cream, hazy, retro summer, cool summer, food, scenery, mono and a
- * traditional-colour palette. Meitu publishes no colour data, so each look is
- * our own grade built from the published descriptions and user recipes
- * (see docs/research/meitu-filter-looks.md); names are our own.
+ * Stills "Looks": our own colour grades for the everyday photo genres — film
+ * negative, instant film, airy daylight and magazine styles, cream, hazy,
+ * retro summer, cool summer, food, scenery, mono and a traditional-colour
+ * palette. Every curve, tint and band below was set by eye on our own sample
+ * photos; names are our own.
  *
  * Every transform maps display RGB in [0, 1] to [0, 1]; they are baked into
  * 3D LUTs, and the editor's skin protection keeps faces natural on top.
@@ -46,7 +45,7 @@ function hslToRgb(h: number, s: number, l: number): Rgb {
   return [f(hue + 1 / 3), f(hue), f(hue - 1 / 3)]
 }
 
-/** One band of a selective-colour (HSL) panel, like Meitu's HSL tool. */
+/** One band of a selective-colour (HSL) panel. */
 export interface HueBand {
   /** Band centre in degrees (0 red, 30 orange, 55 yellow, 120 green, 185 cyan, 220 blue, 300 magenta). */
   hue: number
@@ -136,7 +135,7 @@ export function splitTone(r: number, g: number, b: number, shadow: Rgb, highligh
   ]
 }
 
-/** Soft shoulder above `knee`: highlights compress instead of clipping (Meitu "高光" pull). */
+/** Soft shoulder above `knee`: highlights compress instead of clipping (a highlights pull). */
 export function shoulder(v: number, knee: number, amount: number): number {
   if (v <= knee) return v
   const t = (v - knee) / (1 - knee)
@@ -153,7 +152,7 @@ export const each = (c: Rgb, fn: (v: number) => number): Rgb => [fn(c[0]), fn(c[
 // ─── Looks ───────────────────────────────────────────────────────────────────
 
 export const LOOK_TRANSFORMS: Record<string, LookTransform> = {
-  // Film negative (Meitu's most-recommended "classic negative" family): teal
+  // Film negative: teal
   // shadows, amber highlights, olive greens, deep reds, cyan-leaning blues.
   'look-street-negative': (r, g, b) => {
     let c = selectiveColor(r, g, b, [
@@ -168,7 +167,7 @@ export const LOOK_TRANSFORMS: Record<string, LookTransform> = {
     return saturate(...c, 0.9)
   },
 
-  // Instant film ("mini" family): punchy mids, faded milky blacks with a green
+  // Instant film: punchy mids, faded milky blacks with a green
   // cast, creamy warm whites; "a bit aged, cinematic".
   'look-instant-fade': (r, g, b) => {
     let c = each([r, g, b], (v) => contrast(v, 0.24, 0.5))
@@ -178,7 +177,7 @@ export const LOOK_TRANSFORMS: Record<string, LookTransform> = {
     return saturate(...c, 0.9)
   },
 
-  // Japanese airy ("日系轻透", the phone-camera look): bright, low contrast,
+  // Airy daylight (the bright phone-camera look): bright, low contrast,
   // clean cool whites, soft pastel colour, slightly pink skin.
   'look-airy-daylight': (r, g, b) => {
     let c = each([r, g, b], (v) => contrast(gamma(v, 1.13), -0.14, 0.55))
@@ -192,7 +191,7 @@ export const LOOK_TRANSFORMS: Record<string, LookTransform> = {
     return saturate(...c, 0.88)
   },
 
-  // Japanese magazine ("日杂"): faded, desaturated, green-cyan shadows, warm paper whites.
+  // Magazine: faded, desaturated, green-cyan shadows, warm paper whites.
   'look-magazine': (r, g, b) => {
     let c = each([r, g, b], (v) => gamma(v, 1.08))
     c = fade(...c, 0.06, 0.03, [-0.012, 0.018, 0.012])
@@ -205,7 +204,7 @@ export const LOOK_TRANSFORMS: Record<string, LookTransform> = {
     return saturate(...c, 0.78)
   },
 
-  // Cream ("奶油"): milky ivory lift, soft contrast, peach skin, muted greens.
+  // Cream: milky ivory lift, soft contrast, peach skin, muted greens.
   'look-cream': (r, g, b) => {
     let c = each([r, g, b], (v) => contrast(v, -0.1, 0.5))
     c = fade(...c, 0.07, 0.02, [0.012, 0.008, -0.004])
@@ -218,36 +217,33 @@ export const LOOK_TRANSFORMS: Record<string, LookTransform> = {
     return saturate(...c, 0.86)
   },
 
-  // Hazy afternoon (user recipe: brightness -10, contrast -5, saturation -8,
-  // soft film light 60%, noise +6): warm haze over lowered contrast.
+  // Hazy afternoon: warm haze over lowered contrast, like shooting into low sun.
   'look-hazy-afternoon': (r, g, b) => {
-    let c = each([r, g, b], (v) => contrast(v * 0.94, -0.08, 0.5))
-    c = whiteBalance(...c, 0.06)
-    c = fade(...c, 0.05, 0.03, [0.018, 0.01, -0.004])
-    c = each(c, (v) => shoulder(v, 0.7, 0.4))
-    return saturate(...c, 0.9)
+    let c = each([r, g, b], (v) => contrast(v * 0.95, -0.12, 0.52))
+    c = whiteBalance(...c, 0.07, 0.01)
+    c = fade(...c, 0.055, 0.025, [0.02, 0.012, -0.002])
+    c = each(c, (v) => shoulder(v, 0.68, 0.45))
+    return saturate(...c, 0.88)
   },
 
-  // Retro summer film (user recipe: warmth +21, contrast +22, saturation -50,
-  // grain +55, sharpen +20): warm, punchy, heavily desaturated orange-teal.
+  // Retro summer film: warm, punchy, heavily desaturated orange-teal.
   'look-retro-summer': (r, g, b) => {
-    let c = whiteBalance(r, g, b, 0.21)
-    c = each(c, (v) => contrast(v, 0.22, 0.48))
-    c = selectiveColor(...c, [{ hue: 55, width: 30, shift: -10, sat: 1.1 }, { hue: 200, width: 45, shift: -8, sat: 1.2 }])
-    c = saturate(...c, 0.55)
-    return fade(...c, 0.03, 0.01, [0.01, 0.004, 0])
+    let c = whiteBalance(r, g, b, 0.17)
+    c = each(c, (v) => contrast(v, 0.26, 0.47))
+    c = selectiveColor(...c, [{ hue: 50, width: 32, shift: -8, sat: 1.12 }, { hue: 195, width: 45, shift: -6, sat: 1.25 }])
+    c = saturate(...c, 0.62)
+    return fade(...c, 0.035, 0.012, [0.012, 0.005, 0])
   },
 
-  // Soft glow (user recipe: contrast -38, highlights -58, saturation -28,
-  // warmth +6, reds/magentas up, film soft-light +45): luminous and gentle.
+  // Soft glow: luminous and gentle, low contrast with rosy reds kept alive.
   'look-soft-glow': (r, g, b) => {
-    let c = each([r, g, b], (v) => shoulder(contrast(v, -0.3, 0.5), 0.55, 0.58))
-    c = whiteBalance(...c, 0.06)
-    c = selectiveColor(...c, [{ hue: 350, width: 35, sat: 1.25 }, { hue: 315, width: 30, sat: 1.2 }])
-    return saturate(...c, 0.72)
+    let c = each([r, g, b], (v) => shoulder(contrast(v, -0.26, 0.52), 0.58, 0.55))
+    c = whiteBalance(...c, 0.045, 0.015)
+    c = selectiveColor(...c, [{ hue: 352, width: 32, sat: 1.2 }, { hue: 320, width: 28, sat: 1.15 }])
+    return saturate(...c, 0.76)
   },
 
-  // Autumn field ("秋野": warm film for autumn portraits): amber, olive-orange foliage.
+  // Autumn field (warm film for autumn portraits): amber, olive-orange foliage.
   'look-autumn-field': (r, g, b) => {
     let c = whiteBalance(r, g, b, 0.12)
     c = selectiveColor(...c, [
@@ -260,7 +256,7 @@ export const LOOK_TRANSFORMS: Record<string, LookTransform> = {
     return fade(...c, 0.035, 0.015)
   },
 
-  // Blue summer ("蓝调夏日": fresh cool tones for sea and sky).
+  // Blue summer: fresh cool tones for sea and sky.
   'look-blue-summer': (r, g, b) => {
     let c = whiteBalance(r, g, b, -0.1)
     c = each(c, (v) => contrast(gamma(v, 1.05), 0.08, 0.5))
@@ -272,7 +268,7 @@ export const LOOK_TRANSFORMS: Record<string, LookTransform> = {
     return fade(...c, 0.02, 0, [-0.006, 0.002, 0.012])
   },
 
-  // Fresh ("清新/元气"): bright, clean whites, lively spring greens and skies.
+  // Fresh: bright, clean whites, lively spring greens and skies.
   'look-fresh': (r, g, b) => {
     let c = each([r, g, b], (v) => contrast(gamma(v, 1.07), 0.06, 0.5))
     c = whiteBalance(...c, -0.03)
@@ -284,7 +280,7 @@ export const LOOK_TRANSFORMS: Record<string, LookTransform> = {
     return saturate(...c, 1.05)
   },
 
-  // Food ("美食"): warm, appetising reds/oranges/yellows, more depth.
+  // Food: warm, appetising reds/oranges/yellows, more depth.
   'look-tasty': (r, g, b) => {
     let c = whiteBalance(r, g, b, 0.08)
     c = selectiveColor(...c, [
@@ -296,7 +292,7 @@ export const LOOK_TRANSFORMS: Record<string, LookTransform> = {
     return each(c, (v) => contrast(v, 0.15, 0.47))
   },
 
-  // Scenery ("风景"): deeper skies, vivid foliage, crisp contrast.
+  // Scenery: deeper skies, vivid foliage, crisp contrast.
   'look-vivid-scenery': (r, g, b) => {
     const c = selectiveColor(r, g, b, [
       { hue: 215, width: 45, sat: 1.25, light: -0.05 },
@@ -330,7 +326,7 @@ export const LOOK_TRANSFORMS: Record<string, LookTransform> = {
   },
   // ─── Second wave: more of the popular families ───────────────────────────
 
-  // Peach (蜜桃): rosy-peach highlights, soft contrast, pastel greens.
+  // Peach: rosy-peach highlights, soft contrast, pastel greens.
   'look-peach': (r, g, b) => {
     let c = each([r, g, b], (v) => contrast(v, -0.08, 0.5))
     c = whiteBalance(...c, 0.05, 0.06)
@@ -366,7 +362,7 @@ export const LOOK_TRANSFORMS: Record<string, LookTransform> = {
     return each(c, (v) => shoulder(contrast(v, 0.1, 0.48), 0.75, 0.35))
   },
 
-  // Pastel (马卡龙): bright, soft, every colour lightened towards candy tones.
+  // Pastel: bright, soft, every colour lightened towards candy tones.
   'look-pastel': (r, g, b) => {
     let c = each([r, g, b], (v) => contrast(gamma(v, 1.1), -0.2, 0.55))
     c = selectiveColor(...c, [
@@ -379,7 +375,7 @@ export const LOOK_TRANSFORMS: Record<string, LookTransform> = {
     return saturate(...c, 0.78)
   },
 
-  // Neon city (夜景): teal shadows, magenta highlights, electric blues; skin kept by protection.
+  // Neon city: teal shadows, magenta highlights, electric blues; skin kept by protection.
   'look-neon-city': (r, g, b) => {
     let c = whiteBalance(r, g, b, -0.08)
     c = splitTone(...c, [-0.03, 0.01, 0.04], [0.03, -0.01, 0.03])
@@ -391,14 +387,14 @@ export const LOOK_TRANSFORMS: Record<string, LookTransform> = {
     return each(c, (v) => contrast(v, 0.2, 0.45))
   },
 
-  // Sepia (复古棕): warm brown monochrome with cream paper highlights.
+  // Sepia: warm brown monochrome with cream paper highlights.
   'look-sepia': (r, g, b) => {
     const y = contrast(clamp(0.3 * r + 0.59 * g + 0.11 * b, 0, 1), 0.12, 0.48)
     const c: Rgb = [clamp(y * 1.07 + 0.02, 0, 1), clamp(y * 0.97 + 0.01, 0, 1), clamp(y * 0.82 + 0.01, 0, 1)]
     return fade(...c, 0.04, 0.02, [0.008, 0.004, 0.0])
   },
 
-  // Sakura (樱花): pink blossom highlights, minty greens, bright and fresh.
+  // Sakura: pink blossom highlights, minty greens, bright and fresh.
   'look-sakura': (r, g, b) => {
     let c = each([r, g, b], (v) => gamma(v, 1.06))
     c = splitTone(...c, [-0.004, 0.004, 0.012], [0.026, 0.0, 0.016])
