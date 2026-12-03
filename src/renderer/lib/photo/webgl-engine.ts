@@ -1793,7 +1793,12 @@ export class StillsEngine {
    * so a 48 MP photo exported through the canvas came out at 4988x6651.
    * Textures are bounded only by MAX_TEXTURE_SIZE, which setSourceImage respects.
    */
-  async exportFullResolutionBytes(state: PhotoEditState, options: ExportOptions): Promise<{ bytes: Uint8Array; width: number; height: number }> {
+  async exportFullResolutionBytes(
+    state: PhotoEditState,
+    options: ExportOptions,
+    /** Drawn over the finished pixels before encoding (text boxes); `rect` is the crop in photo pixels. */
+    overlay?: (ctx: CanvasRenderingContext2D, rect: { x: number; y: number; w: number; h: number }) => void
+  ): Promise<{ bytes: Uint8Array; width: number; height: number }> {
     const { gl } = this
     const fullW = this.sourceWidth, fullH = this.sourceHeight
     // Only the crop is read back and encoded (a 9:16 crop of a 48 MP photo is < half of it).
@@ -1829,6 +1834,7 @@ export class StillsEngine {
       gl.deleteTexture(output.tex)
     }
     ctx.putImageData(image, 0, 0)
+    overlay?.(ctx, rect)
     const quality = options.format === 'image/png' ? undefined : clamp(options.quality, 0.5, 1.0)
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, options.format, quality))
     canvas.width = canvas.height = 0

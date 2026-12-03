@@ -17,6 +17,7 @@ import {
   Redo2,
   RotateCcw,
   Sun,
+  Type,
   Undo2,
   ZoomIn,
   ZoomOut
@@ -50,8 +51,15 @@ import { PhotoPostDialog } from '../components/photo/PhotoPostDialog'
 import { CollageComposer } from '../components/photo/CollageComposer'
 import { Segmented } from '../components/ui/Segmented'
 import '../components/photo/photo-editor.css'
+import { TextOverlay } from '../components/text/TextOverlay'
+import { TextInspector } from '../components/text/TextInspector'
+import { loadTextFonts } from '../lib/text/fonts'
+import { createTextLayer, drawTextLayers, duplicateTextLayer, layerFromPreset, reorderLayer, sanitizeTextLayer, type TextLayer, type TextPreset } from '../lib/text/layers'
+import { useStillsTextLayers, useStillsTextStore } from '../store/use-stills-text-store'
 
 interface LoadedPhotoMeta {
+  /** Identifies the photo for its text boxes (its file URL, or name and size for pasted images). */
+  key: string
   name: string
   width: number
   height: number
@@ -134,6 +142,13 @@ export function PhotoEditorPage(): React.JSX.Element {
   const [postSet, setPostSet] = useState<{ paths: string[]; title: string } | null>(null)
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState<string | null>(null)
+  // Text tool: boxes over the photo (per photo, this session), the selected one, the one being typed into.
+  const textLayers = useStillsTextLayers(photo?.key ?? null)
+  const setTextLayersFor = useStillsTextStore((s) => s.setLayers)
+  const [selectedText, setSelectedText] = useState<string | null>(null)
+  const [editingText, setEditingText] = useState<string | null>(null)
+  const [textFontsReady, setTextFontsReady] = useState(0)
+  const textCanvasRef = useRef<HTMLCanvasElement>(null)
 
   const panStateRef = useRef<{ active: boolean; startX: number; startY: number; origX: number; origY: number }>({
     active: false,
@@ -233,6 +248,62 @@ export function PhotoEditorPage(): React.JSX.Element {
     return { width: Math.max(1, Math.floor(photo.width * scale)), height: Math.max(1, Math.floor(photo.height * scale)) }
   }, [photo, stageSize])
 
+  useEffect(() => { void loadTextFonts().then(() => setTextFontsReady(1)) }, [])
+  useEffect(() => { setSelectedText(null); setEditingText(null) }, [photo?.key])
+  const textPage = useMemo(() => (photo ? { w: photo.width, h: photo.height } : { w: 1, h: 1 }), [photo])
+  const setTextLayers = useCallback((change: (layers: TextLayer[]) => TextLayer[]) => {
+    if (photo) setTextLayersFor(photo.key, change)
+  }, [photo, setTextLayersFor])
+  const changeText = useCallback((id: string, patch: Partial<TextLayer>, commit = true) => {
+    setTextLayers((cur) => cur.map((l) => (l.id === id ? (commit ? sanitizeTextLayer({ ...l, ...patch }) : { ...l, ...patch }) : l)))
+  }, [setTextLayers])
+  const addText = (preset: TextPreset | null): void => {
+    if (!photo) return
+    const layer = preset ? layerFromPreset(preset, textPage) : createTextLayer(textPage, { shadow: { color: '#000000', blur: 0.18, x: 0, y: 0.05 } })
+    setTextLayers((cur) => [...cur, layer])
+    setSelectedText(layer.id)
+    setTab('text')
+    if (!preset) setEditingText(layer.id)
+  }
+  const deleteText = (id: string): void => {
+    setTextLayers((cur) => cur.filter((l) => l.id !== id))
+    setSelectedText((cur) => (cur === id ? null : cur))
+    setEditingText((cur) => (cur === id ? null : cur))
+  }
+  const duplicateText = (id: string): void => {
+    const layer = textLayers.find((l) => l.id === id)
+    if (!layer) return
+    const copy = duplicateTextLayer(layer)
+    setTextLayers((cur) => { const i = cur.findIndex((l) => l.id === id); const next = [...cur]; next.splice(i + 1, 0, copy); return next })
+    setSelectedText(copy.id)
+  }
+  const endTextEditing = (id: string | null): void => {
+    setEditingText(id)
+    if (id === null) setTextLayers((cur) => cur.filter((l) => l.text.trim() !== ''))
+  }
+  /** Draws the text boxes over the exported pixels (the crop's offset applied). */
+  const textOverlayForExport = useCallback((ctx: CanvasRenderingContext2D, rect: { x: number; y: number }) => {
+    if (textLayers.length === 0) return
+    drawTextLayers(ctx, textLayers, { page: textPage, scale: 1, offsetX: -rect.x, offsetY: -rect.y })
+  }, [textLayers, textPage])
+
+  // Live text over the GPU preview, drawn at the on-screen resolution (sharper when zoomed in).
+  useEffect(() => {
+    const canvas = textCanvasRef.current
+    if (!canvas || !photo || !canvasFit) return
+    const raf = requestAnimationFrame(() => {
+      const dpr = window.devicePixelRatio || 1
+      const scale = Math.min(1, (canvasFit.width / photo.width) * dpr * Math.min(zoom, 4))
+      const w = Math.max(1, Math.round(photo.width * scale)), h = Math.max(1, Math.round(photo.height * scale))
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+      ctx.clearRect(0, 0, w, h)
+      if (!holdingOriginal) drawTextLayers(ctx, textLayers, { page: textPage, scale: w / photo.width, hiddenId: editingText })
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [textLayers, photo, canvasFit, zoom, editingText, holdingOriginal, textPage, textFontsReady])
+
   const renderFrame = useCallback(() => {
     const engine = engineRef.current
     if (!engine || !photo) return
@@ -318,7 +389,7 @@ export function PhotoEditorPage(): React.JSX.Element {
         // Render live preset thumbnail previews from this exact photo
         const thumbs = engine.renderPresetThumbnails(PHOTO_PRESETS, focus, 136)
         setThumbnails(thumbs)
-        setPhoto({ name, width: dims.width, height: dims.height })
+        setPhoto({ key: src.startsWith('data:') ? `${name}:${dims.width}x${dims.height}` : src, name, width: dims.width, height: dims.height })
         setBrowsing(false)
         setZoom(1)
         setPan({ x: 0, y: 0 })
@@ -530,6 +601,7 @@ export function PhotoEditorPage(): React.JSX.Element {
   const getCurrentStill = useCallback(async (): Promise<{ bytes: Uint8Array; name: string } | null> => {
     const engine = engineRef.current
     if (!engine || !photo) return null
+    // Without Edit's text boxes: a collage frame crops the photo, and the collage has its own text tool.
     const { bytes } = await engine.exportFullResolutionBytes(usePhotoEditorStore.getState().editState, { format: 'image/jpeg', quality: 0.94, fileName: photo.name })
     renderFrame()
     return { bytes, name: photo.name }
@@ -755,6 +827,7 @@ export function PhotoEditorPage(): React.JSX.Element {
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
     if (!photo) return
+    setSelectedText(null)
     const canvas = canvasRef.current
     if (!canvas) return
 
@@ -859,10 +932,10 @@ export function PhotoEditorPage(): React.JSX.Element {
     try {
       // Instagram takes up to 8 MB per photo: step the JPEG quality down until it fits.
       let quality = options.quality
-      let bytes = (await engine.exportFullResolutionBytes(editState, { ...options, format: 'image/jpeg', quality })).bytes
+      let bytes = (await engine.exportFullResolutionBytes(editState, { ...options, format: 'image/jpeg', quality }, textOverlayForExport)).bytes
       while (bytes.byteLength > 7.8 * 1024 * 1024 && quality > 0.6) {
         quality -= 0.08
-        bytes = (await engine.exportFullResolutionBytes(editState, { ...options, format: 'image/jpeg', quality })).bytes
+        bytes = (await engine.exportFullResolutionBytes(editState, { ...options, format: 'image/jpeg', quality }, textOverlayForExport)).bytes
       }
       renderFrame()
       const saved = await getApi().photoAnalysis.saveStills({ name: options.fileName, images: [bytes] })
@@ -883,7 +956,7 @@ export function PhotoEditorPage(): React.JSX.Element {
     try {
       const api = getApi()
       if (api?.photo?.saveExport) {
-        const { bytes, width, height } = await engine.exportFullResolutionBytes(editState, options)
+        const { bytes, width, height } = await engine.exportFullResolutionBytes(editState, options, textOverlayForExport)
         renderFrame()
         const result = await api.photo.saveExport({
           bytes,
@@ -1114,6 +1187,17 @@ export function PhotoEditorPage(): React.JSX.Element {
           >
             <span className="photo-tb-label">Mask</span>
           </Button>
+          <Button
+            aria-label="Add text"
+            size="sm"
+            variant={tab === 'text' ? 'secondary' : 'ghost'}
+            tooltip="Add a text box over the photo"
+            disabled={!photo}
+            icon={<Type className="h-3.5 w-3.5" />}
+            onClick={() => addText(null)}
+          >
+            <span className="photo-tb-label">Text</span>
+          </Button>
         </div>
 
         <div className="photo-tb-group glass-tile">
@@ -1297,6 +1381,23 @@ export function PhotoEditorPage(): React.JSX.Element {
               aria-label="Photo editor GPU preview canvas"
               style={canvasFit ? { width: canvasFit.width, height: canvasFit.height } : { maxWidth: '100%', maxHeight: '100%' }}
             />
+            {photo && <canvas ref={textCanvasRef} className="photo-text-canvas" aria-hidden />}
+            {photo && canvasFit && (
+              <TextOverlay
+                className={cn((maskBrush.active || pickingFocus) && 'pointer-events-none [&_*]:!pointer-events-none')}
+                layers={textLayers}
+                page={textPage}
+                selectedId={selectedText}
+                editingId={editingText}
+                guides={{ x: [0, 0.5, 1], y: [0, 0.5, 1] }}
+                fontsVersion={textFontsReady}
+                onSelect={(id) => { setSelectedText(id); if (id) setTab('text') }}
+                onEdit={endTextEditing}
+                onChange={changeText}
+                onDelete={deleteText}
+                onDuplicate={duplicateText}
+              />
+            )}
 
             {/* Draggable Before/After Split Divider */}
             {photo && splitPos !== null && !holdingOriginal && (
@@ -1503,6 +1604,21 @@ export function PhotoEditorPage(): React.JSX.Element {
           onRunFlashAnalysis={() => void handleRunFlashAnalysis()}
           onClearMask={handleClearMask}
           onImportCube={() => cubeInputRef.current?.click()}
+          textPanel={(
+            <TextInspector
+              layers={textLayers}
+              selectedId={selectedText}
+              page={textPage}
+              where="over the photo"
+              disabled={!photo}
+              onSelect={(id) => { setSelectedText(id); setEditingText(null) }}
+              onAdd={addText}
+              onChange={(id, patch) => changeText(id, patch, true)}
+              onDelete={deleteText}
+              onDuplicate={duplicateText}
+              onReorder={(id, order) => setTextLayers((cur) => reorderLayer(cur, id, order))}
+            />
+          )}
         />
         </div>
       </div>

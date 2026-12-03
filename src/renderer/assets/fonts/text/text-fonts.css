@@ -1,0 +1,47 @@
+/* Text tool fonts (bundled, latin subset). Licences: ./licenses/. Generated with the font catalogue in lib/text/fonts.ts. */
+@font-face { font-family: 'Stills Bagel Fat One'; src: url('./bagel-fat-one-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Big Shoulders Display'; src: url('./big-shoulders-display-wght-normal.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Bodoni Moda'; src: url('./bodoni-moda-wght-italic.woff2') format('woff2'); font-weight: 400 900; font-style: italic; font-display: block; }
+@font-face { font-family: 'Stills Bodoni Moda'; src: url('./bodoni-moda-wght-normal.woff2') format('woff2'); font-weight: 400 900; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Bricolage Grotesque'; src: url('./bricolage-grotesque-wght-normal.woff2') format('woff2'); font-weight: 200 800; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Caveat Brush'; src: url('./caveat-brush-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Climate Crisis'; src: url('./climate-crisis-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Courier Prime'; src: url('./courier-prime-400-italic.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: block; }
+@font-face { font-family: 'Stills Courier Prime'; src: url('./courier-prime-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Courier Prime'; src: url('./courier-prime-700-normal.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills DM Serif Display'; src: url('./dm-serif-display-400-italic.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: block; }
+@font-face { font-family: 'Stills DM Serif Display'; src: url('./dm-serif-display-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills DotGothic16'; src: url('./dotgothic16-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Fraunces'; src: url('./fraunces-wght-italic.woff2') format('woff2'); font-weight: 100 900; font-style: italic; font-display: block; }
+@font-face { font-family: 'Stills Fraunces'; src: url('./fraunces-wght-normal.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Gloock'; src: url('./gloock-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Gochi Hand'; src: url('./gochi-hand-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Homemade Apple'; src: url('./homemade-apple-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills IBM Plex Mono'; src: url('./ibm-plex-mono-400-italic.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: block; }
+@font-face { font-family: 'Stills IBM Plex Mono'; src: url('./ibm-plex-mono-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills IBM Plex Mono'; src: url('./ibm-plex-mono-700-normal.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Instrument Serif'; src: url('./instrument-serif-400-italic.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: block; }
+@font-face { font-family: 'Stills Instrument Serif'; src: url('./instrument-serif-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Italiana'; src: url('./italiana-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Jersey 10'; src: url('./jersey-10-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Major Mono Display'; src: url('./major-mono-display-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Micro 5'; src: url('./micro-5-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Monoton'; src: url('./monoton-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Nothing You Could Do'; src: url('./nothing-you-could-do-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Permanent Marker'; src: url('./permanent-marker-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Pixelify Sans'; src: url('./pixelify-sans-wght-normal.woff2') format('woff2'); font-weight: 400 700; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Press Start 2P'; src: url('./press-start-2p-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Reenie Beanie'; src: url('./reenie-beanie-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Rubik Mono One'; src: url('./rubik-mono-one-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Silkscreen'; src: url('./silkscreen-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Silkscreen'; src: url('./silkscreen-700-normal.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Space Grotesk'; src: url('./space-grotesk-wght-normal.woff2') format('woff2'); font-weight: 300 700; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Space Mono'; src: url('./space-mono-400-italic.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: block; }
+@font-face { font-family: 'Stills Space Mono'; src: url('./space-mono-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Space Mono'; src: url('./space-mono-700-normal.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Special Elite'; src: url('./special-elite-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Syne'; src: url('./syne-wght-normal.woff2') format('woff2'); font-weight: 400 800; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Tiny5'; src: url('./tiny5-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Unbounded'; src: url('./unbounded-wght-normal.woff2') format('woff2'); font-weight: 200 900; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills VT323'; src: url('./vt323-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Stills Young Serif'; src: url('./young-serif-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }

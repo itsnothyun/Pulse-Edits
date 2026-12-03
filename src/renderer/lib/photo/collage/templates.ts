@@ -77,11 +77,15 @@ export interface CollageText {
   lineHeight?: number
   /** Degrees clockwise around the anchor point. */
   angle?: number
+  /** A font from the text tool's library (lib/text/fonts), in place of `font`. */
+  fontId?: string
 }
 
 /** The user's style for one text: what the caption editor changes. */
 export interface CollageTextStyle {
   font?: CollageFont
+  /** A library font chosen in the caption editor; clear it to go back to `font`. */
+  fontId?: string | null
   /** Slide-height units, like CollageText.size. */
   size?: number
   align?: CollageText['align']

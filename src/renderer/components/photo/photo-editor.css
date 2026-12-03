@@ -107,6 +107,16 @@
   background: #000;
 }
 
+/* Text boxes over the GPU preview: a transparent 2D layer the same size as the photo. */
+.photo-editor-canvas-wrap canvas.photo-text-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  pointer-events: none;
+}
+
 /* Floating inspector pane; PhotoInspector fills it and scrolls inside. */
 .photo-editor-inspector-pane {
   min-height: 0;
@@ -134,7 +144,9 @@
 /* Full-width equal-column segmented controls sized cleanly for 280–320 px panes */
 .photo-editor-inspector .photo-inspector-segmented {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* Five tabs (Presets, Spotlight, Clean, Adjust, Text): each as wide as its label, on one row. */
+  grid-template-columns: repeat(5, auto);
+  justify-content: space-between;
   width: 100%;
 }
 

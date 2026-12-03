@@ -5,12 +5,15 @@ import { cn, errorMessage, localFileUrl } from '../../lib/utils'
 import { photoAnalysisSize } from '../../../shared/photo-analysis'
 import { COLLAGE_CATEGORIES, COLLAGE_TEMPLATES, getCollageTemplate, templatesForCount, type CollageFont, type CollageTemplate, type CollageText, type CollageTextStyle } from '../../lib/photo/collage/templates'
 import { canvasSize, clampCellAdjust, fitZoom, MAX_CELL_ZOOM, MIN_CELL_ZOOM, panCellAdjust, toPixels, type CellAdjust } from '../../lib/photo/collage/layout'
-import { cellAdjust, COLLAGE_FONT_CHOICES, ensureCollageFonts, renderCollage, renderCollageSlides, resolveText, type CollagePhoto } from '../../lib/photo/collage/render'
+import { cellAdjust, COLLAGE_FONT_CHOICES, collageFontCss, collagePage, ensureCollageFonts, renderCollage, renderCollageSlides, resolveText, type CollagePhoto } from '../../lib/photo/collage/render'
+import { createTextLayer, duplicateTextLayer, layerFromPreset, pageGuides, reorderLayer, sanitizeTextLayer, type TextLayer, type TextPreset } from '../../lib/text/layers'
+import { FontPicker } from '../text/FontPicker'
+import { TextInspector } from '../text/TextInspector'
+import { TextOverlay } from '../text/TextOverlay'
 import { Button } from '../ui/Button'
 import { Callout } from '../ui/Callout'
 import { Field, TextArea, TextInput } from '../ui/Field'
 import { Segmented } from '../ui/Segmented'
-import { Select } from '../ui/Select'
 import { PhotoPostDialog } from './PhotoPostDialog'
 import { PhotoSlider } from './PhotoSlider'
 import './collage-composer.css'
@@ -122,7 +125,12 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
   // How many photos came in together from the library: those templates are listed first.
   const [pickedCount, setPickedCount] = useState<number | null>(null)
   const [swapOver, setSwapOver] = useState<number | null>(null)
-  const [paneTab, setPaneTab] = useState<'layouts' | 'style'>('layouts')
+  const [paneTab, setPaneTab] = useState<'layouts' | 'style' | 'text'>('layouts')
+  // Free text boxes (the text tool), on top of everything; kept across template changes.
+  const [layers, setLayers] = useState<TextLayer[]>([])
+  const [selectedText, setSelectedText] = useState<string | null>(null)
+  const [editingText, setEditingText] = useState<string | null>(null)
+  const [exportFormat, setExportFormat] = useState<'jpg' | 'png'>('jpg')
   const [busy, setBusy] = useState<null | 'adding' | 'saving' | 'posting'>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -141,6 +149,7 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
   const dragRef = useRef<{ cell: number; x: number; y: number; pointer: number } | null>(null)
 
   useEffect(() => { void ensureCollageFonts().then(() => setFontsReady(true)) }, [])
+  const fontsVersion = fontsReady ? 1 : 0
   useEffect(() => {
     const el = stageRef.current
     if (!el) return
@@ -185,10 +194,48 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
     const canvas = previewRef.current
     if (!canvas || fit <= 0) return
     const raf = requestAnimationFrame(() => {
-      renderCollage({ template, photos: drawPhotos, texts, textStyles, background: paper, adjust: cellAdjusts, scale: fit * (window.devicePixelRatio || 1) }, canvas)
+      renderCollage({ template, photos: drawPhotos, texts, textStyles, background: paper, adjust: cellAdjusts, layers, hiddenLayerId: editingText, scale: fit * (window.devicePixelRatio || 1) }, canvas)
     })
     return () => cancelAnimationFrame(raf)
-  }, [template, drawPhotos, texts, textStyles, paper, cellAdjusts, fit, fontsReady])
+  }, [template, drawPhotos, texts, textStyles, paper, cellAdjusts, fit, fontsReady, layers, editingText])
+
+  // ─── Text tool ───
+  const page = useMemo(() => collagePage(template), [template])
+  const guides = useMemo(() => pageGuides(template.slides), [template.slides])
+  const changeText = useCallback((id: string, patch: Partial<TextLayer>, commit = true) => {
+    setLayers((cur) => cur.map((l) => (l.id === id ? (commit ? sanitizeTextLayer({ ...l, ...patch }) : { ...l, ...patch }) : l)))
+  }, [])
+  const addText = (preset: TextPreset | null): void => {
+    const ink = template.paper ? (paper ?? template.background) : '#000000'
+    const light = /^#[0-9a-f]{6}$/i.test(ink) && parseInt(ink.slice(1, 3), 16) + parseInt(ink.slice(3, 5), 16) + parseInt(ink.slice(5, 7), 16) > 384
+    // On a carousel, new boxes land on the first slide's centre.
+    const at = { x: 0.5 / template.slides, y: 0.5 }
+    const layer = preset ? layerFromPreset(preset, { w: page.w / template.slides, h: page.h }, at) : createTextLayer({ w: page.w / template.slides, h: page.h }, { ...at, color: light ? '#111111' : '#ffffff', size: 0.05 })
+    // Widths are relative to one slide: convert to the whole canvas.
+    layer.w /= template.slides
+    setLayers((cur) => [...cur, layer])
+    setSelectedText(layer.id)
+    setSelectedCell(null)
+    setPaneTab('text')
+    if (!preset) setEditingText(layer.id)
+  }
+  const deleteText = (id: string): void => {
+    setLayers((cur) => cur.filter((l) => l.id !== id))
+    setSelectedText((cur) => (cur === id ? null : cur))
+    setEditingText((cur) => (cur === id ? null : cur))
+  }
+  const duplicateText = (id: string): void => {
+    const layer = layers.find((l) => l.id === id)
+    if (!layer) return
+    const copy = duplicateTextLayer(layer)
+    setLayers((cur) => { const i = cur.findIndex((l) => l.id === id); const next = [...cur]; next.splice(i + 1, 0, copy); return next })
+    setSelectedText(copy.id)
+  }
+  const endEditing = (id: string | null): void => {
+    setEditingText(id)
+    // A box left empty after typing goes away.
+    if (id === null) setLayers((cur) => cur.filter((l) => l.text.trim() !== ''))
+  }
 
   // Gallery thumbnails with the user's own photos (placeholders until there are some).
   useEffect(() => {
@@ -337,8 +384,8 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
   const filled = drawPhotos.filter(Boolean).length
   const ready = filled === template.photos
 
-  const saveSlides = async (): Promise<string[]> => {
-    const blobs = await renderCollageSlides({ template, photos: drawPhotos, texts, textStyles, background: paper, adjust: cellAdjusts, scale: Number(exportScale) }, { type: 'image/jpeg', quality: 0.92 })
+  const saveSlides = async (format: 'jpg' | 'png' = 'jpg'): Promise<string[]> => {
+    const blobs = await renderCollageSlides({ template, photos: drawPhotos, texts, textStyles, background: paper, adjust: cellAdjusts, layers, scale: Number(exportScale) }, { type: format === 'png' ? 'image/png' : 'image/jpeg', quality: 0.92 })
     const images = await Promise.all(blobs.map(async (b) => new Uint8Array(await b.arrayBuffer())))
     const saved = await getApi().photoAnalysis.saveStills({ name: template.name, images })
     return saved.paths
@@ -346,7 +393,7 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
   const save = async (): Promise<void> => {
     setBusy('saving'); setError(null); setNotice(null)
     try {
-      const paths = await saveSlides()
+      const paths = await saveSlides(exportFormat)
       setNotice(paths.length > 1 ? `Saved ${paths.length} slides to Stills` : 'Saved to Stills')
     } catch (e) { setError(errorMessage(e, 'Could not save the collage.')) }
     finally { setBusy(null) }
@@ -409,6 +456,7 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
                 onFocus={() => setSelectedCell(i)}
                 onPointerDown={(e) => {
                   setSelectedCell(i)
+                  setSelectedText(null)
                   e.currentTarget.setPointerCapture(e.pointerId)
                   dragRef.current = { cell: i, x: e.clientX, y: e.clientY, pointer: e.pointerId }
                 }}
@@ -444,6 +492,19 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
                 }}
               />
             ))}
+            <TextOverlay
+              layers={layers}
+              page={page}
+              selectedId={selectedText}
+              editingId={editingText}
+              guides={guides}
+              fontsVersion={fontsVersion}
+              onSelect={(id) => { setSelectedText(id); if (id) { setSelectedCell(null); setPaneTab('text') } }}
+              onEdit={endEditing}
+              onChange={changeText}
+              onDelete={deleteText}
+              onDuplicate={duplicateText}
+            />
             {Array.from({ length: template.slides - 1 }, (_, k) => (
               <span key={k} aria-hidden className="collage-slide-edge" style={{ left: `${((k + 1) / template.slides) * 100}%` }} />
             ))}
@@ -528,9 +589,26 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
             )
           })()}
 
-          {hasStyle && (
-            <Segmented<'layouts' | 'style'> label="Collage panel" size="sm" className="self-start" value={paneTab} onChange={setPaneTab}
-              options={[{ value: 'layouts', label: 'Layouts' }, { value: 'style', label: template.paper ? 'Text & paper' : 'Text' }]} />
+          <Segmented<'layouts' | 'style' | 'text'> label="Collage panel" size="sm" className="self-start" value={paneTab === 'style' && !hasStyle ? 'layouts' : paneTab} onChange={setPaneTab}
+            options={[
+              { value: 'layouts', label: 'Layouts' },
+              ...(hasStyle ? [{ value: 'style' as const, label: template.texts.length === 0 ? 'Paper' : template.paper ? 'Captions & paper' : 'Captions' }] : []),
+              { value: 'text', label: layers.length ? `Text (${layers.length})` : 'Text' }
+            ]} />
+
+          {paneTab === 'text' && (
+            <TextInspector
+              layers={layers}
+              selectedId={selectedText}
+              page={page}
+              where="anywhere on the page"
+              onSelect={(id) => { setSelectedText(id); setEditingText(null) }}
+              onAdd={addText}
+              onChange={(id, patch) => changeText(id, patch, true)}
+              onDelete={deleteText}
+              onDuplicate={duplicateText}
+              onReorder={(id, order) => setLayers((cur) => reorderLayer(cur, id, order))}
+            />
           )}
 
           {paneTab === 'style' && template.paper && (
@@ -565,10 +643,13 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
                         ? <TextArea id={`collage-text-${t.key}`} rows={2} value={value} maxLength={240} onChange={(e) => setTexts((cur) => ({ ...cur, [t.key]: e.target.value }))} />
                         : <TextInput id={`collage-text-${t.key}`} value={value} maxLength={120} onChange={(e) => setTexts((cur) => ({ ...cur, [t.key]: e.target.value }))} />}
                     </Field>
+                    <FontPicker
+                      label={`${label} font`}
+                      value={shown.fontId ?? `tpl:${shown.font}`}
+                      extra={{ label: 'Template', choices: COLLAGE_FONT_CHOICES.map((f) => ({ value: `tpl:${f.id}`, label: f.label, css: collageFontCss(f.id) })) }}
+                      onChange={(v) => setStyle(v.startsWith('tpl:') ? { font: v.slice(4) as CollageFont, fontId: null } : { fontId: v })}
+                    />
                     <div className="flex items-center gap-1.5">
-                      <Select size="sm" className="min-w-0 flex-1" title={`${label} font`} value={shown.font}
-                        options={COLLAGE_FONT_CHOICES.map((f) => ({ value: f.id, label: f.label }))}
-                        onChange={(v) => setStyle({ font: v as CollageFont })} />
                       <input type="number" className="collage-size-input" aria-label={`${label} size in pixels`} title="Size (px)"
                         min={8} max={400} value={Math.round(shown.size * designHeight)}
                         onChange={(e) => { const v = Number(e.target.value); if (v >= 4 && v <= 600) setStyle({ size: v / designHeight }) }} />
@@ -595,7 +676,7 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
             </section>
           )}
 
-          {(paneTab === 'layouts' || !hasStyle) && gallery.map((group) => (
+          {(paneTab === 'layouts' || (paneTab === 'style' && !hasStyle)) && gallery.map((group) => (
             <section key={group.label} className="space-y-2" aria-label={group.label}>
               <p className="eyebrow">{group.label}</p>
               <div className="collage-template-grid">
@@ -632,8 +713,12 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
           {notice && <p className="flex items-center gap-1.5 text-xs text-success" role="status"><Check className="h-3.5 w-3.5" />{notice}</p>}
           <div className="flex items-center justify-between gap-2">
             <span className="text-2xs text-ink-subtle">Export{template.slides > 1 ? ` ${template.slides} slides, each` : ''} {exportSize.slideWidth} × {exportSize.height}</span>
-            <Segmented<'1' | '2'> label="Export size" size="sm" value={exportScale} onChange={setExportScale}
-              options={[{ value: '1', label: '1×' }, { value: '2', label: '2×' }]} />
+            <div className="flex items-center gap-1.5">
+              <Segmented<'jpg' | 'png'> label="Save format" size="sm" value={exportFormat} onChange={setExportFormat}
+                options={[{ value: 'jpg', label: 'JPG' }, { value: 'png', label: 'PNG' }]} />
+              <Segmented<'1' | '2'> label="Export size" size="sm" value={exportScale} onChange={setExportScale}
+                options={[{ value: '1', label: '1×' }, { value: '2', label: '2×' }]} />
+            </div>
           </div>
           {!ready && <p className="text-2xs text-ink-subtle">Add {template.photos - filled} more photo{template.photos - filled === 1 ? '' : 's'} to finish this collage.</p>}
           <div className="flex gap-2">
