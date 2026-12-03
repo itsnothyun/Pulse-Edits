@@ -9,6 +9,7 @@ import type { EditAudit } from '../shared/editorial'
 import type { PhotoAnalysisResult } from '../shared/photo-analysis'
 import type { PostPhotosRequest } from '../shared/photo-posts'
 import type { AiRelightModel, AiRelightRequest, AiRelightResult, LocalRelightStatus } from '../shared/photo-ai-relight'
+import type { PublicTrendingSource, SavedSound, TrendingIpcResult, TrendingQuery, TrendingResult } from '../shared/trending-sounds'
 import type { SoundAnalysis, SoundErrorCode, SoundImportProgress, SoundPreview, SoundTrack } from '../shared/sound-link'
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
@@ -356,6 +357,21 @@ export interface BridgeClipAPI {
     toolStatus: () => Promise<{ installed: boolean; version: string | null; checkedAt: string | null }>
     updateTool: () => Promise<SoundResult<{ version: string | null; updated: boolean }>>
   }
+  trending: {
+    /** The chart for a country/period: cached for a day, last good chart on failure. `force` = manual retry. */
+    chart: (query: TrendingQuery, force?: boolean) => Promise<TrendingResult>
+    /** Local path of a short preview (downloaded once by main). */
+    preview: (id: string) => Promise<TrendingIpcResult<string>>
+    /** The public video link "Use" imports the sound from. */
+    useLink: (id: string) => Promise<TrendingIpcResult<string>>
+    saved: () => Promise<SavedSound[]>
+    save: (id: string) => Promise<TrendingIpcResult<SavedSound[]>>
+    updateSaved: (id: string, patch: { name?: string | null; tags?: string[] }) => Promise<TrendingIpcResult<SavedSound[]>>
+    removeSaved: (id: string) => Promise<TrendingIpcResult<SavedSound[]>>
+    reorderSaved: (ids: string[]) => Promise<TrendingIpcResult<SavedSound[]>>
+    source: () => Promise<PublicTrendingSource>
+    setSource: (update: { active?: 'creative-center' | 'keyed'; endpoint?: string; apiKey?: string }) => Promise<TrendingIpcResult<PublicTrendingSource>>
+  }
   photo: {
     selectImage: () => Promise<string | null>
     saveExport: (request: PhotoSaveExportRequest) => Promise<PhotoSaveExportResponse>
@@ -386,6 +402,18 @@ const api: BridgeClipAPI = {
     trim: (path, startMs, endMs) => ipcRenderer.invoke('sound:trim', path, startMs, endMs),
     toolStatus: () => ipcRenderer.invoke('sound:toolStatus'),
     updateTool: () => ipcRenderer.invoke('sound:updateTool')
+  },
+  trending: {
+    chart: (query, force) => ipcRenderer.invoke('trending:chart', query, force === true),
+    preview: (id) => ipcRenderer.invoke('trending:preview', id),
+    useLink: (id) => ipcRenderer.invoke('trending:useLink', id),
+    saved: () => ipcRenderer.invoke('trending:saved'),
+    save: (id) => ipcRenderer.invoke('trending:save', id),
+    updateSaved: (id, patch) => ipcRenderer.invoke('trending:updateSaved', id, patch),
+    removeSaved: (id) => ipcRenderer.invoke('trending:removeSaved', id),
+    reorderSaved: (ids) => ipcRenderer.invoke('trending:reorderSaved', ids),
+    source: () => ipcRenderer.invoke('trending:source'),
+    setSource: (update) => ipcRenderer.invoke('trending:setSource', update)
   },
   glass: {
     native: process.argv.includes('--pulse-glass'),

@@ -100,12 +100,12 @@ test('Soundtrack from a TikTok/YouTube link: paste, preview, import, trim on bea
   await dialog.waitFor({ state: 'detached', timeout: 120000 })
 
   // 4. The trimmed sound is the soundtrack, in Recent sounds, and turns on the beat path.
-  await page.getByText('Recent sounds').waitFor()
+  await page.getByRole('listbox', { name: 'Recent sounds' }).waitFor()
   const selected = page.getByRole('listbox', { name: 'Recent sounds' }).getByRole('option', { selected: true })
   assert.match(await selected.innerText(), /Trimmed/)
   assert.equal(await page.getByRole('switch', { name: 'Beat-synced cuts' }).getAttribute('aria-checked'), 'true')
   await page.getByRole('heading', { name: /Highlight intelligence/ }).scrollIntoViewIfNeeded().catch(() => {})
-  await page.getByText('Recent sounds').scrollIntoViewIfNeeded()
+  await page.getByRole('listbox', { name: 'Recent sounds' }).scrollIntoViewIfNeeded()
   await shot('05-soundtrack-recent-sounds')
 
   // 5. The job request carries it like a local file, with beat sync on.

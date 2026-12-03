@@ -5,6 +5,7 @@ import { Button } from '../ui/Button'
 import { cn } from '../../lib/utils'
 import { getApi } from '../../lib/ipc'
 import { SoundLinkDialog } from './SoundLinkDialog'
+import { SoundsPanel, useSoundsStore } from './SoundsPanel'
 import { findSoundLink, SOUND_RIGHTS_NOTE, type SoundTrack } from '../../../shared/sound-link'
 import type { ClipDraft } from '../../store/use-draft-store'
 
@@ -67,7 +68,7 @@ export function SoundtrackHost({ draft, update }: { draft: ClipDraft; update: Up
       initialUrl={dialog.url}
       initialTrack={dialog.track}
       onClose={() => { close(); void loadRecent() }}
-      onUse={(track) => { update(soundtrackPatch(draft, track.path)); close(); void loadRecent() }}
+      onUse={(track) => { update(soundtrackPatch(draft, track.path)); close(); useSoundsStore.getState().setTab('recent'); void loadRecent() }}
     />
   )
 }
@@ -101,31 +102,30 @@ export function SoundtrackPicker({ draft, update }: { draft: ClipDraft; update: 
         {current && <Button size="sm" variant="ghost" icon={<Scissors className="h-3.5 w-3.5" />} onClick={() => open({ track: current })}>Trim</Button>}
         {draft.musicPath && <Button size="sm" variant="ghost" onClick={() => update({ musicPath: null })}>Remove</Button>}
       </div>
-      {recent.length > 0 && (
-        <div>
-          <p className="eyebrow mb-1.5 text-ink-subtle">Recent sounds</p>
-          <div className="flex gap-2 overflow-x-auto pb-1" role="listbox" aria-label="Recent sounds">
-            {recent.slice(0, 12).map((sound) => {
-              const selected = sound.path === draft.musicPath
-              return (
-                <button key={sound.path} type="button" role="option" aria-selected={selected} title={`${sound.title}${sound.author ? ` · ${sound.author}` : ''}`}
-                  onClick={() => update(soundtrackPatch(draft, sound.path))}
-                  className={cn('glass-tile glass-tile-hover flex w-44 shrink-0 items-center gap-2 rounded-xl p-1.5 text-left', selected ? 'glass-selected' : '')}>
-                  <span className="relative h-9 w-9 shrink-0 overflow-hidden rounded-lg bg-black/40">
-                    {sound.thumbnail ? <img src={sound.thumbnail} alt="" className="h-full w-full object-cover" /> : <Music2 className="m-auto mt-2.5 h-4 w-4 text-ink-subtle" />}
+      <SoundsPanel onUseLink={(url) => open({ url })} recent={recent.length > 0 ? (
+        <div className="flex gap-2 overflow-x-auto pb-1" role="listbox" aria-label="Recent sounds">
+          {recent.slice(0, 12).map((sound) => {
+            const selected = sound.path === draft.musicPath
+            return (
+              <button key={sound.path} type="button" role="option" aria-selected={selected} title={`${sound.title}${sound.author ? ` · ${sound.author}` : ''}`}
+                onClick={() => update(soundtrackPatch(draft, sound.path))}
+                className={cn('glass-tile glass-tile-hover flex w-44 shrink-0 items-center gap-2 rounded-xl p-1.5 text-left', selected ? 'glass-selected' : '')}>
+                <span className="relative h-9 w-9 shrink-0 overflow-hidden rounded-lg bg-black/40">
+                  {sound.thumbnail ? <img src={sound.thumbnail} alt="" className="h-full w-full object-cover" /> : <Music2 className="m-auto mt-2.5 h-4 w-4 text-ink-subtle" />}
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-2xs font-medium text-ink">{sound.title}</span>
+                  <span className="block truncate text-[10px] text-ink-subtle">
+                    {sound.trim ? 'Trimmed · ' : ''}{seconds(sound.durationSeconds)}{sound.bpm ? ` · ${Math.round(sound.bpm)} BPM` : ''}
                   </span>
-                  <span className="min-w-0">
-                    <span className="block truncate text-2xs font-medium text-ink">{sound.title}</span>
-                    <span className="block truncate text-[10px] text-ink-subtle">
-                      {sound.trim ? 'Trimmed · ' : ''}{seconds(sound.durationSeconds)}{sound.bpm ? ` · ${Math.round(sound.bpm)} BPM` : ''}
-                    </span>
-                  </span>
-                </button>
-              )
-            })}
-          </div>
+                </span>
+              </button>
+            )
+          })}
         </div>
-      )}
+      ) : (
+        <p className="glass-tile rounded-xl px-3 py-3 text-2xs text-ink-muted">Sounds you import or trim show up here.</p>
+      )} />
       <p className="text-[10px] text-ink-subtle">{SOUND_RIGHTS_NOTE} Tip: paste a TikTok or YouTube link anywhere on this page.</p>
     </div>
   )

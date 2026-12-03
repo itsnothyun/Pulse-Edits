@@ -1,0 +1,77 @@
+{
+  "code": 0,
+  "msg": "OK",
+  "request_id": "fixture-2026-12-04",
+  "data": {
+    "pagination": { "page": 1, "size": 6, "total": 6, "has_more": false },
+    "sound_list": [
+      {
+        "author": "Pulse Fixture Band",
+        "clip_id": "7400000000000000001",
+        "country_code": "PH",
+        "cover": "https://p16-sg.tiktokcdn.com/aweme/100x100/tos-alisg-v-2774/fixture1.jpeg",
+        "duration": 60,
+        "if_cml": false,
+        "is_search": true,
+        "link": "https://www.tiktok.com/music/Midnight-Signal-7400000000000000001",
+        "on_list_times": 4,
+        "promoted": false,
+        "rank": 1,
+        "rank_diff": 3,
+        "rank_diff_type": 1,
+        "related_items": [{ "item_id": "7426703369596587296", "cover_uri": "https://p16-sg.tiktokcdn.com/obj/fixture-video.jpeg" }],
+        "song_id": "7400000000000000901",
+        "title": "Midnight Signal",
+        "music_url": "https://sf16-ies-music-sg.tiktokcdn.com/obj/tiktok-obj/fixture1.mp3",
+        "trend": [{ "time": 1764720000, "value": 0.4 }, { "time": 1764806400, "value": 1 }],
+        "url_title": "Midnight Signal"
+      },
+      {
+        "author": "Ana ‮Reyes‬",
+        "clip_id": "7400000000000000002",
+        "cover": "https://p16-sg.tiktokcdn.com/aweme/100x100/fixture2.jpeg",
+        "duration": "45",
+        "link": "https://www.tiktok.com/music/Slow-Tide-7400000000000000002",
+        "rank": 2,
+        "rank_diff": -1,
+        "rank_diff_type": 3,
+        "related_items": [{ "item_id": "7426703369596587297" }],
+        "title": "  Slow\n\tTide  ",
+        "music_url": "http://sf16-ies-music-sg.tiktokcdn.com/obj/insecure.mp3"
+      },
+      {
+        "author": "New Wave Crew",
+        "clip_id": "7400000000000000003",
+        "cover": "https://evil.example.com/tracker.jpeg",
+        "duration": 30,
+        "link": "javascript:alert(1)",
+        "rank": 3,
+        "rank_diff": 0,
+        "rank_diff_type": 4,
+        "related_items": [{ "item_id": "../../etc/passwd" }],
+        "title": "Brand New Thing"
+      },
+      {
+        "author": "Duplicate",
+        "clip_id": "7400000000000000001",
+        "rank": 4,
+        "title": "Midnight Signal (duplicate row)"
+      },
+      {
+        "author": "No Id",
+        "rank": 5,
+        "title": "Row without an id"
+      },
+      {
+        "author": "Long Title Artist",
+        "clip_id": "7400000000000000006",
+        "duration": 99999,
+        "rank": 6,
+        "rank_diff": 12,
+        "rank_diff_type": 1,
+        "title": "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL",
+        "cover": "https://p16-sg.tiktokcdn.com:8443/port.jpeg"
+      }
+    ]
+  }
+}
