@@ -115,10 +115,33 @@ def test_busy_footage_outranks_calm_footage():
 def test_ranking_skips_near_duplicates_and_spreads_sources():
     moments = mp.build_moments(load("sources_three.json")["sources"])
     picked = mp.rank_moments(moments, 6)
+    # Look-alikes only once every distinct moment is used; never the same take twice.
+    strict = 0
+    while strict < len(picked) and not any(mp.near_duplicate(picked[strict], p) for p in picked[:strict]):
+        strict += 1
+    assert strict >= 2
     for i, a in enumerate(picked):
         for b in picked[i + 1:]:
-            assert not mp.near_duplicate(a, b)
-    assert {m.source for m in picked[:3]} == {0, 1, 2} or len({m.source for m in picked}) >= 2
+            assert a.id != b.id and not (a.source == b.source and abs(a.peak_ms - b.peak_ms) < mp.SAME_SOURCE_GAP_MS)
+    assert len({m.source for m in picked}) == 3
+
+
+def test_fixed_camera_fills_with_distinct_moments_instead_of_repeats():
+    signature = [float(i % 7) for i in range(64)] + [1 / 24] * 24
+    moments = [mp.Moment(f"m{i}", 0, "video", i * 5000, i * 5000 + 4000, i * 5000 + 2000, 0.9 - i * 0.01, {}, (0.5, 0.5), None, signature)
+               for i in range(10)]
+    picked = mp.rank_moments(moments, 8)
+    assert len(picked) == 8 and len({m.id for m in picked}) == 8
+
+
+def test_long_single_take_yields_many_moments():
+    frames = []
+    for k in range(240 * 4):  # a 4-minute take, no cuts
+        frames.append({"t": k * 250, "scene": 0.02, "motion": 0.3 + 0.2 * ((k // 20) % 3), "sharpness": 0.7, "aesthetic": 0.5,
+                       "brightness": 0.5, "audio": 0.1, "faces": 0.0, "face": None, "focus": [0.5, 0.5], "frozen": False,
+                       "signature": [float((k // 40 + i) % 5) for i in range(64)] + [1 / 24] * 24})
+    source = {"index": 0, "kind": "video", "duration_ms": 240000, "step_ms": 250, "frames": frames}
+    assert len(mp.build_moments([source])) >= 30
 
 
 def test_seed_zero_is_deterministic_and_other_seeds_vary():
@@ -227,3 +250,40 @@ def test_render_is_frame_exact(tmp_path):
                            capture_output=True, text=True, check=True).stdout.strip().split(",")
     assert int(probe[2]) == plan["frames"] == result["frames"]
     assert (int(probe[0]), int(probe[1])) == (540, 540)
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_cuts_between_video_and_photo_land_on_the_planned_frame(tmp_path):
+    """Each output frame shows the shot the plan put there: a red video, a blue still."""
+    from clip_engine.services.montage_render import render_montage
+    video, photo, music = str(tmp_path / "red.mp4"), str(tmp_path / "blue.jpg"), str(tmp_path / "m.m4a")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=320x320:r=60000/1001:d=8",
+                    "-c:v", "mpeg4", "-q:v", "2", "-pix_fmt", "yuv420p", video], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=400x400", "-frames:v", "1", photo], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=220:d=6", "-c:a", "aac", music], check=True)
+    sources = [{"index": 0, "kind": "video", "path": video, "width": 320, "height": 320, "duration_ms": 8000, "has_audio": False},
+               {"index": 1, "kind": "photo", "path": photo, "render_path": photo, "width": 400, "height": 400, "duration_ms": 0, "has_audio": False}]
+    moments = [mp.Moment("v", 0, "video", 0, 8000, 4000, 0.9, {}, (0.5, 0.5), None, []),
+               mp.Moment("p", 1, "photo", 0, 8000, 0, 0.8, {}, (0.5, 0.5), None, [])]
+    cuts = [0, 17, 29, 46, 61, 77, 90]  # odd lengths on purpose
+    shots = []
+    for i, (a, b) in enumerate(zip(cuts, cuts[1:])):
+        slot = mp.Slot(i, round(a * 1000 / 30), round(b * 1000 / 30), a, b, -1, -1, "low", 0.5, False)
+        shots.append(mp.shot_record(slot, moments[i % 2], sources[i % 2], "1:1"))
+    plan = {"fps": 30, "size": [320, 320], "aspect": "1:1", "frames": cuts[-1], "shots": shots}
+    out = str(tmp_path / "out.mp4")
+    render_montage(plan, {"sources": sources, "moments": [m.to_dict() for m in moments]}, music, out, str(tmp_path))
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", out, "-vf", "scale=8:8", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+                         capture_output=True, check=True).stdout
+    frames = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 8, 8, 3).mean(axis=(1, 2))
+    assert len(frames) == cuts[-1]
+    # Constant frame rate all the way through: a full-range still once made FFmpeg
+    # rebuild the graph mid-stream and the timestamps after it collapsed.
+    pts = [int(v) for v in subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts",
+                                           "-of", "csv=p=0", out], capture_output=True, text=True, check=True).stdout.split()]
+    steps = {b - a for a, b in zip(sorted(pts), sorted(pts)[1:])}
+    assert len(steps) == 1, steps
+    for i, (a, b) in enumerate(zip(cuts, cuts[1:])):
+        red = i % 2 == 0
+        for f in (a, b - 1):
+            assert (frames[f][0] > frames[f][2]) == red, (i, f, frames[f])
