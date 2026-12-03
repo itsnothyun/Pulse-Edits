@@ -162,11 +162,12 @@ export const STORY_DESIGNS: Readonly<Record<string, StoryDesign>> = {
     ]
   },
   'side-reel': {
-    // Taller frames (180 × 230, closer to a phone screen), centred on the band.
-    cells: [{ x: 424, y: 0, w: 656, h: 1920, photo: 0 }, ...run(4, 1, 122, 437, 180, 230, 242, 'y')],
+    // The column runs the band's full height: four 240 × 298 frames (phone-screen shape) from
+    // just under the top label to just over the bottom one, centred in the white 424 px.
+    cells: [{ x: 424, y: 0, w: 656, h: 1920, photo: 0 }, ...run(4, 1, 92, 300, 240, 298, 310, 'y')],
     texts: [
-      cap('label1', 'on repeat', 122, 413),
-      cap('label2', 'lately', 302, 1405, { align: 'right', w: 240 })
+      cap('label1', 'on repeat', 92, 268),
+      cap('label2', 'lately', 332, 1540, { align: 'right', w: 240 })
     ]
   },
 
@@ -181,8 +182,10 @@ export const STORY_DESIGNS: Readonly<Record<string, StoryDesign>> = {
     ]
   },
   'editorial-column': {
-    // Both photos end on the band's bottom edge, as both end on the bottom margin of the post.
-    cells: [{ x: 64, y: 282, w: 616, h: 1298, photo: 0 }, { x: 712, y: 1086, w: 304, h: 494, photo: 1 }],
+    // The page keeps the post's 64 px margins all round: the tall photo runs the full page
+    // (under both bars, its crop centred on the band) and the figure ends with it on the
+    // bottom margin. Headline, text and figure label stay inside the band.
+    cells: [{ x: 64, y: 64, w: 616, h: 1792, photo: 0 }, { x: 712, y: 1086, w: 304, h: 770, photo: 1 }],
     texts: [
       { key: 'headline', label: 'Headline', text: 'Notes from\nthe coast', x: 712, y: 290, w: 304, size: 60, font: 'title', wrap: true, lineHeight: 1.0 },
       cap('body', 'Three days, one camera, and the long way home along the water.', 712, 454, { w: 296, wrap: true, lineHeight: 1.55, label: 'Text' }),
@@ -190,22 +193,26 @@ export const STORY_DESIGNS: Readonly<Record<string, StoryDesign>> = {
     ]
   },
   'gallery-wall': {
+    // The same 16 px wall on 64 px margins all round, filling the whole page: the outer rows
+    // run under the bars (each keeps over 60 % of its height in the band, crop centred there).
     cells: [
-      { x: 64, y: 250, w: 560, h: 760, photo: 0 },
-      { x: 640, y: 250, w: 376, h: 372, photo: 1 },
-      { x: 640, y: 638, w: 376, h: 372, photo: 2 },
-      { x: 64, y: 1026, w: 376, h: 554, photo: 3 },
-      { x: 456, y: 1026, w: 560, h: 554, photo: 4 }
+      { x: 64, y: 64, w: 560, h: 1000, photo: 0 },
+      { x: 640, y: 64, w: 376, h: 492, photo: 1 },
+      { x: 640, y: 572, w: 376, h: 492, photo: 2 },
+      { x: 64, y: 1080, w: 376, h: 776, photo: 3 },
+      { x: 456, y: 1080, w: 560, h: 776, photo: 4 }
     ]
   },
   'mood-board': {
+    // Title in the band, the board below it running down to the 64 px bottom margin under the
+    // reply bar (the bottom row keeps 60 % of its height in the band).
     cells: [
-      { x: 48, y: 350, w: 590, h: 740, photo: 0 },
-      { x: 650, y: 350, w: 382, h: 364, photo: 1 },
-      { x: 650, y: 726, w: 382, h: 364, photo: 2 },
-      { x: 48, y: 1102, w: 290, h: 478, photo: 3 },
-      { x: 350, y: 1102, w: 288, h: 478, photo: 4 },
-      { x: 650, y: 1102, w: 382, h: 478, photo: 5 }
+      { x: 48, y: 350, w: 590, h: 800, photo: 0 },
+      { x: 650, y: 350, w: 382, h: 394, photo: 1 },
+      { x: 650, y: 756, w: 382, h: 394, photo: 2 },
+      { x: 48, y: 1162, w: 290, h: 694, photo: 3 },
+      { x: 350, y: 1162, w: 288, h: 694, photo: 4 },
+      { x: 650, y: 1162, w: 382, h: 694, photo: 5 }
     ],
     texts: [
       { key: 'title', label: 'Title', text: 'Mood, December', x: 48, y: 266, w: 700, size: 56, font: 'title' },
@@ -229,7 +236,9 @@ export const STORY_DESIGNS: Readonly<Record<string, StoryDesign>> = {
     decor: Array.from({ length: 9 }, (_, i) => ({ kind: 'frame-number' as const, cell: i, x: 64 + (i % 3) * 326, y: 314 + Math.floor(i / 3) * 422 + 382, w: 300, h: 16, color: '#8a8a8a' }))
   },
   'hero-three': {
-    cells: [{ x: 48, y: 250, w: 984, h: 900, photo: 0 }, ...run(3, 1, 48, 1162, 320, 418, 332, 'x')]
+    // The post's 48 px margins on all four sides: hero from the top margin, three tall frames to
+    // the bottom one; both run under the bars with their crops centred on the band.
+    cells: [{ x: 48, y: 48, w: 984, h: 1104, photo: 0 }, ...run(3, 1, 48, 1164, 320, 692, 332, 'x')]
   },
   'hero-four': {
     cells: [{ x: 0, y: 0, w: 1080, h: 1180, photo: 0 }, ...run(4, 1, 48, 1204, 237, 237, 249, 'x')],
@@ -340,7 +349,8 @@ export const STORY_DESIGNS: Readonly<Record<string, StoryDesign>> = {
     ]
   },
   diptych: {
-    cells: [{ x: 43, y: 290, w: 486, h: 1150, photo: 0 }, { x: 551, y: 290, w: 486, h: 1150, photo: 1 }],
+    // Two tall frames from the 43 px top margin (under the profile row, crop centred on the band), caption below.
+    cells: [{ x: 43, y: 43, w: 486, h: 1397, photo: 0 }, { x: 551, y: 43, w: 486, h: 1397, photo: 1 }],
     texts: [{ key: 'caption', text: 'Before / After', x: 540, y: 1508, w: 972, size: 40, font: 'title', align: 'center', color: CINE_WHITE, anchor: 'middle' }]
   },
   'contact-sheet': {

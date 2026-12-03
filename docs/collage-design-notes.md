@@ -73,7 +73,7 @@ Outlines: ~4 px dark lines (1 px in the 411 px source). That weight holds up at 
 | Film Row | squares 160–944, gaps ~22 | 144–936, 180 px squares, 24 px gaps | centred, equal gutters |
 | Window Grid | frames 342–770, h-gap 30, v-gap 24 | 328–752, 200×252, 24 px both ways | centred, equal gutters |
 | Film Column | strip 429–628, double inner lines | 440–640, 4 × 252 px, one shared 4 px line | centred, even line weight; labels 32 px from the strip on both sides, centred on their frame |
-| Side Reel | column at x 111, gaps 10/4/14 | column at x 122 (centred in the white 424 px), 184 px frames, 12 px gaps | centred, even gaps |
+| Side Reel | 5 | 1080 × 1350 | 1080 × 1920 | 1 | Strip spans the band: four 240 × 298 frames (phone-screen shape) 300–1528, labels at its ends |
 | Contact Band | hairline seams | 220 px frames with 3 px gutters | the same look, but even |
 | Postcard | left caption at 65 | 64 | on the 8 px grid |
 
@@ -150,14 +150,16 @@ Instagram draws the profile row and progress bar over the **top ~250 px** and th
 
 1. **Frames** (anything that is not a full-bleed photo) and **all text and marks** sit inside the band
    **y 250–1580**. Mats, rotation and caption line height are counted.
-2. **Full-bleed photos** (a background layer, or a photo touching the top or bottom edge) may run under the bars,
-   but keep at least 300 px between them. Their default crop centres the photo's focus (faces, else the centre)
+2. **Full-bleed photos** (a background layer, or a photo touching the top or bottom edge) and **large frames
+   running to the page margin** may run under the bars, but keep at least 300 px between them (a margin frame also
+   keeps at least half its height there). Small frames (strips, insets, prints) stay inside the band. Their default crop centres the photo's focus (faces, else the centre)
    on the part of the frame **inside** the band (`safeAnchor` in `layout.ts`), so the subject is not under the
    profile row or reply bar. Simple stacks give each row the **same visible height inside the band** (the outer
    rows are taller on the file, the part under the bars is extra).
 3. **Text keeps the 34 px side margin** on Stories too (`safe-area.ts`: 4:5 and 9:16 both; square has none).
-4. Paper templates keep their content inside the band; the paper above and below is the page's margin under
-   Instagram's bars, not a bar of its own.
+4. **No letterboxing.** A Story is not the 4:5 layout shrunk into the middle with empty paper above and below:
+   paper layouts run their large frames to the page margin under the bars (Gallery Wall, Editorial Column,
+   Mood Board, Hero + 3, Diptych) and strips span the band (Side Reel). Text never goes under the bars.
 5. **While editing**, the two zones are shaded faintly with a dashed edge (page overlays, never in an export), and a
    free text box dragged on a Story stays inside the band and the side margins.
 
@@ -170,8 +172,11 @@ no accidental overlaps, matching slots/cells/keys, and seam-crossing on every st
 - Caption **sizes stay the same in pixels against the width** (a 28 px caption on the 1080 px post is 28 px on the
   1080 px Story; the 1440 px cinematic posts scale by 1080/1440). Styles are stored once, in the post's units.
 - **Free text boxes** keep their place as a fraction of the page (same slide, same relative height), keep their
-  size against the width, and are then pulled inside the new shape's safe area (side margins; on a Story the
-  band). `ratio.ts` (`mapTextLayer`).
+  size against the width, and are then pulled inside the new shape's safe area: side margins, and on a Story the
+  band with a **24 px gap** from each bar (so the box never sits on the line). On a Story they are also **nudged off
+  the template's titles and captions** (16 px clear): the nearest clear place below first, then above.
+  Choosing another template while on a Story fits the boxes again. `ratio.ts` (`mapTextLayer`, `clampTextLayer`,
+  `captionRects`); `tests/photo-collage-story.test.cjs` checks seven boxes on every story of all 43 templates.
 - Templates that were designed as Stories (Story Stack, Film Strip, Reel Cover) are the same in both ratios and
   are marked "Story" in the 4:5 gallery. They were re-authored on 1080 × 1920 inside the safe zones (they used
   to be 1440 × 2560 with frames under the bars).
@@ -210,16 +215,16 @@ that run under Instagram's bars (cropped onto the safe band).
 | Contact Band | 5 | 1080 × 1350 | 1080 × 1920 | 1 | Band of four frames at 330–610, photo from 790 to the bottom edge |
 | Window Grid | 5 | 1080 × 1350 | 1080 × 1920 | 1 | Same 2 × 2 grid, centred on the band (651–1179) |
 | Film Column | 5 | 1080 × 1350 | 1080 × 1920 | 1 | Longer strip: four 240 × 300 frames, 315–1515, one shared 4 px line |
-| Side Reel | 5 | 1080 × 1350 | 1080 × 1920 | 1 | Taller 180 × 230 frames (phone-screen shape), column centred on the band |
+| Side Reel | 5 | 1080 × 1350 | 1080 × 1920 | 1 | Strip spans the band: four 240 × 298 frames (phone-screen shape) 300–1528, labels at its ends |
 | Cover Story | 1 | 1080 × 1350 | 1080 × 1920 | 1 | Masthead at 284 (below the profile row), cover lines end at 1550 |
-| Editorial Column | 2 | 1080 × 1350 | 1080 × 1920 | 0 | Tall photo 282–1580; figure ends with it on the band's bottom edge |
-| Gallery Wall | 5 | 1080 × 1350 | 1080 × 1920 | 0 | Same 16 px wall, taller rows, filling the band exactly |
-| Mood Board | 6 | 1080 × 1350 | 1080 × 1920 | 0 | Title at 266, board 350–1580 |
+| Editorial Column | 2 | 1080 × 1350 | 1080 × 1920 | 2 | 64 px margins all round: tall photo 64–1856, figure 1086–1856 (both under the bars), text in the band |
+| Gallery Wall | 5 | 1080 × 1350 | 1080 × 1920 | 4 | Same 16 px wall on 64 px margins, filling the page 64–1856; outer rows under the bars |
+| Mood Board | 6 | 1080 × 1350 | 1080 × 1920 | 3 | Title at 266, board 350–1856, bottom row under the reply bar |
 | Scrapbook | 4 | 1080 × 1350 | 1080 × 1920 | 0 | Same four tilted prints, spread over the band |
 | Polaroid Pair | 2 | 1080 × 1350 | 1080 × 1920 | 0 | Then/now prints further apart vertically, still overlapping |
 | Photo Booth | 4 | 1080 × 1350 | 1080 × 1920 | 0 | Bigger strip (300 px frames) filling the band, date line at the foot |
 | Proof Sheet | 9 | 1080 × 1350 | 1080 × 1920 | 0 | Taller 300 × 370 frames, header at 266 |
-| Hero + 3 | 4 | 1080 × 1350 | 1080 × 1920 | 0 | Hero 984 × 900 from 250, three 418 px frames to 1580 |
+| Hero + 3 | 4 | 1080 × 1350 | 1080 × 1920 | 4 | 48 px margins all round: hero 48–1152, three 320 × 692 frames to 1856 |
 | Hero + 4 | 5 | 1080 × 1350 | 1080 × 1920 | 1 | Full-bleed hero 0–1180, squares at 1204, title line at 1484 |
 | Hero Frames | 6 | 1080 × 1350 | 1080 × 1920 | 1 | Title at 1254, row of five squares 1372–1532 |
 | Negative Strip | 3 | 1080 × 1350 | 1080 × 1920 | 0 | Strip on the band's centre line (710–1120), title the same distance above |
@@ -232,7 +237,7 @@ that run under Instagram's bars (cropped onto the safe band).
 | Storyboard | 6 | 1440 × 1800 | 1080 × 1920 | 0 | Bigger 486 × 273 panels, 2 × 3 with timecodes, header at 390 |
 | Two Shot | 2 | 1440 × 1800 | 1080 × 1920 | 0 | Two full-width 16:9 frames stacked in the band, subtitles over them |
 | Film Strip | 4 | Story only | 1080 × 1920 | 0 | Four 462 × 308 frames in the band, sprocket rows running the full height |
-| Diptych | 2 | 1440 × 1440 | 1080 × 1920 | 0 | Two tall 486 × 1150 frames, caption at 1508 |
+| Diptych | 2 | 1440 × 1440 | 1080 × 1920 | 2 | Two tall 486 × 1397 frames from the 43 px top margin, caption at 1508 |
 | Contact Sheet | 12 | 1440 × 1800 | 1080 × 1920 | 0 | 3 × 4 frames on a 330 px pitch, edge print at 262 |
 | Reel Cover | 1 | Story only | 1080 × 1920 | 0 | Re-authored at 1080 × 1920 (title, frame and credit already in the band) |
 | Panorama | 1 | 1440 × 1800 × 3 | 1080 × 1920 × 3 stories | 1 | One photo across three stories, cropped onto the band |

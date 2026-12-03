@@ -4,7 +4,7 @@ import { getApi } from '../../lib/ipc'
 import { cn, errorMessage, localFileUrl } from '../../lib/utils'
 import { photoAnalysisSize } from '../../../shared/photo-analysis'
 import { COLLAGE_CATEGORIES, COLLAGE_TEMPLATES, getCollageTemplate, isStoryOnly, templateForRatio, templatesForCount, type CollageFont, type CollageRatio, type CollageTemplate, type CollageText, type CollageTextStyle } from '../../lib/photo/collage/templates'
-import { heightUnitScale, mapTextLayer, scaleTextStyles } from '../../lib/photo/collage/ratio'
+import { captionRects, clampTextLayer, heightUnitScale, mapTextLayer, scaleTextStyles } from '../../lib/photo/collage/ratio'
 import { canvasSize, clampCellAdjust, fitZoom, MAX_CELL_ZOOM, MIN_CELL_ZOOM, panCellAdjust, toPixels, type CellAdjust } from '../../lib/photo/collage/layout'
 import { cellAdjust, COLLAGE_FONT_CHOICES, collageFontCss, collagePage, ensureCollageFonts, renderCollage, renderCollageSlides, resolveText, type CollagePhoto } from '../../lib/photo/collage/render'
 import { createTextLayer, duplicateTextLayer, layerFromPreset, measureTextLayer, pageGuides, reorderLayer, sanitizeTextLayer, type TextLayer, type TextPreset } from '../../lib/text/layers'
@@ -313,8 +313,24 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
   const switchRatio = (next: CollageRatio): void => {
     if (next === ratio) return
     const from = templateForRatio(baseTemplate, ratio), to = templateForRatio(baseTemplate, next)
-    setLayers((cur) => cur.map((l) => mapTextLayer(l, from, to, measureTextLayer)))
+    const avoid = captionRects(to, texts, scaleTextStyles(textStyles, heightUnitScale(baseTemplate, to)))
+    setLayers((cur) => cur.map((l) => mapTextLayer(l, from, to, measureTextLayer, { avoid })))
     setRatio(next)
+  }
+
+  /**
+   * Choose a template. On a Story, free text boxes are fitted again to the new layout:
+   * inside the band and off its titles and captions.
+   */
+  const chooseTemplate = (id: string): void => {
+    if (id === templateId) return
+    setTemplateId(id)
+    if (ratio !== 'story') return
+    const base = getCollageTemplate(id)
+    if (!base) return
+    const to = templateForRatio(base, 'story')
+    const avoid = captionRects(to, texts, scaleTextStyles(textStyles, heightUnitScale(base, to)))
+    setLayers((cur) => cur.map((l) => clampTextLayer(l, to, measureTextLayer, { avoid })))
   }
 
   const placeSlots = useCallback(async (incoming: Slot[], at: number | null) => {
@@ -941,7 +957,7 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
                     key={t.id}
                     type="button"
                     aria-pressed={t.id === templateId}
-                    onClick={() => setTemplateId(t.id)}
+                    onClick={() => chooseTemplate(t.id)}
                     className={cn('collage-template glass-tile glass-tile-hover', t.id === templateId && 'glass-selected', t.slides > 1 && 'wide')}
                     title={t.description}
                   >
@@ -959,7 +975,7 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
           ))}
 
           {panoramaTooTall && (
-            <Callout tone="info" action={<Button size="sm" onClick={() => setTemplateId('seamless-story')}>Try Seamless Story</Button>}>
+            <Callout tone="info" action={<Button size="sm" onClick={() => chooseTemplate('seamless-story')}>Try Seamless Story</Button>}>
               Panorama works best with a wide photo. This one is tall, so it fills the slides with a close-up.
             </Callout>
           )}
