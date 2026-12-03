@@ -10,6 +10,7 @@ import type { PhotoAnalysisResult } from '../shared/photo-analysis'
 import type { PostPhotosRequest } from '../shared/photo-posts'
 import type { AiRelightModel, AiRelightRequest, AiRelightResult, LocalRelightStatus } from '../shared/photo-ai-relight'
 import type { PublicTrendingSource, SavedSound, TrendingIpcResult, TrendingQuery, TrendingResult } from '../shared/trending-sounds'
+import type { MontageExport, MontageInput, MontagePlan, MontageProgress, MontageResult, MontageSession, MontageStartRequest } from '../shared/montage'
 import type { SoundAnalysis, SoundErrorCode, SoundImportProgress, SoundPreview, SoundTrack } from '../shared/sound-link'
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
@@ -357,6 +358,18 @@ export interface BridgeClipAPI {
     toolStatus: () => Promise<{ installed: boolean; version: string | null; checkedAt: string | null }>
     updateTool: () => Promise<SoundResult<{ version: string | null; updated: boolean }>>
   }
+  /** Create → Montage: analysis, beat-cut planning and rendering run in a worker; one at a time. */
+  montage: {
+    pickInputs: () => Promise<MontageInput[]>
+    pickSound: () => Promise<string | null>
+    start: (request: MontageStartRequest) => Promise<MontageResult<MontageSession>>
+    regenerate: (seed: number, locks: Array<{ frame: number; moment: string }>) => Promise<MontageResult<MontageSession>>
+    retime: (plan: MontagePlan) => Promise<MontageResult<MontageSession>>
+    preview: (plan: MontagePlan, sourceMix: boolean) => Promise<MontageResult<string>>
+    export: (plan: MontagePlan, options: { codec: 'h264' | 'hevc'; sourceMix: boolean; title?: string }) => Promise<MontageResult<MontageExport>>
+    cancel: () => Promise<boolean>
+    onProgress: (cb: (progress: MontageProgress) => void) => () => void
+  }
   trending: {
     /** The chart for a country/period: cached for a day, last good chart on failure. `force` = manual retry. */
     chart: (query: TrendingQuery, force?: boolean) => Promise<TrendingResult>
@@ -402,6 +415,17 @@ const api: BridgeClipAPI = {
     trim: (path, startMs, endMs) => ipcRenderer.invoke('sound:trim', path, startMs, endMs),
     toolStatus: () => ipcRenderer.invoke('sound:toolStatus'),
     updateTool: () => ipcRenderer.invoke('sound:updateTool')
+  },
+  montage: {
+    pickInputs: () => ipcRenderer.invoke('montage:pickInputs'),
+    pickSound: () => ipcRenderer.invoke('montage:pickSound'),
+    start: (request) => ipcRenderer.invoke('montage:start', request),
+    regenerate: (seed, locks) => ipcRenderer.invoke('montage:regenerate', seed, locks),
+    retime: (plan) => ipcRenderer.invoke('montage:retime', plan),
+    preview: (plan, sourceMix) => ipcRenderer.invoke('montage:preview', plan, sourceMix),
+    export: (plan, options) => ipcRenderer.invoke('montage:export', plan, options),
+    cancel: () => ipcRenderer.invoke('montage:cancel'),
+    onProgress: (cb) => subscribe('montage:progress', cb)
   },
   trending: {
     chart: (query, force) => ipcRenderer.invoke('trending:chart', query, force === true),

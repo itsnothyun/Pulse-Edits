@@ -29,7 +29,11 @@ def scan_window(start_ms, end_ms):
 def decode_audio(source, start_ms, end_ms, progress=None):
     """Bounded mono PCM16 for [start, end), read straight from FFmpeg's stdout."""
     expected = int((end_ms - start_ms) / 1000 * SAMPLE_RATE) * 2
-    cmd = ['ffmpeg', '-nostdin', '-nostats', '-v', 'error', '-ss', f'{start_ms / 1000:.6f}',
+    # Seek only past 0: '-ss 0' on AAC makes FFmpeg drop the encoder priming a
+    # second time, which reports every beat ~21 ms (1024 samples) early
+    # against what a player hears.
+    seek = ['-ss', f'{start_ms / 1000:.6f}'] if start_ms > 0 else []
+    cmd = ['ffmpeg', '-nostdin', '-nostats', '-v', 'error', *seek,
            *MEDIA_INPUT_OPTIONS, '-i', str(source), '-t', f'{(end_ms - start_ms) / 1000:.6f}',
            '-map', '0:a:0', '-vn', '-sn', '-dn', '-ac', '1', '-ar', str(SAMPLE_RATE),
            '-f', 's16le', 'pipe:1']
