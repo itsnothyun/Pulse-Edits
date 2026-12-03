@@ -22,6 +22,8 @@ export interface TextOverlayProps {
    * area clear of Instagram's profile-grid crop. None: anywhere.
    */
   safeSpans?: readonly [number, number][]
+  /** Vertical band (page fractions) a dragged box must stay inside: a Story's area clear of Instagram's bars. */
+  safeBand?: readonly [number, number]
   /** Bumped when fonts finish loading, so boxes re-measure. */
   fontsVersion?: number
   className?: string
@@ -41,7 +43,7 @@ const SNAP_PX = 6
  * The text itself is drawn by the canvas underneath; this layer only frames it, except
  * while typing, when an editable copy styled like the canvas text takes its place.
  */
-export function TextOverlay({ layers, page, selectedId, editingId, onSelect, onEdit, onChange, onDelete, onDuplicate, guides, safeSpans, fontsVersion = 0, className }: TextOverlayProps): React.JSX.Element {
+export function TextOverlay({ layers, page, selectedId, editingId, onSelect, onEdit, onChange, onDelete, onDuplicate, guides, safeSpans, safeBand, fontsVersion = 0, className }: TextOverlayProps): React.JSX.Element {
   const rootRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<Drag | null>(null)
   const [activeGuides, setActiveGuides] = useState<{ x: number[]; y: number[] }>({ x: [], y: [] })
@@ -105,6 +107,12 @@ export function TextOverlay({ layers, page, selectedId, editingId, onSelect, onE
           ?? safeSpans.reduce((a, b) => (Math.min(Math.abs(x - b[0]), Math.abs(x - b[1])) < Math.min(Math.abs(x - a[0]), Math.abs(x - a[1])) ? b : a))
         const [lo, hi] = span
         x = hi - lo >= half * 2 ? Math.min(Math.max(x, lo + half), hi - half) : (lo + hi) / 2
+      }
+      if (safeBand && size) {
+        const t = (layer.rotation * Math.PI) / 180
+        const half = (size.w * Math.abs(Math.sin(t)) + size.h * Math.abs(Math.cos(t))) / 2 / page.h
+        const [lo, hi] = safeBand
+        y = hi - lo >= half * 2 ? Math.min(Math.max(y, lo + half), hi - half) : (lo + hi) / 2
       }
       onChange(d.id, { x, y }, false)
     } else if (d.kind === 'scale') {

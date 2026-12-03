@@ -12,8 +12,9 @@
  * in exact pixels on a 1080 × 1350 grid and converted to slide units once.
  */
 
-import { DESIGNED_TEMPLATES } from './designed'
+import { DESIGNED_TEMPLATES, pxTemplate } from './designed'
 import { withSafeCaptions } from './safe-area'
+import { STORY_DESIGNS, STORY_HEIGHT, STORY_SAFE_BOTTOM, STORY_SAFE_TOP, STORY_WIDTH } from './story'
 
 export type CollageFont = 'title' | 'subtitle' | 'mono' | 'display' | 'label' | 'caption' | 'grotesk' | 'serif'
 
@@ -134,7 +135,15 @@ export interface CollageTemplate {
   size?: { width: number; height: number }
   /** Frames may overlap on purpose (scrapbook prints). */
   overlap?: boolean
+  /**
+   * Stories: the band (top, bottom in slide-height units) clear of Instagram's overlays.
+   * A frame reaching past it is cropped so the photo's focus lands inside the band.
+   */
+  safeBand?: [number, number]
 }
+
+/** The two shapes a collage can be made in: a 4:5 feed post (or the template's own square) and a 9:16 Story. */
+export type CollageRatio = 'post' | 'story'
 
 /** Slide size in pixels per format (Instagram's recommended sizes, at 1440 wide). */
 export const SLIDE_SIZE: Record<CollageFormat, { width: number; height: number }> = {
@@ -306,11 +315,38 @@ const ALL_TEMPLATES: readonly CollageTemplate[] = [
   }
 ]
 
-/** Every template, its captions kept clear of the profile-grid crop (safe-area.ts). */
-export const COLLAGE_TEMPLATES: readonly CollageTemplate[] = ALL_TEMPLATES.map(withSafeCaptions)
+const STORY_BAND: [number, number] = [STORY_SAFE_TOP / STORY_HEIGHT, STORY_SAFE_BOTTOM / STORY_HEIGHT]
 
-export function getCollageTemplate(id: string): CollageTemplate | undefined {
-  return COLLAGE_TEMPLATES.find((t) => t.id === id)
+/** The Story version of a template: its own 1080 × 1920 geometry (story.ts) with the template's name and look. */
+function storyVersion(t: CollageTemplate): CollageTemplate {
+  const d = STORY_DESIGNS[t.id]
+  if (!d) throw new Error(`Collage template ${t.id} has no Story version`)
+  const built = pxTemplate({ id: t.id, name: t.name, description: t.description, category: t.category, background: d.background ?? t.background, paper: t.paper, overlap: t.overlap, grain: d.grain ?? t.grain, slides: d.slides ?? t.slides, cells: d.cells, texts: d.texts, decor: d.decor }, { width: STORY_WIDTH, height: STORY_HEIGHT, format: 'story' })
+  return withSafeCaptions({ ...built, ...(t.simple && { simple: true }), safeBand: STORY_BAND })
+}
+
+/**
+ * Every template, its captions kept clear of the profile-grid crop (safe-area.ts). Templates
+ * that were always Stories are their Story version in both ratios.
+ */
+export const COLLAGE_TEMPLATES: readonly CollageTemplate[] = ALL_TEMPLATES.map((t) => (t.format === 'story' ? storyVersion(t) : withSafeCaptions(t)))
+
+/** Story versions by id (same ids, slots, cells and text keys as the 4:5 templates). */
+const STORY_TEMPLATES: ReadonlyMap<string, CollageTemplate> = new Map(COLLAGE_TEMPLATES.map((t) => [t.id, t.format === 'story' ? t : storyVersion(t)]))
+
+export function getCollageTemplate(id: string, ratio: CollageRatio = 'post'): CollageTemplate | undefined {
+  const t = COLLAGE_TEMPLATES.find((x) => x.id === id)
+  return t && templateForRatio(t, ratio)
+}
+
+/** The template in the chosen ratio: itself for a post, its Story version for a Story. */
+export function templateForRatio(t: CollageTemplate, ratio: CollageRatio): CollageTemplate {
+  return ratio === 'story' ? STORY_TEMPLATES.get(t.id) ?? t : t
+}
+
+/** True for templates that are Stories in both ratios (they were designed as Stories). */
+export function isStoryOnly(t: CollageTemplate): boolean {
+  return ALL_TEMPLATES.some((x) => x.id === t.id && x.format === 'story')
 }
 
 /** Gallery sections, in order. */
@@ -333,7 +369,7 @@ export const COLLAGE_CATEGORIES: readonly { id: CollageCategory; label: string }
  */
 export function templatesForCount(count: number, templates: readonly CollageTemplate[] = COLLAGE_TEMPLATES): CollageTemplate[] {
   const rank = (t: CollageTemplate): number => {
-    if (t.photos === count) return t.size ? 0 : 1
+    if (t.photos === count) return t.size && t.format === 'post' ? 0 : 1
     if (t.photos > count) return 2 + (t.photos - count)
     return 100 + (count - t.photos)
   }

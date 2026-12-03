@@ -146,7 +146,7 @@ test('framing: Fit shows the whole photo inside the cell', () => {
 
 // ── Designed templates: exact pixels on 1080 × 1350 ──
 
-const designed = COLLAGE_TEMPLATES.filter((t) => t.size)
+const designed = COLLAGE_TEMPLATES.filter((t) => t.size && t.format === 'post')
 const REFERENCE_LAYOUTS = ['postcard', 'side-notes', 'twin-halves', 'film-row', 'contact-band', 'window-grid', 'film-column', 'side-reel']
 const px = (t, c) => toPixels(c, t, 1)
 

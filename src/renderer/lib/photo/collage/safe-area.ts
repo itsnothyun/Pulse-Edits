@@ -3,15 +3,23 @@ import type { CollageTemplate, CollageText } from './templates'
 /**
  * Instagram's profile grid shows posts at 3:4, cropping a 4:5 post by 34 px on each
  * side of its 1080 px width (1080 − 1350 × 3/4 = 67.5). Captions and free text keep
- * clear of that band so they read in the grid too. Only 4:5 slides have the band.
+ * clear of that band so they read in the grid too. Stories keep the same 34 px side
+ * margin for text (the screen edge and rounded corners); square slides have none.
  */
 export const SAFE_MARGIN_PX = 34
 const SAFE_MARGIN = SAFE_MARGIN_PX / 1080
 
-/** The side margin in slide widths, or 0 for formats the grid does not crop at the sides. */
+/** The side margin in slide widths, or 0 for formats with no side margin (square). */
 export function safeMargin(template: Pick<CollageTemplate, 'format' | 'size'>): number {
-  const size = template.size ?? (template.format === 'post' ? { width: 4, height: 5 } : null)
-  return size && Math.abs(size.width / size.height - 0.8) < 0.01 ? SAFE_MARGIN : 0
+  const size = template.size ?? (template.format === 'post' ? { width: 4, height: 5 } : template.format === 'story' ? { width: 9, height: 16 } : null)
+  if (!size) return 0
+  const aspect = size.width / size.height
+  return Math.abs(aspect - 0.8) < 0.01 || Math.abs(aspect - 9 / 16) < 0.01 ? SAFE_MARGIN : 0
+}
+
+/** Stories: the band (top, bottom as fractions of the height) clear of Instagram's overlays; null otherwise. */
+export function safeBand(template: Pick<CollageTemplate, 'safeBand'>): [number, number] | null {
+  return template.safeBand ?? null
 }
 
 /** Each slide's safe span in fractions of the whole canvas width (what free text boxes use). */

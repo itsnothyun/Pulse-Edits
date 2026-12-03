@@ -23,7 +23,7 @@ const WHITE = '#ffffff'
 const LINE = '#111111'
 const CAPTION = 20
 
-interface PxCell {
+export interface PxCell {
   x: number; y: number; w: number; h: number
   photo: number
   layer?: 'background'
@@ -31,11 +31,13 @@ interface PxCell {
   outline?: number
   outlineColor?: string
   angle?: number
+  /** Corner radius in px. */
+  radius?: number
   /** Polaroid-style card around the photo, px. */
   mat?: { top: number; right: number; bottom: number; left: number; color: string; shadow?: boolean }
 }
 
-interface PxText {
+export interface PxText {
   key: string
   label?: string
   text: string
@@ -58,9 +60,9 @@ interface PxText {
   anchor?: 'top' | 'middle'
 }
 
-interface PxDecor { kind: CollageDecor['kind']; x: number; y: number; w: number; h: number; cell?: number; color?: string; shadow?: boolean }
+export interface PxDecor { kind: CollageDecor['kind']; x: number; y: number; w: number; h: number; cell?: number; color?: string; shadow?: boolean }
 
-interface Design {
+export interface Design {
   id: string
   name: string
   description: string
@@ -75,15 +77,19 @@ interface Design {
   decor?: PxDecor[]
 }
 
-const X = (v: number): number => v / DESIGN_WIDTH
-const Y = (v: number): number => v / DESIGN_HEIGHT
-
-function designed(d: Design): CollageTemplate {
+/**
+ * A template authored in whole pixels on a `width` × `height` slide, converted to slide units.
+ * Post designs use 1080 × 1350; Story versions (./story.ts) use 1080 × 1920.
+ */
+export function pxTemplate(d: Design, canvas: { width: number; height: number; format: CollageTemplate['format'] }): CollageTemplate {
+  const X = (v: number): number => v / canvas.width
+  const Y = (v: number): number => v / canvas.height
   const cells: CollageCell[] = d.cells.map((c) => ({
     x: X(c.x), y: Y(c.y), w: X(c.w), h: Y(c.h), photo: c.photo,
     ...(c.layer && { layer: c.layer }),
     ...(c.outline && { outline: { width: Y(c.outline), color: c.outlineColor ?? LINE } }),
     ...(c.angle && { angle: c.angle }),
+    ...(c.radius && { radius: X(c.radius) }),
     ...(c.mat && { mat: { top: Y(c.mat.top), right: Y(c.mat.right), bottom: Y(c.mat.bottom), left: Y(c.mat.left), color: c.mat.color, shadow: c.mat.shadow } })
   }))
   const texts: CollageText[] = (d.texts ?? []).map((t) => ({
@@ -101,30 +107,34 @@ function designed(d: Design): CollageTemplate {
   const decor: CollageDecor[] = (d.decor ?? []).map((k) => ({ kind: k.kind, x: X(k.x), y: Y(k.y), w: X(k.w), h: Y(k.h), cell: k.cell, color: k.color, shadow: k.shadow }))
   return {
     id: d.id, name: d.name, description: d.description, category: d.category,
-    format: 'post', size: { width: DESIGN_WIDTH, height: DESIGN_HEIGHT },
+    format: canvas.format, size: { width: canvas.width, height: canvas.height },
     slides: d.slides ?? 1, background: d.background, paper: d.paper, overlap: d.overlap, grain: d.grain,
     photos: new Set(d.cells.map((c) => c.photo)).size,
     cells, texts, ...(decor.length > 0 && { decor })
   }
 }
 
+function designed(d: Design): CollageTemplate {
+  return pxTemplate(d, { width: DESIGN_WIDTH, height: DESIGN_HEIGHT, format: 'post' })
+}
+
 /** A small caption: 20 px Geist, cap top at y. Dark on paper; white with a soft shadow on photos. */
-function cap(key: string, text: string, x: number, y: number, opts: Partial<PxText> = {}): PxText {
+export function cap(key: string, text: string, x: number, y: number, opts: Partial<PxText> = {}): PxText {
   return { key, text, x, y, w: 320, ...opts }
 }
-function onPhoto(key: string, text: string, x: number, y: number, opts: Partial<PxText> = {}): PxText {
+export function onPhoto(key: string, text: string, x: number, y: number, opts: Partial<PxText> = {}): PxText {
   return cap(key, text, x, y, { color: WHITE, shadow: 'soft', ...opts })
 }
 
 /** `n` cells in a row or column at a fixed pitch. */
-function run(n: number, first: number, x: number, y: number, w: number, h: number, step: number, axis: 'x' | 'y', extra: Partial<PxCell> = {}): PxCell[] {
+export function run(n: number, first: number, x: number, y: number, w: number, h: number, step: number, axis: 'x' | 'y', extra: Partial<PxCell> = {}): PxCell[] {
   return Array.from({ length: n }, (_, i) => ({ x: axis === 'x' ? x + i * step : x, y: axis === 'y' ? y + i * step : y, w, h, photo: first + i, ...extra }))
 }
 
-const POLAROID = { top: 20, right: 20, bottom: 84, left: 20, color: '#fbfbf8', shadow: true }
+export const POLAROID = { top: 20, right: 20, bottom: 84, left: 20, color: '#fbfbf8', shadow: true }
 
 /** A rotated print with a caption written on its bottom margin, both turned about the photo's centre. */
-function print(photo: number, x: number, y: number, w: number, h: number, angle: number, key: string, text: string): { cell: PxCell; text: PxText } {
+export function print(photo: number, x: number, y: number, w: number, h: number, angle: number, key: string, text: string): { cell: PxCell; text: PxText } {
   const cx = x + w / 2, cy = y + h / 2
   const px = cx, py = y + h + POLAROID.bottom / 2
   const t = (angle * Math.PI) / 180
