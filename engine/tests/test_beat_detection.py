@@ -57,3 +57,18 @@ def test_scan_beats_reports_no_audio_for_silent_video(tmp_path):
                     '-t', '2', '-c:v', 'mpeg4', '-q:v', '5', str(silent)], check=True, capture_output=True, timeout=60)
     with pytest.raises(ValueError, match='audio'):
         scan_beats(silent, 0, 2000)
+
+
+def test_track_beats_reads_a_whole_soundtrack_with_peaks(tmp_path):
+    from clip_engine.services.beat_detection import track_beats
+    video = click_track(tmp_path, bpm=120, seconds=8)
+    audio = tmp_path / 'sound.m4a'
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(video), '-vn', '-c:a', 'copy', str(audio)],
+                   check=True, capture_output=True, timeout=60)
+    result = track_beats(str(audio), peaks=200)
+    assert 7800 <= result['duration_ms'] <= 8200
+    assert abs(result['bpm'] - 120) < 3
+    assert abs(result['period_ms'] - 500) < 15
+    gaps = np.diff(result['beats'])
+    assert len(result['beats']) >= 14 and np.all(np.abs(gaps - 500) < 40)
+    assert len(result['peaks']) == 200 and max(result['peaks']) == 1.0

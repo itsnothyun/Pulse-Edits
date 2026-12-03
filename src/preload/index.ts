@@ -9,6 +9,7 @@ import type { EditAudit } from '../shared/editorial'
 import type { PhotoAnalysisResult } from '../shared/photo-analysis'
 import type { PostPhotosRequest } from '../shared/photo-posts'
 import type { AiRelightModel, AiRelightRequest, AiRelightResult, LocalRelightStatus } from '../shared/photo-ai-relight'
+import type { SoundAnalysis, SoundErrorCode, SoundImportProgress, SoundPreview, SoundTrack } from '../shared/sound-link'
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   ZernioConnectOptions,
@@ -342,6 +343,19 @@ export interface BridgeClipAPI {
     /** Help → Changelog asks the window to show the changelog. */
     onShow: (cb: () => void) => () => void
   }
+  sound: {
+    /** Title, author, duration and thumbnail for a TikTok/YouTube link (no download). */
+    preview: (url: string) => Promise<SoundResult<SoundPreview>>
+    /** Extract the link's audio into the library's Soundtracks folder. Progress arrives via onProgress. */
+    import: (url: string, id: string) => Promise<SoundResult<SoundTrack>>
+    cancel: (id: string) => Promise<boolean>
+    onProgress: (cb: (progress: SoundImportProgress) => void) => () => void
+    recent: () => Promise<Array<SoundTrack & { thumbnail: string | null }>>
+    analyze: (path: string) => Promise<SoundResult<SoundAnalysis>>
+    trim: (path: string, startMs: number, endMs: number) => Promise<SoundResult<SoundTrack>>
+    toolStatus: () => Promise<{ installed: boolean; version: string | null; checkedAt: string | null }>
+    updateTool: () => Promise<SoundResult<{ version: string | null; updated: boolean }>>
+  }
   photo: {
     selectImage: () => Promise<string | null>
     saveExport: (request: PhotoSaveExportRequest) => Promise<PhotoSaveExportResponse>
@@ -353,6 +367,8 @@ export interface BridgeClipAPI {
   }
 }
 
+export type SoundResult<T> = { ok: true; value: T } | { ok: false; code: SoundErrorCode; message: string }
+
 function subscribe<T>(channel: string, callback: (data: T) => void): () => void {
   const handler = (_event: Electron.IpcRendererEvent, data: T): void => callback(data)
   ipcRenderer.on(channel, handler)
@@ -360,6 +376,17 @@ function subscribe<T>(channel: string, callback: (data: T) => void): () => void 
 }
 
 const api: BridgeClipAPI = {
+  sound: {
+    preview: (url) => ipcRenderer.invoke('sound:preview', url),
+    import: (url, id) => ipcRenderer.invoke('sound:import', url, id),
+    cancel: (id) => ipcRenderer.invoke('sound:cancel', id),
+    onProgress: (cb) => subscribe('sound:progress', cb),
+    recent: () => ipcRenderer.invoke('sound:recent'),
+    analyze: (path) => ipcRenderer.invoke('sound:analyze', path),
+    trim: (path, startMs, endMs) => ipcRenderer.invoke('sound:trim', path, startMs, endMs),
+    toolStatus: () => ipcRenderer.invoke('sound:toolStatus'),
+    updateTool: () => ipcRenderer.invoke('sound:updateTool')
+  },
   glass: {
     native: process.argv.includes('--pulse-glass'),
     lens: (rect) => ipcRenderer.invoke('glass:lens', rect)

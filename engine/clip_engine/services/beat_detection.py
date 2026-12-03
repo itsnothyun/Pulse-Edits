@@ -85,6 +85,15 @@ def tempo_grid(flux, hop_ms):
     if hi <= lo:
         raise ValueError('Beat scan has no audio')
     period = lo + int(np.argmax(correlation[lo:hi + 1]))
+    # Octave check: a steady pulse correlates almost as well at two beats as at
+    # one, so a long clip can report half the tempo. Prefer the faster tempo
+    # while its peak is nearly as strong.
+    while period // 2 >= lo:
+        half = period // 2
+        near = max(lo, half - 1) + int(np.argmax(correlation[max(lo, half - 1):half + 2]))
+        if correlation[near] < 0.8 * correlation[period]:
+            break
+        period = near
     # Parabolic interpolation around the autocorrelation peak: one FFT hop is
     # ~23 ms, which alone would round 120 BPM to 117 or 123.
     delta = 0.0
@@ -139,3 +148,39 @@ def scan_beats(source, start_ms, end_ms, progress=None):
     if progress:
         progress(100)
     return {'start_ms': start_ms, 'end_ms': end_ms, 'beats': beats, 'onsets': onsets, 'bpm': bpm}
+
+
+TRACK_LIMIT_MS = MAX_SECONDS * 1000
+PEAK_BUCKETS = 1200
+
+
+def track_beats(source, limit_ms=TRACK_LIMIT_MS, peaks=0):
+    """Beat grid of a whole soundtrack file, from its start.
+
+    Uses the same onset envelope and tempo lattice as the clip editor's beat
+    scan. Returns the decoded length so callers can repeat the grid when a
+    short track loops under a longer clip, and optionally a waveform outline.
+    """
+    pcm = decode_audio(source, 0, limit_ms)
+    duration_ms = int(len(pcm) / SAMPLE_RATE * 1000)
+    flux, hop_ms = onset_envelope(pcm)
+    period, offset, bpm = tempo_grid(flux, hop_ms)
+    beats = []
+    index = float(offset)
+    while index < len(flux) and len(beats) < MAX_BEATS:
+        at = int(round(int(round(index)) * hop_ms))
+        if at > duration_ms:
+            break
+        if not beats or at > beats[-1]:
+            beats.append(at)
+        index += period
+    result = {'duration_ms': duration_ms, 'beats': beats, 'bpm': bpm,
+              'period_ms': round(period * hop_ms, 3)}
+    if peaks:
+        buckets = max(1, min(int(peaks), 4000))
+        size = max(1, len(pcm) // buckets)
+        trimmed = np.abs(pcm[:size * buckets]).reshape(-1, size)
+        outline = trimmed.max(axis=1)
+        top = float(outline.max()) if outline.size else 0.0
+        result['peaks'] = [round(float(v) / top, 3) if top > 0 else 0.0 for v in outline]
+    return result

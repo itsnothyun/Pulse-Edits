@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import bisect
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Optional
 
 from clip_engine.services.event_model import (
@@ -95,6 +95,88 @@ def snap_segment_bounds(
             segment.end_time_ms = new_end
         previous_end = segment.end_time_ms
     return changes
+
+
+def music_track_grid(track: dict[str, Any], span_ms: int) -> BeatGrid:
+    """A soundtrack's beat grid repeated to cover ``span_ms``.
+
+    The music bed starts at 0:00 of every clip and loops, so a short TikTok
+    hook keeps its beat positions across each loop.
+    """
+    beats = [int(b) for b in track.get("beats") or [] if isinstance(b, (int, float)) and b >= 0]
+    length = int(track.get("duration_ms") or 0)
+    if not beats or length <= 0:
+        return BeatGrid()
+    span_ms = max(0, int(span_ms))
+    looped: list[int] = []
+    loop = 0
+    while loop * length <= span_ms and len(looped) < 20000:
+        for beat in beats:
+            at = loop * length + beat
+            if at > span_ms:
+                break
+            if not looped or at > looped[-1]:
+                looped.append(at)
+        loop += 1
+    bpm = float(track.get("bpm") or 0.0)
+    return BeatGrid(tempo_bpm=bpm, beats_ms=looped, downbeats_ms=looped[::4], source="music", confidence=1.0)
+
+
+def music_tolerance_ms(track: dict[str, Any], base_ms: int = BEAT_SNAP_TOLERANCE_MS) -> int:
+    """Half a beat (capped), so a clip end always lands on the music's beat."""
+    period = float(track.get("period_ms") or 0.0)
+    return int(max(base_ms, min(400.0, period / 2))) if period > 0 else base_ms
+
+
+def shift_grid(grid: BeatGrid, offset_ms: int) -> BeatGrid:
+    """Move a clip-relative music grid onto the source clock at ``offset_ms``."""
+    return BeatGrid(
+        tempo_bpm=grid.tempo_bpm,
+        beats_ms=[offset_ms + b for b in grid.beats_ms],
+        downbeats_ms=[offset_ms + b for b in grid.downbeats_ms],
+        source=grid.source,
+        confidence=grid.confidence,
+    )
+
+
+def apply_music_beat_sync(
+    segments,
+    track: dict[str, Any],
+    duration_ms: int,
+    tolerance_ms: int = BEAT_SNAP_TOLERANCE_MS,
+) -> list[dict[str, int]]:
+    """Fit each clip's length to the soundtrack's beats.
+
+    The music bed starts at the clip start, so a clip ends on the beat when its
+    length lands on a music beat. Only ends move (never into the next clip or
+    past the source), and only within half a beat.
+    """
+    if not segments or not track.get("beats"):
+        return []
+    tolerance = music_tolerance_ms(track, tolerance_ms)
+    ordered = sorted(segments, key=lambda segment: segment.start_time_ms)
+    changes: list[dict[str, int]] = []
+    for index, segment in enumerate(ordered):
+        start, end = segment.start_time_ms, segment.end_time_ms
+        next_start = ordered[index + 1].start_time_ms if index + 1 < len(ordered) else duration_ms
+        grid = music_track_grid(track, end - start + tolerance)
+        if not grid.available:
+            continue
+        length = snap_to_beat(end - start, grid.beats_ms, tolerance)
+        new_end = start + length
+        if new_end == end or new_end > min(duration_ms, next_start) or length < MIN_SHOT_MS:
+            continue
+        changes.append({"clip": index, "boundary": "end", "from": end, "to": new_end, "source": "music"})
+        segment.end_time_ms = new_end
+    if changes:
+        logger.info("Music beat sync moved %s clip ends", len(changes))
+    return changes
+
+
+def music_timeline(timeline: SignalTimeline, track: dict[str, Any], start_ms: int, end_ms: int) -> SignalTimeline:
+    """A copy of ``timeline`` whose beat grid is the soundtrack, placed at the clip start."""
+    grid = shift_grid(music_track_grid(track, max(0, end_ms - start_ms)), start_ms)
+    return replace(timeline, beats=grid)
 
 
 def _events_for_range(events: list[Event], start_ms: int, end_ms: int) -> list[Event]:
