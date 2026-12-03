@@ -357,7 +357,7 @@ export function AiRelightPanel({ hasImage, busy, active, status, onRun, onRemove
             <div className="space-y-2">
               <p className="text-2xs leading-relaxed text-ink-subtle">
                 Downloads {weightsLabel} of SHA-256 verified weights (+ ~{venvLabel} local Python runtime) into app data. Weights derive from Stable Diffusion 1.5 under{' '}
-                <span className="text-ink-muted">{localStatus.licenseName}</span> (use-based restrictions separate from BridgeClip&apos;s MIT license).
+                <span className="text-ink-muted">{localStatus.licenseName}</span> (use-based restrictions separate from Pulse Edit&apos;s MIT license).
               </p>
               {localStatus.error && (
                 <p className="text-2xs leading-snug text-danger" role="alert">{localStatus.error}</p>

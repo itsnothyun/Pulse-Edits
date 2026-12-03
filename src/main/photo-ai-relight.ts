@@ -248,7 +248,7 @@ export async function aiRelight(raw: unknown, options: AiRelightOptions = {}): P
         'Content-Type': 'application/json',
         Accept: 'application/json',
         'HTTP-Referer': 'https://github.com/bridge-mind/bridgeclip',
-        'X-Title': 'BridgeClip'
+        'X-Title': 'Pulse Edit'
       },
       body: JSON.stringify(body)
     })

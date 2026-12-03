@@ -1079,7 +1079,7 @@ export function PhotoEditorPage(): React.JSX.Element {
     if (dropped) void handleFileSelected(dropped)
   }
 
-  const defaultExportName = photo ? `${photo.name.replace(/\.[^.]+$/, '')}-flash` : 'bridgeclip-photo'
+  const defaultExportName = photo ? `${photo.name.replace(/\.[^.]+$/, '')}-flash` : 'pulse-edit-photo'
 
   return (
     <div className="photo-editor">

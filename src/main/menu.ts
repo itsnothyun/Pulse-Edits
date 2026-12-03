@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, shell } from 'electron'
+import { BrowserWindow, Menu, shell } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import { APP_NAME, ISSUES_URL, REPO_URL } from '../shared/brand'
 import { getLogFilePath } from './logger'
@@ -11,17 +11,19 @@ export function createMenu(mainWindow: BrowserWindow): void {
     ...(isMac
       ? [
           {
-            label: app.name,
+            // app.name stays "BridgeClip" (it keys userData and the keychain),
+            // so the visible labels use the product name instead.
+            label: APP_NAME,
             submenu: [
-              { role: 'about' as const },
+              { role: 'about' as const, label: `About ${APP_NAME}` },
               { type: 'separator' as const },
               { role: 'services' as const },
               { type: 'separator' as const },
-              { role: 'hide' as const },
+              { role: 'hide' as const, label: `Hide ${APP_NAME}` },
               { role: 'hideOthers' as const },
               { role: 'unhide' as const },
               { type: 'separator' as const },
-              { role: 'quit' as const }
+              { role: 'quit' as const, label: `Quit ${APP_NAME}` }
             ]
           }
         ]

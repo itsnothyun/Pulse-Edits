@@ -129,7 +129,7 @@ export function parsePhotoEditRecipe(rawText: string): ParsePhotoRecipeResult {
 
   const obj = parsed as Record<string, unknown>
   if (obj.type !== PHOTO_RECIPE_MAGIC || obj.version !== PHOTO_RECIPE_VERSION) {
-    return { ok: false, error: 'Clipboard JSON is not a supported BridgeClip photo recipe.' }
+    return { ok: false, error: 'Clipboard JSON is not a supported Pulse Edit photo recipe.' }
   }
 
   const flash = obj.flash

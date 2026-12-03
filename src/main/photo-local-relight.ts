@@ -329,7 +329,7 @@ export async function downloadVerifiedFile(
       method: 'GET',
       redirect: 'manual',
       signal: options.signal,
-      headers: { 'User-Agent': 'BridgeClip-LocalRelight/1.0' }
+      headers: { 'User-Agent': 'PulseEdit-LocalRelight/1.0' }
     })
 
     if (response.status >= 300 && response.status < 400) {

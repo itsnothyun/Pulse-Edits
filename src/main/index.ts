@@ -5,6 +5,7 @@ import { mkdirSync } from 'fs'
 import { Readable } from 'stream'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { createMenu } from './menu'
+import { APP_NAME } from '../shared/brand'
 import { registerIpcHandlers } from './ipc-handlers'
 import { initAutoUpdater } from './auto-updater'
 import { logger, getLogFilePath, errorSummary } from './logger'
@@ -37,6 +38,15 @@ process.on('unhandledRejection', (reason) => {
 
 let mainWindow: BrowserWindow | null = null
 let assistant: AssistantRuntime | null = null
+
+// Data identity. The app is shown as "Pulse Edit" (bundle name, menus, About),
+// but package.json productName stays "BridgeClip": Electron derives app.name
+// from it, and app.name keys the keychain item that encrypts saved API keys
+// ("BridgeClip Safe Storage") and the logs folder. userData is pinned to the
+// pre-rename folder so sessions, Library state, thumbnails, keys and folder
+// access survive the rename, whatever app.name becomes later.
+const DATA_FOLDER_NAME = 'BridgeClip'
+app.setPath('userData', join(app.getPath('appData'), DATA_FOLDER_NAME))
 
 // Development-only: isolated settings (and single-instance lock) for
 // end-to-end tests, so a test run never touches the developer's real app.
@@ -225,6 +235,7 @@ app.whenReady().then(() => {
   if (!hiddenForTests) initNotifications(() => mainWindow)
   cleanStaleWorkspaces()
   electronApp.setAppUserModelId('com.bridgemind.bridgeclip')
+  app.setAboutPanelOptions({ applicationName: APP_NAME })
   if (hiddenForTests) app.dock?.hide()
 
   // Boot-time diagnostic dump. This is the first thing in the log file and

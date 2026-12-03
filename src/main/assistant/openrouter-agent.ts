@@ -68,7 +68,7 @@ export function describeOpenRouterFailure(status: number | null, message: string
   if (status === 402) return 'Your OpenRouter account is out of credits. Add credits on openrouter.ai, then try again.'
   if (status === 429) return 'OpenRouter is rate limiting requests. Wait a moment, then try again.'
   if (message && /tool/i.test(message) && /support|endpoint/i.test(message)) {
-    return `${model} can’t use tools through OpenRouter right now, so it can’t run BridgeClip. Choose another model.`
+    return `${model} can’t use tools through OpenRouter right now, so it can’t run Pulse Edit. Choose another model.`
   }
   if (status === null) return message ? `OpenRouter stopped the reply: ${message}` : 'OpenRouter stopped the reply. Try again.'
   if (status === 404) return message ? `OpenRouter couldn’t use ${model}: ${message}` : `OpenRouter doesn’t list ${model} anymore. Choose another model.`
@@ -106,7 +106,7 @@ async function complete(options: OpenRouterTurnOptions, messages: OpenRouterMess
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
         'HTTP-Referer': 'https://github.com/bridge-mind/bridgeclip',
-        'X-Title': 'BridgeClip'
+        'X-Title': 'Pulse Edit'
       },
       body: JSON.stringify({
         model: options.model,

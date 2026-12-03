@@ -111,7 +111,7 @@ export function PhotoInspector({
   const handleSaveRelightKey = async (value: string): Promise<void> => {
     const api = getApi()
     if (!api?.photo?.setRelightApiKey) {
-      setKeyMessage('Secure key storage requires the BridgeClip desktop app.')
+      setKeyMessage('Secure key storage requires the Pulse Edit desktop app.')
       return
     }
     setSavingKey(true)
