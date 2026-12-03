@@ -195,7 +195,7 @@ export function computeSkinProbability(r: number, g: number, b: number): number 
 }
 
 /**
- * Targeted Anti-Yellowing / De-Yellowing (去黄) for clean luminous skin.
+ * Targeted Anti-Yellowing / De-Yellowing for clean luminous skin.
  * Neutralizes muddy yellow-green indoor lighting casts in skin midtones while allowing
  * optional porcelain cool-pink (+porcelainTone) or warm-rosy (-porcelainTone) undertone balance.
  */
@@ -256,7 +256,7 @@ export function applyDeYellow(
 }
 
 /**
- * Soft-knee HDR highlight roll-off / specular oil control (高光压制).
+ * Soft-knee HDR highlight roll-off / specular oil control.
  * Smoothly compresses bright specular hotspots (weighted stronger on skin) via a tanh shoulder
  * so direct flash highlights stay pearl-smooth instead of harshly clipped or oily.
  */

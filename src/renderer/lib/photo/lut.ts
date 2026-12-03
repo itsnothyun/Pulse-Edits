@@ -2,9 +2,7 @@ import { clamp, lerp, smoothstep, type Lut3DData } from './types'
 import { rgbLuma } from './color-science'
 import { LOOK_TRANSFORMS } from './looks'
 import { SPOTLIGHT_TRANSFORMS } from './spotlight-looks'
-import { EXTRACTED_LUT_IDS, getExtractedLut } from './extracted-luts'
-
-export { EXTRACTED_LUT_IDS }
+import { LEGACY_LOOK_IDS, STUDIO_LOOK_TRANSFORMS } from './studio-looks'
 
 /** Choose a compact 2D tile grid (cols x rows) for any 3D LUT cube size N. */
 export function lutGridLayout(size: number): { cols: number; rows: number; width: number; height: number } {
@@ -266,6 +264,7 @@ export const BUILTIN_LUT_TRANSFORMS: Record<string, (r: number, g: number, b: nu
   none: (r, g, b) => [r, g, b],
   ...LOOK_TRANSFORMS,
   ...SPOTLIGHT_TRANSFORMS,
+  ...STUDIO_LOOK_TRANSFORMS,
 
   // Balanced studio AI Flash LUT: crisp shadow anchor, clean luminous upper midtones
   'ai-flash': (r, g, b) => {
@@ -411,9 +410,13 @@ export const BUILTIN_LUT_TRANSFORMS: Record<string, (r: number, g: number, b: nu
 
 const lutCache = new Map<string, Lut3DData>()
 
-export function getBuiltinLut(lutId: string, size = 32): Lut3DData {
-  const extracted = getExtractedLut(lutId)
-  if (extracted) return extracted
+/** Resolve ids saved by earlier builds to the look that now fills their slot. */
+export function resolveLutId(lutId: string): string {
+  return LEGACY_LOOK_IDS[lutId] ?? lutId
+}
+
+export function getBuiltinLut(requestedId: string, size = 32): Lut3DData {
+  const lutId = resolveLutId(requestedId)
   const key = `${lutId}:${size}`
   const cached = lutCache.get(key)
   if (cached) return cached

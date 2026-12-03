@@ -8,6 +8,7 @@ import {
 } from './types'
 import { LOOK_PRESETS } from './look-presets'
 import { SPOTLIGHT_PRESETS } from './spotlight-presets'
+import { LEGACY_LOOK_IDS } from './studio-looks'
 
 export interface PhotoPresetDefinition {
   id: string
@@ -389,138 +390,143 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
       vignette: 18
     }
   },
-  // ─── Archived LUT Category ──────────────────────────────────────────────
+  // ─── Studio looks (studio-looks.ts) ───────────────────────────────────────
   {
-    id: 'extracted-flash',
-    name: 'Studio Tint',
-    subtitle: 'Flash cube',
+    id: 'bare-bulb',
+    name: 'Bare Bulb',
+    subtitle: 'Clean direct flash',
     category: 'flash',
-    description: 'Archived direct-flash colour response: cool shadow separation, clean highlight bloom and crisp micro-contrast.',
-    lutId: 'extracted-flash',
-    lutIntensity: 70,
+    description: 'A clean, neutral on-camera flash: firm blacks, crisp midtones and a long highlight roll-off so lit skin never clips.',
+    lutId: 'bare-bulb',
+    lutIntensity: 72,
     flash: {
       enabled: true,
       intensity: 72,
-      contourDepth: 62,
-      ambientRetention: 80,
+      contourDepth: 60,
+      ambientRetention: 78,
       edgeHarmonize: 66,
-      warmth: -4,
-      catchlights: 22
+      warmth: -2,
+      catchlights: 24
     },
     skin: {
-      deYellow: 26,
-      porcelainTone: 6,
-      highlightRollOff: 42,
+      deYellow: 24,
+      porcelainTone: 4,
+      highlightRollOff: 44,
       skinProtection: 82,
       skinClarity: 14,
-      skinSmoothing: 18,
+      skinSmoothing: 16,
       underEyeLift: 14
     },
     adjustments: {
-      contrast: 12,
-      shadows: -8,
-      clarity: 16,
-      grain: 12
+      contrast: 10,
+      shadows: -4,
+      clarity: 14,
+      grain: 8
     }
   },
   {
-    id: 'extracted-shadow',
-    name: 'Shadow Veil',
-    subtitle: 'Cool lowlights',
+    id: 'dusk-fill',
+    name: 'Dusk Fill',
+    subtitle: 'Blue-hour flash',
     category: 'flash',
-    description: 'Archived shadow-light cube: teal-cool lowlights with lifted deep tones and guarded skin warmth.',
-    lutId: 'extracted-shadow',
-    lutIntensity: 56,
+    description: 'Flash at blue hour: the background falls cool and softly lifted while the subject keeps its warm, flash-lit skin.',
+    lutId: 'dusk-fill',
+    lutIntensity: 70,
     flash: {
       enabled: true,
-      intensity: 64,
-      contourDepth: 58,
-      ambientRetention: 84,
+      intensity: 66,
+      contourDepth: 56,
+      ambientRetention: 86,
       edgeHarmonize: 72,
-      warmth: 6,
-      catchlights: 18
+      warmth: 8,
+      catchlights: 20
     },
     skin: {
-      deYellow: 20,
-      porcelainTone: 8,
-      highlightRollOff: 34,
-      skinProtection: 86,
+      deYellow: 18,
+      porcelainTone: 6,
+      highlightRollOff: 36,
+      skinProtection: 88,
       skinClarity: 12,
-      skinSmoothing: 20,
+      skinSmoothing: 18,
       underEyeLift: 12
     },
     adjustments: {
-      contrast: 10,
-      blacks: 12,
-      shadows: 10
+      contrast: 8,
+      shadows: 8,
+      vignette: 12
     }
   },
   {
-    id: 'extracted-highlight',
-    name: 'Highlight Glow',
-    subtitle: 'Clean highlights',
+    id: 'petal-light',
+    name: 'Petal Light',
+    subtitle: 'Soft-skin flash',
     category: 'flash',
-    description: 'Archived highlight-light cube: luminous high-end roll-off with warm-neutral midtones and soft specular control.',
-    lutId: 'extracted-highlight',
-    lutIntensity: 62,
+    description: 'Gentle flash with luminous highlights that glow instead of glare, and skin lifted a touch brighter and pinker.',
+    lutId: 'petal-light',
+    lutIntensity: 74,
     flash: {
       enabled: true,
-      intensity: 68,
-      contourDepth: 54,
+      intensity: 64,
+      contourDepth: 48,
       ambientRetention: 82,
-      edgeHarmonize: 70,
-      warmth: 10,
+      edgeHarmonize: 72,
+      warmth: 8,
       catchlights: 26
     },
     skin: {
-      deYellow: 28,
-      porcelainTone: 12,
-      highlightRollOff: 48,
+      deYellow: 30,
+      porcelainTone: 14,
+      highlightRollOff: 50,
       skinProtection: 84,
-      skinClarity: 14,
-      skinSmoothing: 18,
-      underEyeLift: 16
+      skinClarity: 8,
+      skinSmoothing: 30,
+      underEyeLift: 18
     },
     adjustments: {
       exposure: 4,
-      highlights: -12,
-      halation: 16
+      highlights: -10,
+      halation: 18
     }
   },
   {
-    id: 'extracted-mono',
-    name: 'Ink Mono',
-    subtitle: 'Archived monochrome',
+    id: 'darkroom',
+    name: 'Darkroom',
+    subtitle: 'Fibre-print mono',
     category: 'editorial',
-    description: 'Archived black-and-white cube with deep, smooth tonal separation and protected skin texture.',
-    lutId: 'extracted-mono',
-    lutIntensity: 88,
-    flash: { enabled: false },
-    skin: {
-      highlightRollOff: 24,
-      skinProtection: 78,
-      skinClarity: 12
-    },
-    adjustments: {
-      contrast: 14,
-      blacks: -8,
-      grain: 14
-    }
-  },
-  {
-    id: 'extracted-invert',
-    name: 'Chromatic Flip',
-    subtitle: 'Inverted colour',
-    category: 'editorial',
-    description: 'Archived inversion cube that swaps luminance polarity for experimental colour studies.',
-    lutId: 'extracted-invert',
+    description: 'Black and white printed on warm fibre paper: deep, smooth tones, luminous skin and a lightly lifted print toe.',
+    lutId: 'darkroom',
     lutIntensity: 100,
     flash: { enabled: false },
     skin: {
-      skinProtection: 0
+      highlightRollOff: 26,
+      skinProtection: 0,
+      skinClarity: 12
     },
     adjustments: {
-      contrast: 8
+      contrast: 10,
+      clarity: 8,
+      grain: 18
+    }
+  },
+  {
+    id: 'expired-roll',
+    name: 'Expired Roll',
+    subtitle: 'Faded film',
+    category: 'editorial',
+    description: 'A film roll left in the glovebox: plum-tinted milky blacks, creamy yellow whites and greens drifting toward teal.',
+    lutId: 'expired-roll',
+    lutIntensity: 86,
+    flash: { enabled: false },
+    skin: {
+      highlightRollOff: 30,
+      skinProtection: 70,
+      skinClarity: 6
+    },
+    adjustments: {
+      contrast: 4,
+      halation: 22,
+      grain: 26,
+      vignette: 16
     }
   },
   ...SPOTLIGHT_PRESETS,
@@ -528,7 +534,8 @@ export const PHOTO_PRESETS: readonly PhotoPresetDefinition[] = [
 ] as const
 
 export function getPresetById(id: string): PhotoPresetDefinition | undefined {
-  return PHOTO_PRESETS.find((preset) => preset.id === id)
+  const resolved = LEGACY_LOOK_IDS[id] ?? id
+  return PHOTO_PRESETS.find((preset) => preset.id === resolved)
 }
 
 /**

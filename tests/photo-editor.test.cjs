@@ -11,6 +11,7 @@ const bundled = buildSync({
       export * from './src/renderer/lib/photo/color-science';
       export * from './src/renderer/lib/photo/lut';
       export * from './src/renderer/lib/photo/presets';
+      export * from './src/renderer/lib/photo/studio-looks';
       export * from './src/renderer/lib/photo/recipe';
       export { usePhotoEditorStore } from './src/renderer/store/use-photo-editor-store';
     `,
@@ -265,16 +266,16 @@ test('subject analyzer localizes an off-center portrait over a dim background', 
 })
 
 test('curated preset library covers all Flash and Editorial presets with valid defaults', () => {
-  const { PHOTO_PRESETS, BUILTIN_LUT_TRANSFORMS, EXTRACTED_LUT_IDS, getPresetById, buildStateFromPreset } = loadPhotoModules()
+  const { PHOTO_PRESETS, BUILTIN_LUT_TRANSFORMS, getPresetById, buildStateFromPreset } = loadPhotoModules()
   const expectedIds = [
     'ai-flash', 'flash-pro', 'cool-white-flash', 'canon-flash', 'ricoh-flash', 'night-fill',
     'untouched-clean', 'porcelain-dew', 'soft-studio', 'warm-night', 'ccd-2004', 'film-glow', 'cinema-cool',
-    'extracted-flash', 'extracted-shadow', 'extracted-highlight', 'extracted-mono', 'extracted-invert'
+    'bare-bulb', 'dusk-fill', 'petal-light', 'darkroom', 'expired-roll'
   ]
   for (const id of expectedIds) {
     const preset = getPresetById(id)
     assert.ok(preset, `missing preset ${id}`)
-    assert.ok(BUILTIN_LUT_TRANSFORMS[preset.lutId] || EXTRACTED_LUT_IDS.has(preset.lutId), `preset ${id} references unknown LUT ${preset.lutId}`)
+    assert.ok(BUILTIN_LUT_TRANSFORMS[preset.lutId], `preset ${id} references unknown LUT ${preset.lutId}`)
     assert.ok(preset.name.length > 0 && preset.subtitle.length > 0 && preset.description.length > 0)
   }
 
@@ -301,15 +302,60 @@ test('curated preset library covers all Flash and Editorial presets with valid d
   assert.equal(getPresetById('night-fill').name, 'Night Fill')
 })
 
-test('archived LUTs decode into valid tiled GPU textures', () => {
-  const { EXTRACTED_LUT_IDS, getBuiltinLut } = loadPhotoModules()
-  for (const id of EXTRACTED_LUT_IDS) {
+test('studio looks are our own procedural grades: in range, ordered, smooth, distinct', () => {
+  const { STUDIO_LOOK_TRANSFORMS, getBuiltinLut, sample3DLut } = loadPhotoModules()
+  const ids = ['bare-bulb', 'dusk-fill', 'petal-light', 'darkroom', 'expired-roll']
+  assert.deepEqual(Object.keys(STUDIO_LOOK_TRANSFORMS).sort(), [...ids].sort())
+  const luma = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b
+  const greyRamp = Array.from({ length: 33 }, (_, i) => i / 32)
+  const signatures = []
+  for (const id of ids) {
+    const fn = STUDIO_LOOK_TRANSFORMS[id]
+    let prev = -1
+    for (const v of greyRamp) {
+      const out = fn(v, v, v)
+      for (const c of out) assert.ok(c >= 0 && c <= 1 && Number.isFinite(c), `${id} out of range at ${v}`)
+      assert.ok(luma(out) >= prev - 1e-6, `${id} breaks tonal order at ${v}`)
+      prev = luma(out)
+    }
+    // Neighbouring cells never jump (no banding) on a colourful diagonal.
+    for (let i = 1; i <= 64; i++) {
+      const a = fn((i - 1) / 64, 0.6 * (i - 1) / 64, 0.3 + 0.4 * (i - 1) / 64)
+      const b = fn(i / 64, 0.6 * i / 64, 0.3 + 0.4 * i / 64)
+      for (let ch = 0; ch < 3; ch++) assert.ok(Math.abs(a[ch] - b[ch]) < 0.06, `${id} jumps at step ${i}`)
+    }
+    // The baked LUT reproduces the grade.
     const lut = getBuiltinLut(id)
-    assert.equal(lut.data.length, lut.width * lut.height * 4, `${id} has an invalid texture buffer`)
-    assert.ok(lut.size >= 16 && lut.size <= 32, `${id} has an unexpected cube size`)
-    assert.ok(lut.data.some((value) => value !== 0), `${id} decoded to an empty texture`)
+    assert.equal(lut.data.length, lut.width * lut.height * 4)
+    const skin = [0.82, 0.6, 0.48]
+    const want = fn(...skin)
+    const got = sample3DLut(lut, ...skin)
+    for (let ch = 0; ch < 3; ch++) assert.ok(Math.abs(want[ch] - got[ch]) < 0.02, `${id} LUT drifts from its grade`)
+    signatures.push([...fn(0.2, 0.25, 0.35), ...fn(0.82, 0.6, 0.48), ...fn(0.5, 0.7, 0.3)])
   }
-  assert.equal(getBuiltinLut('extracted-flash').size, 16)
+  const mono = STUDIO_LOOK_TRANSFORMS.darkroom(0.9, 0.2, 0.3)
+  assert.ok(Math.abs(mono[0] - mono[2]) < 0.04, 'Darkroom is a monochrome')
+  for (let i = 0; i < signatures.length; i++) {
+    for (let j = i + 1; j < signatures.length; j++) {
+      const d = Math.max(...signatures[i].map((v, k) => Math.abs(v - signatures[j][k])))
+      assert.ok(d > 0.03, `${ids[i]} and ${ids[j]} look the same`)
+    }
+  }
+})
+
+test('edits saved with the retired look ids open with the look that took their slot', () => {
+  const { getBuiltinLut, getPresetById } = loadPhotoModules()
+  const pairs = {
+    'extracted-flash': 'bare-bulb',
+    'extracted-shadow': 'dusk-fill',
+    'extracted-highlight': 'petal-light',
+    'extracted-mono': 'darkroom',
+    'extracted-invert': 'expired-roll'
+  }
+  for (const [legacy, current] of Object.entries(pairs)) {
+    assert.equal(getPresetById(legacy).id, current)
+    assert.equal(getBuiltinLut(legacy), getBuiltinLut(current))
+  }
 })
 
 test('measureFaceSkinLuminance separates dim night faces from bright studio faces in OkLab L', () => {
