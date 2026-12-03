@@ -40,14 +40,28 @@ pixel is a hard-edged block at 1× and 2×. That is exact only for an unrotated 
 Pixelify Sans and DotGothic16 have no regular grid and render smoothly.
 
 Edit exports (Export, Post to Instagram) draw the boxes over the full-resolution pixels before encoding, offset
-by the crop. The copy of the Edit photo that Collage uses does **not** include Edit's text (a frame crops it, and
-the collage has its own text). Collage exports offer JPG or PNG and 1× or 2×.
+by the crop. The copy of the Edit photo that Collage uses (picked up automatically, or "Use photo from Edit" in a
+frame's picker) **includes** Edit's text, drawn into the frame's image the same way, and follows later text edits
+like the photo edits: the frame refreshes when Collage is shown again, keeping its own crop and zoom. Collage
+exports offer JPG or PNG and 1× or 2×.
+
+On the collage a dragged box stays inside the slide's area clear of Instagram's profile-grid crop (34 px each side
+of a 4:5 slide), shown by faint dashed guides while editing; see docs/collage-design-notes.md.
 
 ## Persistence
 
-Like the rest of Stills' state, text lives for the app session: Edit keeps boxes per photo (reopen a photo and its
-text is still editable), Collage keeps its boxes across template changes and Edit ↔ Collage switches. Nothing is
-saved across restarts, because Edit and Collage state is not saved either.
+Edit and Collage sessions survive quitting the app (owner's decision, 2026-12-03). `src/main/stills-session.ts`
+keeps them in `<userData>/stills-session/`: `session.json` holds the state and `photos/` a private copy of every
+photo a session uses (originals may move; only files in that folder are authorized for reading back).
+
+- **Edit**: the open photo, its edits, its mask brush strokes (a small PNG), every photo's text boxes, the Edit or
+  Collage mode and whether the library grid was showing. On launch the photo reopens with its edits and text.
+  Not kept: an AI relight result, an imported custom .cube LUT, and undo history.
+- **Collage**: template, photos (each frame's photo, framing, crop, zoom and rotation), captions and their styles,
+  paper colours, free text boxes, export format and size, and which frame follows the Edit photo.
+- Saves are debounced (about half a second after a change). Copies no session uses any more are deleted at the
+  next launch. **New collage** (Collage footer, confirms first) clears photos, captions, text and framing and
+  keeps the layout; Edit's own reset is **Reset** in the Edit toolbar, and **All photos** goes back to the library.
 
 ## Fonts
 

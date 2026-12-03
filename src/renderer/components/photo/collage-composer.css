@@ -50,73 +50,6 @@
   pointer-events: none;
 }
 
-.collage-slots {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  overflow-x: auto;
-  padding-bottom: 2px;
-}
-
-.collage-slot {
-  position: relative;
-  flex-shrink: 0;
-  width: 64px;
-  height: 64px;
-  border-radius: 12px;
-  overflow: hidden;
-}
-
-.collage-slot img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.collage-slot-empty {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  color: rgb(var(--ink-subtle));
-  font-size: 10px;
-  transition: color 150ms ease, background-color 150ms ease;
-}
-
-.collage-slot-empty:hover:not(:disabled) {
-  color: rgb(var(--ink));
-  background: rgb(255 255 255 / 0.05);
-}
-
-.collage-slot-clear {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 20px;
-  height: 20px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 9999px;
-  opacity: 0;
-  transition: opacity 150ms ease;
-}
-
-.collage-slot:hover .collage-slot-clear,
-.collage-slot-clear:focus-visible { opacity: 1; }
-
-.collage-slot-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: 4px;
-  flex-shrink: 0;
-}
-
 .collage-pane {
   min-height: 0;
   display: flex;
@@ -235,25 +168,6 @@
 .collage-cell-handle.selected,
 .collage-cell-handle:focus-visible { box-shadow: inset 0 0 0 2px rgb(var(--accent) / 0.9); }
 
-/* What slot 1 is in this layout (Background / Hero). */
-.collage-slot-role {
-  position: absolute;
-  left: 4px;
-  bottom: 4px;
-  z-index: 1;
-  padding: 0 5px;
-  border-radius: 6px;
-  font-size: 9px;
-  line-height: 15px;
-  color: #fff;
-  background: rgb(0 0 0 / 0.6);
-  pointer-events: none;
-}
-
-.collage-slot.filled { cursor: grab; }
-.collage-slot.swap-target { box-shadow: 0 0 0 2px rgb(var(--accent) / 0.9); }
-.collage-slot-unused { flex-shrink: 0; }
-
 .collage-swatch {
   width: 22px;
   height: 22px;
@@ -292,3 +206,190 @@
 .collage-text-row + .collage-text-row { padding-top: 10px; border-top: 1px solid rgb(255 255 255 / 0.06); }
 
 .collage-preview > canvas { border-radius: 4px; }
+
+/* ─── Frames on the canvas: + to add, actions on hover. Overlays only; exports never see them. ─── */
+.collage-cell-empty {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  container-type: size;
+  border-radius: 2px;
+  cursor: pointer;
+  outline: none;
+  background: transparent;
+  transition: background-color 150ms ease-out, box-shadow 150ms ease-out;
+}
+
+.collage-cell-plus {
+  display: flex;
+  color: rgb(255 255 255 / 0.36);
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), color 160ms ease-out;
+}
+.collage-cell-plus svg { width: clamp(14px, 14cqmin, 44px); height: clamp(14px, 14cqmin, 44px); stroke-width: 1.5; }
+
+.collage-cell-empty:hover,
+.collage-cell-empty.open,
+.collage-cell-empty:focus-visible {
+  background: rgb(255 255 255 / 0.06);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22);
+}
+.collage-cell-empty:hover .collage-cell-plus,
+.collage-cell-empty.open .collage-cell-plus,
+.collage-cell-empty:focus-visible .collage-cell-plus {
+  color: rgb(255 255 255 / 0.78);
+  transform: scale(1.05);
+}
+.collage-cell-empty:focus-visible { box-shadow: inset 0 0 0 2px rgb(var(--accent) / 0.9); }
+
+/* A background sits under the other frames: its + and label go in the top-left corner. */
+.collage-cell-empty.background { align-items: flex-start; justify-content: flex-start; padding: 12px; gap: 6px; }
+.collage-cell-empty.background .collage-cell-plus svg { width: 18px; height: 18px; }
+.collage-cell-empty.background:hover { background: rgb(255 255 255 / 0.03); }
+
+.collage-cell-tag {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  line-height: 17px;
+  color: rgb(255 255 255 / 0.85);
+  background: rgb(0 0 0 / 0.45);
+  pointer-events: none;
+}
+.collage-cell-empty.background .collage-cell-tag { position: static; align-self: center; }
+
+.collage-cell-handle.active { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.5); background: linear-gradient(to bottom, rgb(0 0 0 / 0.16), transparent 34%); }
+.collage-cell-handle.selected,
+.collage-cell-handle:focus-visible { box-shadow: inset 0 0 0 2px rgb(var(--accent) / 0.9); }
+.collage-cell-empty.swap-target,
+.collage-cell-handle.swap-target { box-shadow: inset 0 0 0 2px rgb(var(--accent) / 0.95); background: rgb(var(--accent) / 0.12); }
+
+.collage-preview .collage-frame-actions {
+  position: absolute;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  transform: translate(calc(-100% - 6px), 6px);
+  animation: collage-actions-in 140ms ease-out;
+}
+.collage-frame-actions > button,
+.collage-frame-grip {
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  color: rgb(var(--ink));
+  transition: background-color 120ms ease-out;
+}
+.collage-frame-actions svg { width: 14px; height: 14px; }
+.collage-frame-actions > button:hover,
+.collage-frame-actions > button[aria-pressed='true'],
+.collage-frame-grip:hover { background: rgb(255 255 255 / 0.1); }
+.collage-frame-grip { cursor: grab; }
+@keyframes collage-actions-in { from { opacity: 0; } to { opacity: 1; } }
+
+.collage-stage .collage-stage-busy {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  font-size: 11px;
+  color: rgb(var(--ink-subtle));
+}
+
+.collage-new-confirm { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* The picker a frame opens. */
+.collage-stage .frame-picker {
+  position: absolute;
+  z-index: 20;
+  width: 304px;
+  max-height: min(420px, calc(100% - 16px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 14px;
+  box-shadow: 0 18px 48px -12px rgb(0 0 0 / 0.7);
+  animation: collage-actions-in 140ms ease-out;
+}
+.frame-picker-head { display: flex; align-items: center; justify-content: space-between; }
+.frame-picker-close { width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; border-radius: 6px; color: rgb(var(--ink-subtle)); }
+.frame-picker-close:hover { color: rgb(var(--ink)); background: rgb(255 255 255 / 0.08); }
+.frame-picker-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.frame-picker-action {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: rgb(var(--ink));
+  background: rgb(255 255 255 / 0.06);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+  transition: background-color 120ms ease-out;
+}
+.frame-picker-action:hover,
+.frame-picker-action:focus-visible { background: rgb(255 255 255 / 0.12); outline: none; }
+.frame-picker-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: rgb(var(--ink-subtle)); }
+.frame-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  overflow-y: auto;
+  min-height: 0;
+}
+.frame-picker-tile {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 6px;
+  overflow: hidden;
+  cursor: pointer;
+  transition: transform 140ms ease-out, box-shadow 140ms ease-out;
+}
+.frame-picker-tile img { width: 100%; height: 100%; object-fit: cover; }
+.frame-picker-tile:hover,
+.frame-picker-tile:focus-visible { transform: scale(1.04); box-shadow: 0 0 0 2px rgb(var(--accent) / 0.85); outline: none; }
+.frame-picker-blank { display: block; width: 100%; aspect-ratio: 1; border-radius: 6px; background: rgb(255 255 255 / 0.06); }
+.frame-picker-busy { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; background: rgb(0 0 0 / 0.45); }
+.frame-picker-empty { font-size: 11px; color: rgb(var(--ink-subtle)); }
+
+@media (prefers-reduced-motion: reduce) {
+  .collage-cell-empty,
+  .collage-cell-plus,
+  .frame-picker-tile,
+  .collage-frame-actions > button { transition: none; }
+  .collage-cell-empty:hover .collage-cell-plus,
+  .collage-cell-empty.open .collage-cell-plus,
+  .collage-cell-empty:focus-visible .collage-cell-plus,
+  .frame-picker-tile:hover,
+  .frame-picker-tile:focus-visible { transform: none; }
+  .collage-frame-actions,
+  .frame-picker { animation: none; }
+}
+
+/* Where Instagram's profile grid crops a 4:5 slide (34 px each side): captions and text stay inside. Never exported. */
+.collage-safe-guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 1px dashed rgb(255 255 255 / 0.2);
+  mix-blend-mode: difference;
+  pointer-events: none;
+}

@@ -17,6 +17,11 @@ export interface TextOverlayProps {
   onDuplicate: (id: string) => void
   /** Guide lines (page fractions) that boxes snap to while dragging; none in Edit unless given. */
   guides?: { x: number[]; y: number[] }
+  /**
+   * Horizontal spans (page fractions) a dragged box must stay inside, e.g. each slide's
+   * area clear of Instagram's profile-grid crop. None: anywhere.
+   */
+  safeSpans?: readonly [number, number][]
   /** Bumped when fonts finish loading, so boxes re-measure. */
   fontsVersion?: number
   className?: string
@@ -36,7 +41,7 @@ const SNAP_PX = 6
  * The text itself is drawn by the canvas underneath; this layer only frames it, except
  * while typing, when an editable copy styled like the canvas text takes its place.
  */
-export function TextOverlay({ layers, page, selectedId, editingId, onSelect, onEdit, onChange, onDelete, onDuplicate, guides, fontsVersion = 0, className }: TextOverlayProps): React.JSX.Element {
+export function TextOverlay({ layers, page, selectedId, editingId, onSelect, onEdit, onChange, onDelete, onDuplicate, guides, safeSpans, fontsVersion = 0, className }: TextOverlayProps): React.JSX.Element {
   const rootRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<Drag | null>(null)
   const [activeGuides, setActiveGuides] = useState<{ x: number[]; y: number[] }>({ x: [], y: [] })
@@ -91,6 +96,15 @@ export function TextOverlay({ layers, page, selectedId, editingId, onSelect, onE
         const s = snapBox(x, y, w, h, guides, { x: SNAP_PX / unit.x, y: SNAP_PX / unit.y })
         x = s.x; y = s.y
         setActiveGuides({ x: s.guidesX, y: s.guidesY })
+      }
+      if (safeSpans && safeSpans.length > 0 && size) {
+        // Keep the whole (turned) box inside the span it is in, or the nearest one.
+        const t = (layer.rotation * Math.PI) / 180
+        const half = (size.w * Math.abs(Math.cos(t)) + size.h * Math.abs(Math.sin(t))) / 2 / page.w
+        const span = safeSpans.find(([lo, hi]) => x >= lo && x <= hi)
+          ?? safeSpans.reduce((a, b) => (Math.min(Math.abs(x - b[0]), Math.abs(x - b[1])) < Math.min(Math.abs(x - a[0]), Math.abs(x - a[1])) ? b : a))
+        const [lo, hi] = span
+        x = hi - lo >= half * 2 ? Math.min(Math.max(x, lo + half), hi - half) : (lo + hi) / 2
       }
       onChange(d.id, { x, y }, false)
     } else if (d.kind === 'scale') {

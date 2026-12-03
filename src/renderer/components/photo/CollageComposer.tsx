@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlignCenter, AlignLeft, AlignRight, Check, FlipHorizontal2, FolderOpen, ImagePlus, Loader2, Maximize, Minimize, RotateCcw, RotateCw, Save, Send, Undo2, Wand2, X } from 'lucide-react'
+import { AlignCenter, AlignLeft, AlignRight, ArrowLeftRight, Check, Crop, FilePlus2, FlipHorizontal2, ImagePlus, Loader2, Maximize, Minimize, Plus, RotateCcw, RotateCw, Save, Send, Trash2, Undo2, X } from 'lucide-react'
 import { getApi } from '../../lib/ipc'
 import { cn, errorMessage, localFileUrl } from '../../lib/utils'
 import { photoAnalysisSize } from '../../../shared/photo-analysis'
@@ -15,20 +15,48 @@ import { Callout } from '../ui/Callout'
 import { Field, TextArea, TextInput } from '../ui/Field'
 import { Segmented } from '../ui/Segmented'
 import { PhotoPostDialog } from './PhotoPostDialog'
+import { FramePhotoPicker, STILLS_PHOTO_DRAG } from './FramePhotoPicker'
+import { safeSpans } from '../../lib/photo/collage/safe-area'
+import { createSessionSaver, loadStillsSession, storeSessionFile } from '../../lib/photo/stills-session'
 import { PhotoSlider } from './PhotoSlider'
 import './collage-composer.css'
 
-/** A photo in the composer: what the compositor draws, plus a small preview for its slot. */
-interface Slot extends CollagePhoto { id: string; name: string; thumb: string }
+/**
+ * A photo in the composer: what the compositor draws, plus a small preview. `path`
+ * (a file the app may read) or `blob` is what the session keeps a copy of.
+ */
+interface Slot extends CollagePhoto { id: string; name: string; thumb: string; path?: string; blob?: Blob }
+
+/** Drag type for a frame's photo dragged onto another frame (swap). */
+const SLOT_DRAG = 'application/x-collage-slot'
+
+/** What the collage session saves (Stills sessions survive quitting). */
+interface SavedCollage {
+  v: 1
+  templateId: string
+  photos: ({ id: string; name: string; file: string; focus: { x: number; y: number } | null } | null)[]
+  texts: Partial<Record<string, string>>
+  textStyles: Record<string, CollageTextStyle>
+  papers: Record<string, string>
+  exportScale: '1' | '2'
+  exportFormat: 'jpg' | 'png'
+  layers: TextLayer[]
+  adjusts: Record<string, CellAdjust>
+  pickedCount: number | null
+  link: { id: string; slotId: string } | null
+  dismissed: string | null
+}
+const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
 
 export interface CollageComposerProps {
   /** The photo open in Stills with its edits, as JPEG bytes; null when none is open. */
   getCurrentStill: () => Promise<{ bytes: Uint8Array; name: string } | null>
   /**
-   * The photo open in Edit: `key` changes when another photo is opened, `version`
-   * whenever its edits change. Null when Edit has no photo.
+   * The photo open in Edit: `key` changes when another photo is opened, `id` names
+   * the photo across restarts, `version` changes whenever its edits (or text) change.
+   * Null when Edit has no photo.
    */
-  editPhoto?: { key: object; version: number } | null
+  editPhoto?: { key: object; id: string; version: number } | null
   /** False while Edit is showing; the composer stays mounted so the collage survives. */
   active?: boolean
   /**
@@ -77,7 +105,11 @@ async function slotFromPath(path: string, name: string): Promise<Slot> {
     img.onerror = () => reject(new Error('Could not read that photo.'))
     img.src = localFileUrl(path)
   })
-  return slotFromBlob(blob, name)
+  const slot = await slotFromBlob(blob, name)
+  // The session copies the file itself; the decoded copy is not kept.
+  slot.blob = undefined
+  slot.path = path
+  return slot
 }
 
 /** Decode image bytes into something the compositor can draw, plus a slot thumbnail. */
@@ -88,7 +120,7 @@ async function slotFromBlob(blob: Blob, name: string): Promise<Slot> {
   thumbCanvas.width = Math.max(1, Math.round(bitmap.width * s))
   thumbCanvas.height = Math.max(1, Math.round(bitmap.height * s))
   thumbCanvas.getContext('2d')?.drawImage(bitmap, 0, 0, thumbCanvas.width, thumbCanvas.height)
-  return { id: crypto.randomUUID(), name, source: bitmap, width: bitmap.width, height: bitmap.height, thumb: thumbCanvas.toDataURL('image/jpeg', 0.8) }
+  return { id: crypto.randomUUID(), name, source: bitmap, width: bitmap.width, height: bitmap.height, thumb: thumbCanvas.toDataURL('image/jpeg', 0.8), blob }
 }
 
 /** Faces' centre from the local analysis, so cells crop around people. */
@@ -147,6 +179,15 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
   const [adjusts, setAdjusts] = useState<Record<string, CellAdjust>>({})
   const [selectedCell, setSelectedCell] = useState<number | null>(null)
   const dragRef = useRef<{ cell: number; x: number; y: number; pointer: number } | null>(null)
+  // The small photo picker a frame opens (anchored where it was clicked, in stage pixels).
+  const [picker, setPicker] = useState<{ cell: number; photo: number; anchor: { x: number; y: number } } | null>(null)
+  const [pickerBusy, setPickerBusy] = useState<string | null>(null)
+  // The filled frame whose actions (Replace / Crop / Swap / Remove) show; hover first, then the selected one.
+  const [hoverCell, setHoverCell] = useState<number | null>(null)
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [confirmNew, setConfirmNew] = useState(false)
+  // The saved session is put back before anything is saved or picked up from Edit.
+  const [restored, setRestored] = useState(false)
 
   useEffect(() => { void ensureCollageFonts().then(() => setFontsReady(true)) }, [])
   const fontsVersion = fontsReady ? 1 : 0
@@ -184,7 +225,7 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
       return copy
     })
   }, [framing, adjustKey])
-  useEffect(() => { setSelectedCell(null) }, [templateId])
+  useEffect(() => { setSelectedCell(null); setPicker(null); setHoverCell(null) }, [templateId])
 
   const paper = template.paper ? papers[template.id] : undefined
   // Live preview, fitted to the stage, drawn at device resolution.
@@ -194,7 +235,7 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
     const canvas = previewRef.current
     if (!canvas || fit <= 0) return
     const raf = requestAnimationFrame(() => {
-      renderCollage({ template, photos: drawPhotos, texts, textStyles, background: paper, adjust: cellAdjusts, layers, hiddenLayerId: editingText, scale: fit * (window.devicePixelRatio || 1) }, canvas)
+      renderCollage({ template, photos: drawPhotos, texts, textStyles, background: paper, adjust: cellAdjusts, layers, hiddenLayerId: editingText, placeholderMarks: false, scale: fit * (window.devicePixelRatio || 1) }, canvas)
     })
     return () => cancelAnimationFrame(raf)
   }, [template, drawPhotos, texts, textStyles, paper, cellAdjusts, fit, fontsReady, layers, editingText])
@@ -202,6 +243,8 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
   // ─── Text tool ───
   const page = useMemo(() => collagePage(template), [template])
   const guides = useMemo(() => pageGuides(template.slides), [template.slides])
+  // Clear of the 34 px Instagram's profile grid crops from each side of a 4:5 slide.
+  const spans = useMemo(() => safeSpans(template), [template])
   const changeText = useCallback((id: string, patch: Partial<TextLayer>, commit = true) => {
     setLayers((cur) => cur.map((l) => (l.id === id ? (commit ? sanitizeTextLayer({ ...l, ...patch }) : { ...l, ...patch }) : l)))
   }, [])
@@ -289,30 +332,37 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
   // The slot that mirrors the photo open in Edit. Removing that slot's photo
   // (or replacing it) ends the link; the same Edit photo is then not re-added
   // automatically, only with "Use photo from Edit".
-  const linkRef = useRef<{ key: object; slotId: string; version: number } | null>(null)
-  const dismissedRef = useRef<object | null>(null)
+  // After a restart `key` is null until the same photo (by `id`) is open in Edit again.
+  const linkRef = useRef<{ key: object | null; id: string; slotId: string; version: number } | null>(null)
+  const dismissedRef = useRef<{ key: object | null; id: string } | null>(null)
   const syncingRef = useRef(false)
+  const sameEditPhoto = (ref: { key: object | null; id: string } | null, edit: { key: object; id: string }): boolean =>
+    Boolean(ref) && (ref!.key === edit.key || (ref!.key === null && ref!.id === edit.id))
   useEffect(() => {
     const link = linkRef.current
     if (link && !photos.some((p) => p?.id === link.slotId)) {
-      dismissedRef.current = link.key
+      dismissedRef.current = { key: link.key, id: link.id }
       linkRef.current = null
     }
   }, [photos])
 
-  /** Put the Edit photo, with its current edits, in the collage, or refresh the slot already showing it. */
-  const syncFromEdit = useCallback(async (manual: boolean): Promise<void> => {
+  /**
+   * Put the Edit photo, with its current edits and text, in the collage (in photo `at`
+   * when given), or refresh the frame already showing it.
+   */
+  const syncFromEdit = useCallback(async (manual: boolean, at?: number): Promise<void> => {
     if (syncingRef.current) return
     if (!editPhoto) {
       if (manual) setError('Open a photo in Edit first, or open one here.')
       return
     }
-    const { key, version } = editPhoto
+    const { key, id, version } = editPhoto
     const link = linkRef.current
-    const linked = link && link.key === key && photos.some((p) => p?.id === link.slotId) ? link : null
+    const linked = link && sameEditPhoto(link, editPhoto) && photos.some((p) => p?.id === link.slotId) && at === undefined ? link : null
+    if (linked) linked.key = key
     if (linked && linked.version === version) return
     const empty = drawPhotos.findIndex((p) => !p)
-    if (!linked && !manual && (dismissedRef.current === key || empty < 0)) return
+    if (!linked && !manual && (sameEditPhoto(dismissedRef.current, editPhoto) || empty < 0)) return
     syncingRef.current = true
     setBusy('adding'); setError(null)
     try {
@@ -325,11 +375,11 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
         slot.id = linked.slotId
         slot.focus = previous?.focus
         setPhotos((cur) => cur.map((p) => (p?.id === linked.slotId ? slot : p)))
-        linkRef.current = { key, slotId: slot.id, version }
+        linkRef.current = { key, id, slotId: slot.id, version }
       } else {
         dismissedRef.current = null
-        await placeSlots([slot], manual ? null : empty)
-        linkRef.current = { key, slotId: slot.id, version }
+        await placeSlots([slot], at ?? (manual ? null : empty))
+        linkRef.current = { key, id, slotId: slot.id, version }
       }
     } catch (e) { setError(errorMessage(e, 'Could not use the photo from Edit.')) }
     finally { syncingRef.current = false; setBusy(null) }
@@ -339,10 +389,8 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
   const syncRef = useRef(syncFromEdit)
   syncRef.current = syncFromEdit
   useEffect(() => {
-    if (active && editPhoto) void syncRef.current(false)
-  }, [active, editPhoto?.key, editPhoto?.version])
-
-  const addCurrent = (): Promise<void> => syncFromEdit(true)
+    if (active && restored && editPhoto) void syncRef.current(false)
+  }, [active, restored, editPhoto?.key, editPhoto?.version])
 
   // Photos picked together in the library: they replace the collage's photos in
   // selection order (photo 0 is the background or hero), and the best template
@@ -352,7 +400,7 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
     if (!incoming || incoming.id === incomingSeen.current) return
     incomingSeen.current = incoming.id
     // The user chose these photos; don't slip the Edit photo in beside them.
-    if (editPhoto) dismissedRef.current = editPhoto.key
+    if (editPhoto) dismissedRef.current = { key: editPhoto.key, id: editPhoto.id }
     linkRef.current = null
     const picked = incoming.paths.slice(0, MAX_PHOTOS)
     setPickedCount(picked.length)
@@ -369,6 +417,143 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
       finally { setBusy(null) }
     })()
   }, [incoming, editPhoto])
+
+  /** A recent photo (picked or dropped) into photo `at`; HEIC/TIFF come back as JPEG copies. */
+  const addRecent = async (path: string, name: string, at: number | null): Promise<void> => {
+    setPickerBusy(path); setBusy('adding'); setError(null)
+    try {
+      const readable = await getApi().media.openPhoto(path)
+      await placeSlots([await slotFromPath(readable, name)], at)
+      setPicker(null)
+    } catch (e) { setError(errorMessage(e, 'Could not open that photo.')) }
+    finally { setPickerBusy(null); setBusy(null) }
+  }
+  const removePhoto = (photo: number): void => {
+    setPhotos((cur) => cur.map((p, k) => (k === photo ? null : p)))
+    setSelectedCell(null)
+    setHoverCell(null)
+  }
+  const openPicker = (cell: number, e: React.MouseEvent): void => {
+    const c = template.cells[cell]
+    const stageBox = stageRef.current?.getBoundingClientRect()
+    if (!c || !stageBox) return
+    const own = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    // Keyboard clicks have no pointer position: open at the frame's centre.
+    const x = e.detail > 0 ? e.clientX : own.left + own.width / 2
+    const y = e.detail > 0 ? e.clientY : own.top + own.height / 2
+    setSelectedText(null)
+    setPicker({ cell, photo: c.photo, anchor: { x: x - stageBox.left, y: y - stageBox.top } })
+  }
+  const showActions = (cell: number): void => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current)
+    setHoverCell(cell)
+  }
+  const hideActionsSoon = (cell: number): void => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current)
+    hoverTimer.current = setTimeout(() => setHoverCell((cur) => (cur === cell ? null : cur)), 160)
+  }
+  useEffect(() => () => { if (hoverTimer.current) clearTimeout(hoverTimer.current) }, [])
+  /** Drop onto a frame: another frame's photo swaps, a recent photo or a file fills it. */
+  const frameDrop = (cell: number, photo: number): Pick<React.HTMLAttributes<HTMLElement>, 'onDragOver' | 'onDragLeave' | 'onDrop'> => ({
+    onDragOver: (e) => {
+      const types = e.dataTransfer.types
+      if (!types.includes(SLOT_DRAG) && !types.includes(STILLS_PHOTO_DRAG) && !types.includes('Files')) return
+      e.preventDefault(); e.stopPropagation()
+      e.dataTransfer.dropEffect = types.includes(SLOT_DRAG) ? 'move' : 'copy'
+      setSwapOver(cell); setDropping(false)
+    },
+    onDragLeave: () => setSwapOver((cur) => (cur === cell ? null : cur)),
+    onDrop: (e) => {
+      e.preventDefault(); e.stopPropagation(); setSwapOver(null); setDropping(false)
+      const from = e.dataTransfer.getData(SLOT_DRAG)
+      if (from !== '') { swapSlots(Number(from), photo); return }
+      const recent = e.dataTransfer.getData(STILLS_PHOTO_DRAG)
+      if (recent) {
+        try { const { path, name } = JSON.parse(recent) as { path: string; name: string }; void addRecent(path, name, photo) } catch { /* Not ours. */ }
+        return
+      }
+      void addFiles([...e.dataTransfer.files], photo)
+    }
+  })
+
+  /** Start over: no photos, captions, text or framing; the template stays. */
+  const newCollage = (): void => {
+    setPhotos([]); setTexts({}); setTextStyles({}); setPapers({}); setAdjusts({}); setLayers([])
+    setSelectedText(null); setEditingText(null); setSelectedCell(null); setPicker(null); setPickedCount(null)
+    setNotice(null); setError(null); setConfirmNew(false)
+    linkRef.current = null
+    // A blank collage stays blank: the Edit photo comes in again only when asked.
+    if (editPhoto) dismissedRef.current = { key: editPhoto.key, id: editPhoto.id }
+  }
+
+  // ─── Session: put back the last collage on launch, save every change ───
+  const fileIdsRef = useRef(new WeakMap<Slot, string>())
+  const saveSession = useMemo(() => createSessionSaver('collage'), [])
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const saved = await loadStillsSession()
+        const st = saved?.collage
+        if (cancelled || !saved || !isRecord(st) || st.v !== 1) return
+        if (typeof st.templateId === 'string' && getCollageTemplate(st.templateId)) setTemplateId(st.templateId)
+        if (isRecord(st.texts)) setTexts(st.texts as SavedCollage['texts'])
+        if (isRecord(st.textStyles)) setTextStyles(st.textStyles as SavedCollage['textStyles'])
+        if (isRecord(st.papers)) setPapers(st.papers as SavedCollage['papers'])
+        if (isRecord(st.adjusts)) setAdjusts(st.adjusts as SavedCollage['adjusts'])
+        if (st.exportScale === '1' || st.exportScale === '2') setExportScale(st.exportScale)
+        if (st.exportFormat === 'jpg' || st.exportFormat === 'png') setExportFormat(st.exportFormat)
+        if (typeof st.pickedCount === 'number') setPickedCount(st.pickedCount)
+        if (Array.isArray(st.layers)) setLayers((st.layers as TextLayer[]).map((l) => sanitizeTextLayer(l)))
+        const list = Array.isArray(st.photos) ? (st.photos as SavedCollage['photos']).slice(0, MAX_PHOTOS) : []
+        const slots = await Promise.all(list.map(async (p) => {
+          const path = p ? saved.files[p.file] : undefined
+          if (!p || !path) return null
+          try {
+            const slot = await slotFromPath(path, p.name)
+            slot.id = p.id
+            slot.focus = p.focus ?? undefined
+            fileIdsRef.current.set(slot, p.file)
+            return slot
+          } catch { return null }
+        }))
+        if (cancelled) return
+        setPhotos(slots)
+        const link = st.link as SavedCollage['link']
+        if (link && typeof link.id === 'string' && slots.some((s) => s?.id === link.slotId)) linkRef.current = { key: null, id: link.id, slotId: link.slotId, version: -1 }
+        if (typeof st.dismissed === 'string') dismissedRef.current = { key: null, id: st.dismissed }
+      } finally {
+        if (!cancelled) setRestored(true)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [])
+  useEffect(() => {
+    if (!restored) return
+    saveSession(async () => {
+      const files: string[] = []
+      const saved = await Promise.all(photos.slice(0, MAX_PHOTOS).map(async (slot) => {
+        if (!slot) return null
+        let file = fileIdsRef.current.get(slot)
+        if (!file) {
+          const stored = slot.path ? await storeSessionFile({ path: slot.path })
+            : slot.blob ? await storeSessionFile({ bytes: new Uint8Array(await slot.blob.arrayBuffer()) }) : null
+          if (!stored) return null
+          file = stored.id
+          fileIdsRef.current.set(slot, file)
+        }
+        files.push(file)
+        return { id: slot.id, name: slot.name, file, focus: slot.focus ?? null }
+      }))
+      const link = linkRef.current
+      const state: SavedCollage = {
+        v: 1, templateId, photos: saved, texts, textStyles, papers, exportScale, exportFormat, layers, adjusts, pickedCount,
+        link: link ? { id: link.id, slotId: link.slotId } : null,
+        dismissed: dismissedRef.current?.id ?? null
+      }
+      return { state, files }
+    })
+  }, [restored, saveSession, templateId, photos, texts, textStyles, papers, exportScale, exportFormat, layers, adjusts, pickedCount])
 
   /** Swap the photos in two slots; each frame keeps its own framing for the photo it now shows. */
   const swapSlots = (a: number, b: number): void => {
@@ -408,6 +593,14 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
   // Full-bleed background frames sit under the others, so their handles go first (underneath).
   const handleOrder = useMemo(() => template.cells.map((c, i) => ({ c, i })).sort((a, b) => Number(b.c.layer === 'background') - Number(a.c.layer === 'background')), [template])
   const role = firstSlotRole(template)
+  /** A frame's box over the preview, in % of the whole canvas, turned with its print. */
+  const cellStyle = (c: CollageTemplate['cells'][number]): React.CSSProperties => ({
+    left: `${(c.x / template.slides) * 100}%`, top: `${c.y * 100}%`, width: `${(c.w / template.slides) * 100}%`, height: `${c.h * 100}%`,
+    ...(c.angle ? { transform: `rotate(${c.angle}deg)` } : null)
+  })
+  // The filled frame whose actions show: the hovered one, else the selected one; none while the picker is open.
+  const hovered = hoverCell !== null && drawPhotos[template.cells[hoverCell]?.photo ?? -1] ? hoverCell : null
+  const barCell = picker ? null : hovered ?? selectedCell
   const gallery = useMemo(() => {
     const groups: { label: string; templates: CollageTemplate[] }[] = []
     if (pickedCount !== null) {
@@ -421,7 +614,6 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
     return groups
   }, [pickedCount])
   const hasStyle = Boolean(template.paper) || template.texts.length > 0
-  const unused = photos.slice(template.photos).filter(Boolean).length
   const exportSize = canvasSize(template, Number(exportScale))
 
   const first = drawPhotos[0]
@@ -445,59 +637,86 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
         <div ref={stageRef} className={cn('collage-stage glass-well', dropping && 'dragging')}>
           <div className="collage-preview" style={{ width: size.width * fit, height: size.height * fit }}>
             <canvas ref={previewRef} aria-label={`${template.name} collage preview`} style={{ width: '100%', height: '100%' }} />
-            {handleOrder.map(({ c, i }) => drawPhotos[c.photo] && (
-              <button
-                key={i}
-                type="button"
-                className={cn('collage-cell-handle', selectedCell === i && 'selected')}
-                style={{ left: `${(c.x / template.slides) * 100}%`, top: `${c.y * 100}%`, width: `${(c.w / template.slides) * 100}%`, height: `${c.h * 100}%`, ...(c.angle ? { transform: `rotate(${c.angle}deg)` } : null) }}
-                aria-label={`Frame ${i + 1}: drag to move, scroll to zoom`}
-                aria-pressed={selectedCell === i}
-                onFocus={() => setSelectedCell(i)}
-                onPointerDown={(e) => {
-                  setSelectedCell(i)
-                  setSelectedText(null)
-                  e.currentTarget.setPointerCapture(e.pointerId)
-                  dragRef.current = { cell: i, x: e.clientX, y: e.clientY, pointer: e.pointerId }
-                }}
-                onPointerMove={(e) => {
-                  const d = dragRef.current
-                  if (!d || d.pointer !== e.pointerId || fit <= 0) return
-                  let dx = (e.clientX - d.x) / fit, dy = (e.clientY - d.y) / fit
-                  d.x = e.clientX; d.y = e.clientY
-                  if (c.angle) {
-                    // The photo turns with its print: move it along the print's own axes.
-                    const t = (-c.angle * Math.PI) / 180
-                    ;[dx, dy] = [dx * Math.cos(t) - dy * Math.sin(t), dx * Math.sin(t) + dy * Math.cos(t)]
-                  }
-                  updateCell(i, (a, f) => panCellAdjust(a, dx, dy, f.photo.width, f.photo.height, f.r.w, f.r.h))
-                }}
-                onPointerUp={() => { dragRef.current = null }}
-                onPointerCancel={() => { dragRef.current = null }}
-                onDoubleClick={() => updateCell(i, () => null)}
-                onWheel={(e) => {
-                  const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0025))
-                  updateCell(i, (a) => ({ ...a, zoom: a.zoom * factor }))
-                }}
-                onKeyDown={(e) => {
-                  const step = 24 / Math.max(fit, 0.01) * (e.shiftKey ? 4 : 1)
-                  const pan = (dx: number, dy: number): void => updateCell(i, (a, f) => panCellAdjust(a, dx, dy, f.photo.width, f.photo.height, f.r.w, f.r.h))
-                  const keys: Record<string, () => void> = {
-                    ArrowLeft: () => pan(-step, 0), ArrowRight: () => pan(step, 0), ArrowUp: () => pan(0, -step), ArrowDown: () => pan(0, step),
-                    '+': () => updateCell(i, (a) => ({ ...a, zoom: a.zoom * 1.1 })), '=': () => updateCell(i, (a) => ({ ...a, zoom: a.zoom * 1.1 })),
-                    '-': () => updateCell(i, (a) => ({ ...a, zoom: a.zoom / 1.1 })), '0': () => updateCell(i, () => null)
-                  }
-                  const run = keys[e.key]
-                  if (run) { e.preventDefault(); run() }
-                }}
-              />
-            ))}
+            {handleOrder.map(({ c, i }) => {
+              if (drawPhotos[c.photo]) return (
+                <button
+                  key={i}
+                  type="button"
+                  className={cn('collage-cell-handle', selectedCell === i && 'selected', swapOver === i && 'swap-target', barCell === i && 'active')}
+                  style={cellStyle(c)}
+                  {...frameDrop(i, c.photo)}
+                  onPointerEnter={() => showActions(i)}
+                  onPointerLeave={() => hideActionsSoon(i)}
+                  aria-label={`Frame ${i + 1}: drag to move, scroll to zoom`}
+                  data-photo-index={c.photo}
+                  data-photo-name={drawPhotos[c.photo]?.name}
+                  aria-pressed={selectedCell === i}
+                  onFocus={() => setSelectedCell(i)}
+                  onPointerDown={(e) => {
+                    setSelectedCell(i)
+                    setSelectedText(null)
+                    e.currentTarget.setPointerCapture(e.pointerId)
+                    dragRef.current = { cell: i, x: e.clientX, y: e.clientY, pointer: e.pointerId }
+                  }}
+                  onPointerMove={(e) => {
+                    const d = dragRef.current
+                    if (!d || d.pointer !== e.pointerId || fit <= 0) return
+                    let dx = (e.clientX - d.x) / fit, dy = (e.clientY - d.y) / fit
+                    d.x = e.clientX; d.y = e.clientY
+                    if (c.angle) {
+                      // The photo turns with its print: move it along the print's own axes.
+                      const t = (-c.angle * Math.PI) / 180
+                      ;[dx, dy] = [dx * Math.cos(t) - dy * Math.sin(t), dx * Math.sin(t) + dy * Math.cos(t)]
+                    }
+                    updateCell(i, (a, f) => panCellAdjust(a, dx, dy, f.photo.width, f.photo.height, f.r.w, f.r.h))
+                  }}
+                  onPointerUp={() => { dragRef.current = null }}
+                  onPointerCancel={() => { dragRef.current = null }}
+                  onDoubleClick={() => updateCell(i, () => null)}
+                  onWheel={(e) => {
+                    const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0025))
+                    updateCell(i, (a) => ({ ...a, zoom: a.zoom * factor }))
+                  }}
+                  onKeyDown={(e) => {
+                    const step = 24 / Math.max(fit, 0.01) * (e.shiftKey ? 4 : 1)
+                    const pan = (dx: number, dy: number): void => updateCell(i, (a, f) => panCellAdjust(a, dx, dy, f.photo.width, f.photo.height, f.r.w, f.r.h))
+                    const keys: Record<string, () => void> = {
+                      ArrowLeft: () => pan(-step, 0), ArrowRight: () => pan(step, 0), ArrowUp: () => pan(0, -step), ArrowDown: () => pan(0, step),
+                      '+': () => updateCell(i, (a) => ({ ...a, zoom: a.zoom * 1.1 })), '=': () => updateCell(i, (a) => ({ ...a, zoom: a.zoom * 1.1 })),
+                      '-': () => updateCell(i, (a) => ({ ...a, zoom: a.zoom / 1.1 })), '0': () => updateCell(i, () => null)
+                    }
+                    const run = keys[e.key]
+                    if (run) { e.preventDefault(); run() }
+                  }}
+                />
+              )
+              const background = c.layer === 'background'
+              const tag = background ? 'Background' : c.photo === 0 && role === 'Hero' ? 'Hero' : null
+              const first = template.cells.findIndex((x) => x.photo === c.photo) === i
+              return (
+                <button
+                  key={i}
+                  type="button"
+                  className={cn('collage-cell-empty', background && 'background', swapOver === i && 'swap-target', picker?.cell === i && 'open')}
+                  style={cellStyle(c)}
+                  aria-label={first ? `Add photo ${c.photo + 1}` : `Add photo ${c.photo + 1} (frame ${i + 1})`}
+                  aria-haspopup="dialog"
+                  title={background ? 'Add a background photo, or drop one here' : 'Add a photo, or drop one here'}
+                  onClick={(e) => openPicker(i, e)}
+                  {...frameDrop(i, c.photo)}
+                >
+                  <span className="collage-cell-plus" aria-hidden><Plus /></span>
+                  {tag && <span className="collage-cell-tag" aria-hidden>{tag}</span>}
+                </button>
+              )
+            })}
             <TextOverlay
               layers={layers}
               page={page}
               selectedId={selectedText}
               editingId={editingText}
               guides={guides}
+              safeSpans={spans}
               fontsVersion={fontsVersion}
               onSelect={(id) => { setSelectedText(id); if (id) { setSelectedCell(null); setPaneTab('text') } }}
               onEdit={endEditing}
@@ -505,61 +724,58 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
               onDelete={deleteText}
               onDuplicate={duplicateText}
             />
+            {barCell !== null && (() => {
+              const c = template.cells[barCell]
+              if (!c || !drawPhotos[c.photo]) return null
+              const n = c.photo + 1
+              return (
+                <div
+                  className="collage-frame-actions glass-thick"
+                  role="toolbar"
+                  aria-label={`Photo ${n}`}
+                  style={{ left: `${((c.x + c.w) / template.slides) * 100}%`, top: `${c.y * 100}%` }}
+                  onPointerEnter={() => showActions(barCell)}
+                  onPointerLeave={() => hideActionsSoon(barCell)}
+                >
+                  <button type="button" aria-label={`Replace photo ${n}`} title="Replace" aria-haspopup="dialog" onClick={(e) => openPicker(barCell, e)}><ImagePlus /></button>
+                  <button type="button" aria-label={`Crop photo ${n}`} title="Crop and zoom" aria-pressed={selectedCell === barCell} onClick={() => { setSelectedCell(barCell); setSelectedText(null) }}><Crop /></button>
+                  <span
+                    className="collage-frame-grip"
+                    draggable
+                    role="img"
+                    aria-label={`Drag photo ${n} onto another frame to swap`}
+                    title="Drag onto another frame to swap"
+                    onDragStart={(e) => { e.dataTransfer.setData(SLOT_DRAG, String(c.photo)); e.dataTransfer.effectAllowed = 'move' }}
+                    onDragEnd={() => setSwapOver(null)}
+                  ><ArrowLeftRight /></span>
+                  <button type="button" aria-label={`Remove photo ${n}`} title="Remove" onClick={() => removePhoto(c.photo)}><Trash2 /></button>
+                </div>
+              )
+            })()}
+            {spans.flat().map((g, k) => <span key={`safe${k}`} aria-hidden className="collage-safe-guide" style={{ left: `${g * 100}%` }} />)}
             {Array.from({ length: template.slides - 1 }, (_, k) => (
               <span key={k} aria-hidden className="collage-slide-edge" style={{ left: `${((k + 1) / template.slides) * 100}%` }} />
             ))}
           </div>
-        </div>
-
-        <div className="collage-slots" role="list" aria-label="Photos">
-          {Array.from({ length: template.photos }, (_, i) => {
-            const slot = drawPhotos[i]
-            return (
-              <div
-                key={i}
-                role="listitem"
-                className={cn('collage-slot glass-tile', slot && 'filled', swapOver === i && 'swap-target')}
-                draggable={Boolean(slot)}
-                title={slot ? `${slot.name}: drag onto another photo to swap` : undefined}
-                onDragStart={(e) => { e.dataTransfer.setData('application/x-collage-slot', String(i)); e.dataTransfer.effectAllowed = 'move' }}
-                onDragOver={(e) => { if (e.dataTransfer.types.includes('application/x-collage-slot')) { e.preventDefault(); e.stopPropagation(); setSwapOver(i) } }}
-                onDragLeave={() => setSwapOver((cur) => (cur === i ? null : cur))}
-                onDrop={(e) => {
-                  const from = e.dataTransfer.getData('application/x-collage-slot')
-                  if (from === '') return
-                  e.preventDefault(); e.stopPropagation(); setSwapOver(null); setDropping(false)
-                  swapSlots(Number(from), i)
-                }}
-                onDragEnd={() => setSwapOver(null)}
-              >
-                {i === 0 && role && <span className="collage-slot-role">{role}</span>}
-                {slot ? (
-                  <>
-                    <img src={slot.thumb} alt={slot.name} draggable={false} />
-                    <button type="button" className="collage-slot-clear glass-chip" aria-label={`Remove photo ${i + 1}`}
-                      onClick={() => setPhotos((cur) => cur.map((p, k) => (k === i ? null : p)))}>
-                      <X className="h-3 w-3" />
-                    </button>
-                  </>
-                ) : (
-                  <button type="button" className="collage-slot-empty" aria-label={`Add photo ${i + 1}`} disabled={busy !== null} onClick={() => void openPhoto(i)}>
-                    <ImagePlus className="h-4 w-4" />
-                    <span>{i + 1}</span>
-                  </button>
-                )}
-              </div>
-            )
-          })}
-          {unused > 0 && <span className="collage-slot-unused text-2xs text-ink-subtle">+{unused} not in this layout</span>}
-          <div className="collage-slot-actions">
-            <Button size="sm" icon={<FolderOpen className="h-3.5 w-3.5" />} disabled={busy !== null} onClick={() => void openPhoto(null)}>Open photo</Button>
-            <Button size="sm" variant="ghost" icon={<Wand2 className="h-3.5 w-3.5" />} disabled={busy !== null} onClick={() => void addCurrent()}>Use photo from Edit</Button>
-            {busy === 'adding' && <Loader2 className="h-3.5 w-3.5 animate-spin text-ink-subtle" aria-label="Adding photo" />}
-          </div>
+          {busy === 'adding' && <span className="collage-stage-busy glass-thick" role="status"><Loader2 className="h-3.5 w-3.5 animate-spin" />Adding photo…</span>}
+          {picker && stage && (
+            <FramePhotoPicker
+              title={template.cells[picker.cell]?.layer === 'background' ? 'Background' : `Photo ${picker.photo + 1}`}
+              anchor={picker.anchor}
+              bounds={stage}
+              canUseEdit={Boolean(editPhoto)}
+              busyPath={pickerBusy}
+              onPickRecent={(item) => void addRecent(item.path, item.name, picker.photo)}
+              onBrowse={() => { const at = picker.photo; setPicker(null); void openPhoto(at) }}
+              onUseEdit={() => { const at = picker.photo; setPicker(null); void syncFromEdit(true, at) }}
+              onClose={() => setPicker(null)}
+            />
+          )}
         </div>
       </div>
 
-      <aside className="collage-pane glass" aria-label="Collage templates and text">
+      <aside
+ className="collage-pane glass" aria-label="Collage templates and text">
         <div className="collage-pane-body">
           {selectedCell !== null && framing(selectedCell) && (() => {
             const f = framing(selectedCell)!
@@ -720,7 +936,21 @@ export function CollageComposer({ getCurrentStill, editPhoto = null, active = tr
                 options={[{ value: '1', label: '1×' }, { value: '2', label: '2×' }]} />
             </div>
           </div>
-          {!ready && <p className="text-2xs text-ink-subtle">Add {template.photos - filled} more photo{template.photos - filled === 1 ? '' : 's'} to finish this collage.</p>}
+          {!ready && <p className="text-2xs text-ink-subtle">Add {template.photos - filled} more photo{template.photos - filled === 1 ? '' : 's'} to finish: click + on a frame, or drop photos on it.</p>}
+          {confirmNew ? (
+            <div className="collage-new-confirm" role="group" aria-label="Start a new collage">
+              <span className="text-2xs text-ink-subtle">Clear photos, captions and text?</span>
+              <div className="flex gap-1.5">
+                <Button size="sm" variant="ghost" onClick={() => setConfirmNew(false)}>Cancel</Button>
+                <Button size="sm" variant="danger" onClick={newCollage}>Clear</Button>
+              </div>
+            </div>
+          ) : (
+            <Button size="sm" variant="ghost" className="self-start" icon={<FilePlus2 className="h-3.5 w-3.5" />}
+              disabled={busy !== null || (filled === 0 && layers.length === 0 && Object.keys(texts).length === 0)}
+              tooltip="Start over with an empty collage (the layout stays)"
+              onClick={() => setConfirmNew(true)}>New collage</Button>
+          )}
           <div className="flex gap-2">
             <Button className="flex-1" icon={<Save className="h-3.5 w-3.5" />} loading={busy === 'saving'} disabled={!ready || busy !== null} onClick={() => void save()}>Save</Button>
             <Button className="flex-1" variant="primary" icon={<Send className="h-3.5 w-3.5" />} loading={busy === 'posting'} disabled={!ready || busy !== null} onClick={() => void post()}>Post to Instagram</Button>

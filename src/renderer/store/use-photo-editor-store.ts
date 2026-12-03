@@ -114,6 +114,8 @@ interface PhotoEditorStore {
   deleteCustomPreset: (id: string) => void
   resetSection: (section: 'flash' | 'skin' | 'adjustments' | 'lut') => void
   resetAll: (preserveFocus?: boolean) => void
+  /** Puts back a saved session's edits (no undo history). */
+  restoreEditState: (state: unknown) => void
 
   // Portable Edit Recipes (Copy / Paste across photos)
   copyRecipe: () => PhotoEditRecipe
@@ -327,6 +329,17 @@ export const usePhotoEditorStore = create<PhotoEditorStore>((set, get) => ({
         activePresetId: section === 'lut' ? 'none' : s.activePresetId
       }
     })
+  },
+
+  restoreEditState: (raw) => {
+    const base = createDefaultEditState()
+    const saved = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof PhotoEditState, unknown>>
+    const section = <K extends keyof PhotoEditState>(key: K): PhotoEditState[K] => {
+      const value = saved[key]
+      return { ...base[key], ...(value && typeof value === 'object' ? value : {}) } as PhotoEditState[K]
+    }
+    const editState: PhotoEditState = { flash: section('flash'), skin: section('skin'), adjustments: section('adjustments'), lut: section('lut') }
+    set({ editState, activePresetId: editState.lut.presetId ?? 'none', past: [], future: [] })
   },
 
   resetAll: (preserveFocus = true) => {

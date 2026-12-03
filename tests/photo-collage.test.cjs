@@ -5,7 +5,7 @@ const path = require('node:path')
 const { buildSync } = require('esbuild')
 
 const code = buildSync({
-  stdin: { contents: "export * from './src/renderer/lib/photo/collage/templates'; export * from './src/renderer/lib/photo/collage/layout'; export * from './src/renderer/lib/photo/collage/designed'", resolveDir: path.resolve(__dirname, '..'), loader: 'ts' },
+  stdin: { contents: "export * from './src/renderer/lib/photo/collage/templates'; export * from './src/renderer/lib/photo/collage/layout'; export * from './src/renderer/lib/photo/collage/designed'; export * from './src/renderer/lib/photo/collage/safe-area'", resolveDir: path.resolve(__dirname, '..'), loader: 'ts' },
   bundle: true, platform: 'node', format: 'cjs', write: false, logLevel: 'silent'
 }).outputFiles[0].text
 const mod = { exports: {} }
@@ -235,4 +235,26 @@ test('templates for a photo count: exact fits first, designed before the rest, t
   }
   // Two photos: the reference diptychs come up.
   assert.ok(templatesForCount(2).slice(0, 6).map((t) => t.id).includes('side-notes'))
+})
+
+test('captions on 4:5 slides stay clear of the 34 px profile-grid crop on each side', () => {
+  const { safeMargin, captionBox, captionInSafeArea } = mod.exports
+  let checked = 0
+  for (const t of COLLAGE_TEMPLATES) {
+    const m = safeMargin(t)
+    if (m === 0) continue
+    assert.ok(Math.abs(m * 1080 - 34) < 1e-9, t.id)
+    for (const x of t.texts) {
+      const [l, r] = captionBox(x)
+      const k = Math.min(t.slides - 1, Math.max(0, Math.floor(x.x - 1e-9)))
+      assert.ok(l >= k + m - 1e-9 && r <= k + 1 - m + 1e-9, `${t.id}: ${x.key} box ${l * 1080}-${r * 1080} px`)
+      checked++
+    }
+  }
+  assert.ok(checked > 40, `checked ${checked} captions`)
+  // An anchor inside the margin moves to the margin line; a box past it is narrowed, the anchor kept.
+  const base = { key: 'k', default: 'x', y: 0.5, size: 0.02, font: 'caption', color: '#000' }
+  assert.equal(captionInSafeArea({ ...base, x: 10 / 1080, w: 300 / 1080, align: 'left' }, 1, 34 / 1080).x * 1080, 34)
+  const narrowed = captionInSafeArea({ ...base, x: 900 / 1080, w: 300 / 1080, align: 'left' }, 1, 34 / 1080)
+  assert.equal(Math.round(narrowed.x * 1080), 900); assert.equal(Math.round(narrowed.w * 1080), 146)
 })

@@ -32,16 +32,22 @@ test('Stills → Collage: fill a template from Edit and Open, save its slides to
   const shots = process.env.BRIDGECLIP_E2E_SHOTS
   const shot = async (name) => { if (shots) { fs.mkdirSync(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, `${name}.png`) }) } }
 
+  // Frames on the canvas: + opens a picker; Browse files… uses the stubbed open dialog.
+  const addFromFiles = async (n) => {
+    await page.getByRole('button', { name: `Add photo ${n}`, exact: true }).click()
+    await page.getByRole('dialog', { name: /^Add / }).getByRole('button', { name: 'Browse files…' }).click()
+    await page.getByRole('button', { name: `Add photo ${n}`, exact: true }).waitFor({ state: 'detached' })
+  }
+  const filled = (n) => page.locator(`.collage-cell-handle[data-photo-index="${n - 1}"]`).first().waitFor()
   await page.getByRole('button', { name: 'Stills', exact: true }).click()
   await page.getByRole('button', { name: 'Open Photo', exact: true }).first().click()
   await page.getByText('960×1200').waitFor()
 
   await page.getByRole('radio', { name: 'Collage' }).click()
   await page.getByRole('button', { name: 'Diptych' }).click()
-  await page.getByRole('button', { name: 'Use photo from Edit' }).click()
-  await page.getByRole('listitem').filter({ has: page.getByRole('img') }).first().waitFor()
-  await page.getByRole('button', { name: 'Add photo 2' }).click()
-  await page.getByRole('button', { name: 'Remove photo 2' }).waitFor()
+  // The photo open in Edit comes in by itself.
+  await filled(1)
+  await addFromFiles(2)
   await shot('collage-diptych')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await page.getByRole('status').getByText('Saved to Stills').waitFor()
@@ -56,8 +62,7 @@ test('Stills → Collage: fill a template from Edit and Open, save its slides to
   await page.getByRole('button', { name: 'Panorama' }).click()
   await page.getByText('Panorama works best with a wide photo', { exact: false }).waitFor()
   await page.getByRole('button', { name: 'Try Seamless Story' }).click()
-  await page.getByRole('button', { name: 'Add photo 3' }).click()
-  await page.getByRole('button', { name: 'Remove photo 3' }).waitFor()
+  await addFromFiles(3)
   await page.getByRole('radio', { name: 'Captions', exact: true }).click()
   await page.getByLabel('Title', { exact: true }).fill('Night drive')
   await page.getByRole('radio', { name: 'Layouts', exact: true }).click()
@@ -70,7 +75,7 @@ test('Stills → Collage: fill a template from Edit and Open, save its slides to
 
   // Simple Stack 3, edge to edge: drag a frame to re-crop it, then zoom it out to fit.
   await page.getByRole('button', { name: /^Stack 3/ }).click()
-  await page.getByRole('button', { name: 'Remove photo 3' }).waitFor()
+  await filled(3)
   const preview = page.getByLabel('Stack 3 collage preview')
   const sample = (fx, fy) => preview.evaluate((canvas, [x, y]) => {
     const ctx = document.createElement('canvas').getContext('2d')

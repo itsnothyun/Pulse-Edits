@@ -84,7 +84,7 @@ test('Stills is a photo library until a photo is picked, and back again', { skip
   await page.getByText('960×1200').waitFor()
   await page.getByRole('radio', { name: 'Collage' }).click()
   // Collage picks up the photo being edited by itself.
-  await page.getByRole('button', { name: 'Remove photo 1' }).waitFor()
+  await page.locator('.collage-cell-handle[data-photo-index="0"]').first().waitFor()
   await page.waitForTimeout(600)
   await shot('4-collage-pickup')
   await page.getByRole('radio', { name: 'Edit' }).click()

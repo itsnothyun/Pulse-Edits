@@ -1,4 +1,5 @@
 import type { FolderAccessStatus, RecentMediaItem, RecentMediaKind, RecentMediaPreview } from '../shared/recent-media'
+import type { StillsSessionFile, StillsSessionPart, StillsSessionSnapshot } from '../shared/stills-session'
 import type { JevThresholdSettings } from '../shared/jev-settings'
 import type { LibraryClipTarget } from '../shared/library-posting'
 import type { AutomationReviewResult } from '../shared/automations'
@@ -289,6 +290,14 @@ export interface BridgeClipAPI {
   dialog: {
     selectVideo: () => Promise<string | null>
   }
+  /** Stills' Edit and Collage sessions, kept across restarts in userData. */
+  stillsSession: {
+    load: () => Promise<StillsSessionSnapshot>
+    /** `state` null forgets that part. `files` are the session file ids the state uses. */
+    save: (part: StillsSessionPart, state: unknown, files: string[]) => Promise<void>
+    /** Copies a photo (bytes, or a path the app may read) into the session folder. */
+    storeFile: (request: { bytes: Uint8Array } | { path: string }) => Promise<StillsSessionFile>
+  }
   /** Recent videos and photos on this Mac, newest first, with cached previews. */
   media: {
     recent: (kind: RecentMediaKind, refresh?: boolean) => Promise<RecentMediaItem[]>
@@ -499,6 +508,11 @@ const api: BridgeClipAPI = {
   },
   dialog: {
     selectVideo: () => ipcRenderer.invoke('dialog:selectVideo')
+  },
+  stillsSession: {
+    load: () => ipcRenderer.invoke('stillsSession:load'),
+    save: (part, state, files) => ipcRenderer.invoke('stillsSession:save', part, state, files),
+    storeFile: (request) => ipcRenderer.invoke('stillsSession:storeFile', request)
   },
   media: {
     recent: (kind, refresh) => ipcRenderer.invoke('media:recent', kind, refresh === true),

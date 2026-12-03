@@ -76,23 +76,31 @@ test('Stills: pick several photos, Make collage fills a template in pick order a
   const pane = page.getByRole('complementary', { name: 'Collage templates and text' })
   await pane.getByRole('region', { name: 'Fits your 4 photos' }).waitFor()
   // Filled in pick order.
-  const slots = page.getByRole('list', { name: 'Photos' })
-  await slots.getByRole('button', { name: 'Remove photo 4' }).waitFor()
-  const order = await slots.locator('img').evaluateAll((imgs) => imgs.map((i) => i.alt))
-  assert.deepEqual(order, [names[2], names[0], names[1], names[3]])
+  const frameOrder = () => page.evaluate(() => {
+    const byPhoto = {}
+    for (const el of document.querySelectorAll('.collage-cell-handle[data-photo-index]')) byPhoto[el.dataset.photoIndex] = el.dataset.photoName
+    return Object.keys(byPhoto).sort((a, b) => a - b).map((k) => byPhoto[k])
+  })
+  await page.locator('.collage-cell-handle[data-photo-index="3"]').first().waitFor()
+  assert.deepEqual(await frameOrder(), [names[2], names[0], names[1], names[3]])
   // Every template offered first takes exactly four photos.
   const fits = await pane.getByRole('region', { name: 'Fits your 4 photos' }).locator('.collage-template-meta').allInnerTexts()
   assert.ok(fits.length >= 3 && fits.every((m) => m.startsWith('4 photos')), fits.join(' | '))
   await page.waitForTimeout(400)
   await shot('2-make-collage')
 
-  // Drag photo 1 onto photo 3 to swap them.
-  await slots.getByRole('listitem').nth(0).dragTo(slots.getByRole('listitem').nth(2))
-  await page.waitForFunction((expected) => [...document.querySelectorAll('[aria-label="Photos"] img')].map((i) => i.alt).join('|') === expected, [names[1], names[0], names[2], names[3]].join('|'))
+  // Hover photo 1's frame and drag its swap handle onto photo 3's frame.
+  await page.locator('.collage-cell-handle[data-photo-index="0"]').first().hover()
+  await page.getByRole('img', { name: 'Drag photo 1 onto another frame to swap' }).dragTo(page.locator('.collage-cell-handle[data-photo-index="2"]').first())
+  await page.waitForFunction(async (expected) => {
+    const byPhoto = {}
+    for (const el of document.querySelectorAll('.collage-cell-handle[data-photo-index]')) byPhoto[el.dataset.photoIndex] = el.dataset.photoName
+    return Object.keys(byPhoto).sort((a, b) => a - b).map((k) => byPhoto[k]).join('|') === expected
+  }, [names[1], names[0], names[2], names[3]].join('|'))
 
   // A three-slide carousel: background across all slides, a framed photo on each.
   await pane.getByRole('button', { name: /^Span Three/ }).first().click()
-  await slots.getByText('Background').waitFor()
+  await page.locator('.collage-cell-handle[data-photo-index="0"]').first().waitFor()
   await pane.getByRole('radio', { name: 'Captions', exact: true }).click()
   await page.getByLabel('Title', { exact: true }).fill('Weekend away')
   await page.waitForTimeout(400)
