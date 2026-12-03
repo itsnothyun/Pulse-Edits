@@ -24,6 +24,7 @@ import { registerPhotoEditorIpc } from './photo-editor'
 import { registerRecentMediaIpc } from './recent-media'
 import { registerStillsSessionIpc } from './stills-session'
 import { registerSoundLinkIpc } from './sound-link'
+import { registerMontageIpc } from './montage'
 import { registerTrendingIpc } from './trending/service'
 import { registerAiRelightIpc } from './photo-ai-relight'
 import { registerLocalRelightIpc, stopLocalRelightForQuit } from './photo-local-relight'
@@ -330,6 +331,7 @@ app.whenReady().then(() => {
   registerRecentMediaIpc(() => mainWindow)
   registerStillsSessionIpc(() => mainWindow)
   registerSoundLinkIpc(() => mainWindow)
+  registerMontageIpc(() => mainWindow)
   registerTrendingIpc(() => mainWindow)
   assistant = registerAssistant(() => mainWindow)
   registerPhotoAnalysisIpc(() => mainWindow)

@@ -12,6 +12,8 @@ import { Page } from '../components/ui/Page'
 import { Callout } from '../components/ui/Callout'
 import type { Page as PageId } from '../components/Sidebar'
 import { RecentMediaBrowser } from '../components/media/RecentMediaBrowser'
+import { Segmented } from '../components/ui/Segmented'
+import { MontageStudio } from '../components/montage/MontageStudio'
 
 /**
  * Create: the setup card (until the OpenRouter key exists) and the clipping wizard. Runs go
@@ -23,6 +25,8 @@ export function ClipPage({ onNavigate }: { onNavigate: (page: PageId) => void })
   const startingRef = useRef(false)
   const [starting, setStarting] = useState(false)
   const [startError, setStartError] = useState<string | null>(null)
+  const [mode, setMode] = useState<'clips' | 'montage'>(() => { try { return localStorage.getItem('pulse.create.mode') === 'montage' ? 'montage' : 'clips' } catch { return 'clips' } })
+  const chooseMode = (next: 'clips' | 'montage'): void => { setMode(next); try { localStorage.setItem('pulse.create.mode', next) } catch { /* private mode */ } }
   const pickingSource = useDraftStore((s) => s.step === 'video' && !s.source && !s.started)
 
   const handleSubmit = useCallback(async (config: ClipJobRequest) => {
@@ -64,9 +68,16 @@ export function ClipPage({ onNavigate }: { onNavigate: (page: PageId) => void })
     <Page width="narrow">
       <PageHeader
         eyebrow="Studio"
-        title="Create clips"
-        description="Pick a long video and a few options. Pulse Edit finds the strongest moments and cuts them into captioned clips."
+        title={mode === 'montage' ? 'Create a montage' : 'Create clips'}
+        description={mode === 'montage'
+          ? 'Pick videos and a sound. Pulse Edit ranks the best moments across them and cuts a highlight montage on the beat.'
+          : 'Pick a long video and a few options. Pulse Edit finds the strongest moments and cuts them into captioned clips.'}
       />
+
+      <Segmented className="mt-4" label="Create mode" value={mode} onChange={chooseMode}
+        options={[{ value: 'clips', label: 'Clips' }, { value: 'montage', label: 'Montage' }]} />
+
+      {mode === 'montage' ? <MontageStudio onNavigate={onNavigate} /> : <>
 
       <SetupCard className="mt-4" onOpenSettings={() => onNavigate('settings')} />
 
@@ -92,6 +103,7 @@ export function ClipPage({ onNavigate }: { onNavigate: (page: PageId) => void })
           }}
         />
       )}
+      </>}
     </Page>
   )
 }
