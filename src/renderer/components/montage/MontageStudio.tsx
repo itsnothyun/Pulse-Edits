@@ -37,6 +37,8 @@ interface MontageState {
   stage: Stage
   session: MontageSession | null
   progress: MontageProgress | null
+  /** A worker request is in flight (some, like re-timing, show no progress bar). */
+  pending: boolean
   error: string | null
   preview: string | null
   exported: MontageExport | null
@@ -46,7 +48,7 @@ interface MontageState {
 /** Kept outside the component so leaving Create does not lose a montage in review. */
 export const useMontageStore = create<MontageState>((set) => ({
   inputs: [], sound: null, targetMs: 30000, aspect: '9:16', punch: true, ramp: false, sourceMix: false, codec: 'h264',
-  stage: 'setup', session: null, progress: null, error: null, preview: null, exported: null,
+  stage: 'setup', session: null, progress: null, pending: false, error: null, preview: null, exported: null,
   set: (patch) => set(patch)
 }))
 
@@ -57,6 +59,15 @@ const PHASE_LABEL: Record<MontageProgress['phase'], string> = {
   music: 'Finding the beats', analyze: 'Ranking moments', plan: 'Cutting on the beat', preview: 'Rendering preview', export: 'Exporting'
 }
 const KIND_LABEL: Record<string, string> = { opening: 'Open', phrase: 'Phrase', drop: 'Drop', high: 'High', low: 'Hold' }
+
+function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }): React.JSX.Element {
+  return (
+    <span className="inline-flex items-center gap-2 text-xs text-ink">
+      <Switch checked={checked} onChange={onChange} label={label} />
+      <span aria-hidden onClick={() => onChange(!checked)} className="cursor-pointer select-none">{label}</span>
+    </span>
+  )
+}
 
 function name(path: string): string { return path.split(/[\\/]/).pop() ?? path }
 function secs(ms: number): string { return `${(ms / 1000).toFixed(1)} s` }
@@ -123,9 +134,9 @@ function MontageSetup(): React.JSX.Element {
           <Segmented label="Aspect" value={s.aspect} options={(['9:16', '4:5', '1:1', '16:9'] as const).map((v) => ({ value: v, label: v }))} onChange={(v) => s.set({ aspect: v })} size="sm" />
         </div>
         <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-xs text-ink">
-          <Switch checked={s.punch} onChange={(punch) => s.set({ punch })} label="Punch in on strong hits" />
-          <Switch checked={s.ramp} onChange={(ramp) => s.set({ ramp })} label="Speed ramp on drops" />
-          <Switch checked={s.sourceMix} onChange={(sourceMix) => s.set({ sourceMix })} label="Keep a little original audio" />
+          <Toggle checked={s.punch} onChange={(punch) => s.set({ punch })} label="Punch in on strong hits" />
+          <Toggle checked={s.ramp} onChange={(ramp) => s.set({ ramp })} label="Speed ramp on drops" />
+          <Toggle checked={s.sourceMix} onChange={(sourceMix) => s.set({ sourceMix })} label="Keep a little original audio" />
         </div>
         <div className="mt-4 flex items-center justify-end gap-2">
           <p className="mr-auto text-2xs text-ink-muted">Moments are ranked on this Mac from motion, faces, sound, sharpness and scene changes. No AI credits are used.</p>
@@ -190,9 +201,10 @@ function Working(): React.JSX.Element {
 
 async function busy<T>(phase: MontageProgress['phase'] | null, fn: () => Promise<{ ok: true; value: T } | { ok: false; code: string; message: string }>): Promise<T | null> {
   const s = useMontageStore.getState()
-  s.set({ progress: phase ? { phase, percent: 0 } : null, error: null })
-  const result = await fn()
-  useMontageStore.getState().set({ progress: null })
+  if (s.pending) return null
+  s.set({ progress: phase ? { phase, percent: 0 } : null, pending: true, error: null })
+  const result = await fn().catch(() => ({ ok: false as const, code: 'failed', message: 'Something went wrong while making the montage.' }))
+  useMontageStore.getState().set({ progress: null, pending: false })
   if (result.ok) return result.value
   if (result.code !== 'cancelled') useMontageStore.getState().set({ error: result.message })
   return null
@@ -205,7 +217,7 @@ function Review({ session, onNavigate }: { session: MontageSession; onNavigate: 
   const [title, setTitle] = useState('')
   const plan = session.plan
   const shot = plan.shots[Math.min(selected, plan.shots.length - 1)]
-  const working = s.progress !== null
+  const working = s.progress !== null || s.pending
   const total = plan.frames / plan.fps * 1000
 
   const apply = async (next: MontagePlan): Promise<void> => {
@@ -279,7 +291,7 @@ function Review({ session, onNavigate }: { session: MontageSession; onNavigate: 
               <input className="field mt-1 w-full rounded-lg px-2.5 py-1.5 text-xs text-ink" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Montage" />
             </label>
             <Segmented label="Codec" value={s.codec} size="sm" options={[{ value: 'h264', label: 'H.264 1080p' }, { value: 'hevc', label: 'HEVC 1080p' }]} onChange={(codec) => s.set({ codec })} />
-            <Switch checked={s.sourceMix} onChange={(sourceMix) => s.set({ sourceMix, preview: null })} label="Keep a little original audio" />
+            <Toggle checked={s.sourceMix} onChange={(sourceMix) => s.set({ sourceMix, preview: null })} label="Keep a little original audio" />
             <div className="flex flex-wrap gap-2">
               <Button variant="secondary" icon={<Play className="h-3.5 w-3.5" />} disabled={working} onClick={() => void preview()}>Preview</Button>
               <Button variant="primary" icon={<Plus className="h-3.5 w-3.5" />} disabled={working} onClick={() => void exportFile()} data-testid="montage-export">Export to Library</Button>
@@ -326,7 +338,7 @@ function Timeline({ plan, session, selected, onSelect }: { plan: MontagePlan; se
               className={cn('relative h-full shrink-0 overflow-hidden border-r border-black/60 bg-black/40', shot.index === selected && 'ring-2 ring-inset ring-accent')}>
               {m?.thumb && <img src={m.thumb} alt="" className="h-full w-full object-cover" />}
               <span className="absolute left-1 top-1 flex gap-0.5 text-[9px] font-semibold text-white drop-shadow">
-                {shot.locked && <Lock className="h-2.5 w-2.5" />}{shot.slot_kind === 'drop' ? 'DROP' : shot.punch ? '◆' : ''}
+                {shot.locked && <Lock className="h-2.5 w-2.5" />}{plan.music.drops.includes(shot.start_beat) ? 'DROP' : shot.punch ? '◆' : ''}
               </span>
             </button>
           )

@@ -20,8 +20,8 @@ test('Montage: inputs, sound, make, review edits, regenerate, preview, export, p
   const media = path.join(root, 'media')
   fs.mkdirSync(media)
   const v1 = path.join(media, 'match.mp4'), v2 = path.join(media, 'street.mov'), photo = path.join(media, 'still.jpg'), sound = path.join(media, 'beat.m4a')
-  execFileSync(FFMPEG, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=30:d=20', '-c:v', 'mpeg4', '-q:v', '4', v1])
-  execFileSync(FFMPEG, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=720x1280:r=30:d=14,hue=h=t*60', '-c:v', 'mpeg4', '-q:v', '4', v2])
+  execFileSync(FFMPEG, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=30:d=45', '-c:v', 'mpeg4', '-q:v', '4', v1])
+  execFileSync(FFMPEG, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=720x1280:r=30:d=30,hue=h=t*60', '-c:v', 'mpeg4', '-q:v', '4', v2])
   execFileSync(FFMPEG, ['-v', 'error', '-f', 'lavfi', '-i', 'smptehdbars=s=1600x1200', '-frames:v', '1', photo])
   // 120 BPM kick: a decaying 60 Hz thump every 0.5 s, louder from 8 s (a "drop").
   execFileSync(FFMPEG, ['-v', 'error', '-f', 'lavfi', '-i',
@@ -77,13 +77,18 @@ test('Montage: inputs, sound, make, review edits, regenerate, preview, export, p
   await page.waitForFunction(() => !document.querySelector('[data-testid="montage-review"] [role="progressbar"]'), null, { timeout: 120000 })
   assert.match(await options.nth(1).getAttribute('aria-label'), /locked/)
   await options.nth(0).click()
+  const before = await options.nth(0).getAttribute('aria-label')
   await review.getByRole('button', { name: 'Swap', exact: true }).click()
+  // Regenerate is a fresh take on the full beat structure; Swap changes only shot 1's moment.
+  await review.getByRole('button', { name: 'Regenerate', exact: true }).and(page.locator(':enabled')).waitFor()
+  assert.equal(await options.count(), count)
+  assert.ok(before)
   await shot('04-edited')
 
   // Preview, then export to the Library and open Post.
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
   const video = page.getByTestId('montage-preview')
-  await video.waitFor({ timeout: 300000 })
+  await video.waitFor({ timeout: 300000 }).catch(async (e) => { await shot('fail-preview'); throw e })
   await page.waitForFunction(() => { const v = document.querySelector('[data-testid="montage-preview"]'); return v && v.readyState >= 2 && v.videoWidth > 0 }, null, { timeout: 60000 })
   assert.equal(await video.evaluate((v) => v.videoWidth), 540)
   await shot('05-preview')
