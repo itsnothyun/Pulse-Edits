@@ -16,7 +16,7 @@ const { buildApp, launchApp, ROOT } = require('../zernio/support/electron-app.cj
 // ratios, empty (preview) and filled (exported files), into that folder for contact sheets.
 
 const FFMPEG = fs.existsSync(path.join(ROOT, 'engine-bin/ffmpeg')) ? path.join(ROOT, 'engine-bin/ffmpeg') : 'ffmpeg'
-const SOURCES = ['testsrc2=s=1600x900', 'mandelbrot=s=1000x1000', 'testsrc=s=1280x720', 'cellauto=s=900x1200:rule=110', 'smptebars=s=1200x800', 'rgbtestsrc=s=800x1000']
+const SOURCES = ['testsrc2=s=1600x900', 'mandelbrot=s=1000x1000', 'testsrc=s=1280x720', 'cellauto=s=900x1200:rule=110', 'life=s=1200x800:mold=10:r=1:ratio=0.2:death_color=#244070:life_color=#e0a060', 'cellauto=s=800x1000:rule=30']
 const COUNT = 12
 
 function imageSize(buffer) {
@@ -42,7 +42,8 @@ test('Collage 9:16 Story: ratio switch, safe zones, 1080 × 1920 exports, story 
   for (let i = 0; i < COUNT; i++) {
     const file = path.join(library, `pick-${String(i + 1).padStart(2, '0')}.jpg`)
     if (given[i]) fs.copyFileSync(path.join(process.env.BRIDGECLIP_E2E_PHOTOS, given[i]), file)
-    else execFileSync(FFMPEG, ['-v', 'error', '-f', 'lavfi', '-i', SOURCES[i % SOURCES.length], '-frames:v', '1', '-q:v', '3', file])
+    // Twelve distinct images (the library lists identical copies once): each source at a size of its own.
+    else execFileSync(FFMPEG, ['-v', 'error', '-f', 'lavfi', '-i', SOURCES[i % SOURCES.length].replace(/s=(\d+)x/, (_, w) => `s=${Number(w) + i * 16}x`), '-frames:v', '1', '-pix_fmt', 'yuvj420p', '-q:v', '3', file])
     const when = new Date(base - i * 60_000)
     fs.utimesSync(file, when, when)
     names.push(path.basename(file))
