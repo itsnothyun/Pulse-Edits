@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/brand/pulse-edits-icon.png" width="128" height="128" alt="Pulse Edits app icon" />
+  <img src="docs/brand/header.png" width="640" alt="Pulse Edits: app icon and dot-matrix name" />
 </p>
 
 <h1 align="center">Pulse Edits</h1>
