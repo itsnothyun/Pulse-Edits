@@ -1,4 +1,4 @@
-import { canvasSize, clampCellAdjust, defaultCellAdjust, frameNumber, panelTimecode, toPixels, type CellAdjust } from './layout'
+import { canvasSize, clampCellAdjust, defaultCellAdjust, frameNumber, panelTimecode, safeAnchor, toPixels, type CellAdjust } from './layout'
 import type { CollageCell, CollageDecor, CollageFont, CollageTemplate, CollageText, CollageTextStyle } from './templates'
 import { getTextFont, loadTextFonts, nearestWeight, textFontFamily } from '../../text/fonts'
 import { drawTextLayers, type TextLayer } from '../../text/layers'
@@ -212,7 +212,7 @@ export function cellAdjust(photo: CollagePhoto, cell: CollageTemplate['cells'][n
   const r = toPixels(cell, template, 1)
   return adjust
     ? clampCellAdjust(adjust, photo.width, photo.height, r.w, r.h)
-    : defaultCellAdjust(photo.width, photo.height, r.w, r.h, photo.focus)
+    : defaultCellAdjust(photo.width, photo.height, r.w, r.h, photo.focus, cell.angle ? undefined : safeAnchor(cell, template.safeBand))
 }
 
 /** Draw a photo into a (clipped) cell with its framing: centre point, zoom, rotation, flip. */

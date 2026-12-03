@@ -393,3 +393,15 @@
   mix-blend-mode: difference;
   pointer-events: none;
 }
+
+/* Story safe zones while editing: where Instagram draws the profile row and progress bar
+   (top) and the reply bar (bottom). Page overlays only; exports never contain them. */
+.collage-safe-zone {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: rgb(0 0 0 / 0.14);
+  pointer-events: none;
+}
+.collage-safe-zone.top { top: 0; border-bottom: 1px dashed rgb(255 255 255 / 0.3); }
+.collage-safe-zone.bottom { bottom: 0; border-top: 1px dashed rgb(255 255 255 / 0.3); }

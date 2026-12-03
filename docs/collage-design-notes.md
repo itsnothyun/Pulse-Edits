@@ -109,7 +109,7 @@ contain any of it. "Make collage" from the library grid and the Edit photo's aut
   (`withSafeCaptions`): a caption's anchor (its left edge, centre or right edge, which is the measured position)
   stays where it was measured unless it lies inside the margin, in which case it moves inward to the margin line;
   a caption box (its maximum width, which the text is fitted or wrapped to) that reaches past the margin is
-  narrowed. Square and story templates have no side crop and are unchanged.
+  narrowed. Square templates have no side crop and are unchanged; Stories keep the same 34 px side margin (see "Stories" below).
 - **Checked all 43 templates** (37 of them 4:5; the 24 designed ones all are). No caption anchor was inside the
   margin, so **no caption moved**; the four caption boxes that reached past it were narrowed, positions unchanged:
 
@@ -123,3 +123,117 @@ contain any of it. "Make collage" from the library grid and the Edit photo's aut
 - **While editing**, a faint dashed guide marks the 34 px margins on every slide, and a free text box dragged on
   the collage is held inside the safe span of the slide it is on (its turned box, not just its centre). Template
   captions are not dragged; their boxes are already inside. Guides are page overlays and never reach an export.
+
+## Stories (9:16, 2026-12-03)
+
+Owner's request: every collage template also comes as an Instagram Story. The Collage pane has a **4:5 Post /
+9:16 Story** switch; the gallery thumbnails follow it, and the choice is saved with the session.
+
+### How a Story version is made
+
+- **Authored, not stretched.** Each template has its own Story geometry in whole pixels on **1080 × 1920**
+  (`src/renderer/lib/photo/collage/story.ts`), recomposed for the tall canvas the way a designer would: no
+  stretching, no letterbox bars. Name, category, paper and grain come from the post template; the background
+  only changes where the Story needs it.
+- **Same slots, same order.** A Story version has the same photo slots, the **same cells in the same order**
+  (with the same photo and layer per cell) and the **same caption keys**. So switching ratio keeps every photo in
+  its frame, every crop (crops are stored per template and cell, and zoom/centre are relative to the cell, so
+  they carry over to the new frame shape), every caption's text and style, and the paper colour.
+- **Same character.** Postcard keeps its photo, inset and two captions; Film Column is still a strip of four
+  outlined frames with labels beside it; Side Reel is still a thin column beside one tall photo; carousels still
+  continue a picture across slide edges. The table below says what changed for each.
+
+### Safe zones
+
+Instagram draws the profile row and progress bar over the **top ~250 px** and the reply bar over the **bottom
+~340 px** of a 1080 × 1920 story.
+
+1. **Frames** (anything that is not a full-bleed photo) and **all text and marks** sit inside the band
+   **y 250–1580**. Mats, rotation and caption line height are counted.
+2. **Full-bleed photos** (a background layer, or a photo touching the top or bottom edge) may run under the bars,
+   but keep at least 300 px between them. Their default crop centres the photo's focus (faces, else the centre)
+   on the part of the frame **inside** the band (`safeAnchor` in `layout.ts`), so the subject is not under the
+   profile row or reply bar. Simple stacks give each row the **same visible height inside the band** (the outer
+   rows are taller on the file, the part under the bars is extra).
+3. **Text keeps the 34 px side margin** on Stories too (`safe-area.ts`: 4:5 and 9:16 both; square has none).
+4. Paper templates keep their content inside the band; the paper above and below is the page's margin under
+   Instagram's bars, not a bar of its own.
+5. **While editing**, the two zones are shaded faintly with a dashed edge (page overlays, never in an export), and a
+   free text box dragged on a Story stays inside the band and the side margins.
+
+`tests/photo-collage-story.test.cjs` enforces rules 1–3 for all 43 templates, plus whole pixels at 1× and 2×,
+no accidental overlaps, matching slots/cells/keys, and seam-crossing on every story sequence.
+
+### Switching ratio
+
+- Photos, crops, captions, caption styles and paper stay in their slots (see above).
+- Caption **sizes stay the same in pixels against the width** (a 28 px caption on the 1080 px post is 28 px on the
+  1080 px Story; the 1440 px cinematic posts scale by 1080/1440). Styles are stored once, in the post's units.
+- **Free text boxes** keep their place as a fraction of the page (same slide, same relative height), keep their
+  size against the width, and are then pulled inside the new shape's safe area (side margins; on a Story the
+  band). `ratio.ts` (`mapTextLayer`).
+- Templates that were designed as Stories (Story Stack, Film Strip, Reel Cover) are the same in both ratios and
+  are marked "Story" in the 4:5 gallery. They were re-authored on 1080 × 1920 inside the safe zones (they used
+  to be 1440 × 2560 with frames under the bars).
+
+### Export and posting
+
+- A Story exports at **1080 × 1920**, or **2160 × 3840** at 2× (JPG or PNG).
+- A carousel template becomes a **story sequence**: N stories side by side while editing, exported as **one
+  1080 × 1920 file per story** (`<name> - 01.jpg` …), the wide picture continuing from story to story.
+- **Post to Instagram** opens with **Story** chosen for a Story collage. A story sequence is posted as **N separate
+  Story posts, one after another, in order** (Zernio takes one image per Story post); scheduled ones are spaced a
+  minute apart so they publish in order. If one fails, the ones before it stay posted and **Post** again sends the
+  rest. Not yet tried against a live Zernio workspace (no key in the test app); the single-image Story path is the
+  one already in use.
+
+### All templates
+
+Post size is the template's 4:5 (or square) export at 1×; every Story is 1080 × 1920 per story. "Bleeds" = photos
+that run under Instagram's bars (cropped onto the safe band).
+
+| Template | Photos | Post | Story | Bleeds | Story recomposition |
+|---|---|---|---|---|---|
+| Stack 2 | 2 | 1440 × 1800 | 1080 × 1920 | 2 | Two rows, split at 915 so each shows 665 px between the bars |
+| Stack 3 | 3 | 1440 × 1800 | 1080 × 1920 | 2 | Rows split at 693 / 1137: three equal 443 px views in the band |
+| Stack 4 | 4 | 1440 × 1800 | 1080 × 1920 | 2 | Rows split at 583 / 915 / 1248 (332 px each in the band) |
+| Side by Side | 2 | 1440 × 1440 | 1080 × 1920 | 2 | Two full-height halves |
+| Three Columns | 3 | 1440 × 1800 | 1080 × 1920 | 3 | Three full-height columns |
+| Grid 4 | 4 | 1440 × 1440 | 1080 × 1920 | 4 | 2 × 2, rows split at the band's middle (915) |
+| One + Two | 3 | 1440 × 1800 | 1080 × 1920 | 3 | Large photo keeps 60 % of the band (0–1048), two below |
+| Grid 6 | 6 | 1440 × 1800 | 1080 × 1920 | 4 | 2 × 3, rows split at 693 / 1137 |
+| Story Stack | 3 | Story only | 1080 × 1920 | 2 | Same split as Stack 3 (was equal thirds under the bars) |
+| Postcard | 2 | 1080 × 1350 | 1080 × 1920 | 1 | Photo 0–980, caption at 1036, larger inset 504 × 384 at y 1110, lower caption on the inset's right edge |
+| Side Notes | 2 | 1080 × 1350 | 1080 × 1920 | 1 | Photo full height on the right; inset centred on the band; the six notes re-spaced 282–1540 |
+| Twin Halves | 2 | 1080 × 1350 | 1080 × 1920 | 2 | Full-height halves; labels mapped into the band |
+| Film Row | 6 | 1080 × 1350 | 1080 × 1920 | 2 | Seam at 860 (squares hang 860–1040 around the band's centre); labels alternate as before |
+| Contact Band | 5 | 1080 × 1350 | 1080 × 1920 | 1 | Band of four frames at 330–610, photo from 790 to the bottom edge |
+| Window Grid | 5 | 1080 × 1350 | 1080 × 1920 | 1 | Same 2 × 2 grid, centred on the band (651–1179) |
+| Film Column | 5 | 1080 × 1350 | 1080 × 1920 | 1 | Longer strip: four 240 × 300 frames, 315–1515, one shared 4 px line |
+| Side Reel | 5 | 1080 × 1350 | 1080 × 1920 | 1 | Taller 180 × 230 frames (phone-screen shape), column centred on the band |
+| Cover Story | 1 | 1080 × 1350 | 1080 × 1920 | 1 | Masthead at 284 (below the profile row), cover lines end at 1550 |
+| Editorial Column | 2 | 1080 × 1350 | 1080 × 1920 | 0 | Tall photo 282–1580; figure ends with it on the band's bottom edge |
+| Gallery Wall | 5 | 1080 × 1350 | 1080 × 1920 | 0 | Same 16 px wall, taller rows, filling the band exactly |
+| Mood Board | 6 | 1080 × 1350 | 1080 × 1920 | 0 | Title at 266, board 350–1580 |
+| Scrapbook | 4 | 1080 × 1350 | 1080 × 1920 | 0 | Same four tilted prints, spread over the band |
+| Polaroid Pair | 2 | 1080 × 1350 | 1080 × 1920 | 0 | Then/now prints further apart vertically, still overlapping |
+| Photo Booth | 4 | 1080 × 1350 | 1080 × 1920 | 0 | Bigger strip (300 px frames) filling the band, date line at the foot |
+| Proof Sheet | 9 | 1080 × 1350 | 1080 × 1920 | 0 | Taller 300 × 370 frames, header at 266 |
+| Hero + 3 | 4 | 1080 × 1350 | 1080 × 1920 | 0 | Hero 984 × 900 from 250, three 418 px frames to 1580 |
+| Hero + 4 | 5 | 1080 × 1350 | 1080 × 1920 | 1 | Full-bleed hero 0–1180, squares at 1204, title line at 1484 |
+| Hero Frames | 6 | 1080 × 1350 | 1080 × 1920 | 1 | Title at 1254, row of five squares 1372–1532 |
+| Negative Strip | 3 | 1080 × 1350 | 1080 × 1920 | 0 | Strip on the band's centre line (710–1120), title the same distance above |
+| Span Two | 3 | 1080 × 1350 × 2 | 1080 × 1920 × 2 stories | 1 | Wide photo 0–1000 across both stories, photos and captions below |
+| Span Three | 4 | 1080 × 1350 × 3 | 1080 × 1920 × 3 stories | 1 | Panorama across three stories, larger 400 × 500 framed photos |
+| Gallery Walk | 5 | 1080 × 1350 × 3 | 1080 × 1920 × 3 stories | 0 | Taller frames; No. 2 and No. 4 still cross the story edges |
+| Seam Frame | 2 | 1080 × 1350 × 2 | 1080 × 1920 × 2 stories | 1 | Larger 560 × 700 frame on the seam, centred on the band |
+| Widescreen Trio | 3 | 1440 × 1800 | 1080 × 1920 | 0 | Three 900 px scope frames 256–1521, subtitles under each |
+| Opening Title | 1 | 1440 × 1800 | 1080 × 1920 | 0 | Scope frame centred on the band, title above, credit below |
+| Storyboard | 6 | 1440 × 1800 | 1080 × 1920 | 0 | Bigger 486 × 273 panels, 2 × 3 with timecodes, header at 390 |
+| Two Shot | 2 | 1440 × 1800 | 1080 × 1920 | 0 | Two full-width 16:9 frames stacked in the band, subtitles over them |
+| Film Strip | 4 | Story only | 1080 × 1920 | 0 | Four 462 × 308 frames in the band, sprocket rows running the full height |
+| Diptych | 2 | 1440 × 1440 | 1080 × 1920 | 0 | Two tall 486 × 1150 frames, caption at 1508 |
+| Contact Sheet | 12 | 1440 × 1800 | 1080 × 1920 | 0 | 3 × 4 frames on a 330 px pitch, edge print at 262 |
+| Reel Cover | 1 | Story only | 1080 × 1920 | 0 | Re-authored at 1080 × 1920 (title, frame and credit already in the band) |
+| Panorama | 1 | 1440 × 1800 × 3 | 1080 × 1920 × 3 stories | 1 | One photo across three stories, cropped onto the band |
+| Seamless Story | 3 | 1440 × 1800 × 3 | 1080 × 1920 × 3 stories | 0 | Frames still cross story 1→2 and 2→3; square close on story 3 |

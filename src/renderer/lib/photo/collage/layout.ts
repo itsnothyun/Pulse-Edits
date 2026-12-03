@@ -5,17 +5,31 @@ export interface Rect { x: number; y: number; w: number; h: number }
 /**
  * Source rectangle that fills a cell of `cellW`×`cellH` from an image, like
  * CSS `object-fit: cover`, centred on `focus` (normalized, e.g. the faces'
- * centre from photo analysis) and kept inside the image.
+ * centre from photo analysis) and kept inside the image. `anchor` (normalized
+ * in the cell, centre by default) is where the focus lands: a Story frame that
+ * runs under Instagram's bars anchors it on the part of the frame clear of them.
  */
-export function coverCrop(imgW: number, imgH: number, cellW: number, cellH: number, focus?: { x: number; y: number }): { sx: number; sy: number; sw: number; sh: number } {
+export function coverCrop(imgW: number, imgH: number, cellW: number, cellH: number, focus?: { x: number; y: number }, anchor?: { x: number; y: number }): { sx: number; sy: number; sw: number; sh: number } {
   const cellAspect = cellW / cellH
   let sw = imgW, sh = imgW / cellAspect
   if (sh > imgH) { sh = imgH; sw = imgH * cellAspect }
   const fx = focus ? focus.x * imgW : imgW / 2
   const fy = focus ? focus.y * imgH : imgH / 2
-  const sx = Math.min(Math.max(0, fx - sw / 2), imgW - sw)
-  const sy = Math.min(Math.max(0, fy - sh / 2), imgH - sh)
+  const sx = Math.min(Math.max(0, fx - (anchor?.x ?? 0.5) * sw), imgW - sw)
+  const sy = Math.min(Math.max(0, fy - (anchor?.y ?? 0.5) * sh), imgH - sh)
   return { sx, sy, sw, sh }
+}
+
+/**
+ * Where in a cell (normalized) the photo's focus should land so it sits inside a
+ * Story's safe band: the centre of the part of the cell inside the band, or the
+ * cell's centre when the cell is inside it (or has no part in it).
+ */
+export function safeAnchor(cell: Rect, band?: [number, number] | null): { x: number; y: number } | undefined {
+  if (!band || cell.h <= 0) return undefined
+  const top = Math.max(cell.y, band[0]), bottom = Math.min(cell.y + cell.h, band[1])
+  if (bottom <= top || (top <= cell.y + 1e-9 && bottom >= cell.y + cell.h - 1e-9)) return undefined
+  return { x: 0.5, y: ((top + bottom) / 2 - cell.y) / cell.h }
 }
 
 /** Canvas size in pixels for a template (all slides side by side). */
@@ -70,8 +84,8 @@ export const MIN_CELL_ZOOM = 0.1
 export const MAX_CELL_ZOOM = 4
 
 /** The cover framing as an adjustment: what a cell shows before the user touches it. */
-export function defaultCellAdjust(imgW: number, imgH: number, cellW: number, cellH: number, focus?: { x: number; y: number }): CellAdjust {
-  const c = coverCrop(imgW, imgH, cellW, cellH, focus)
+export function defaultCellAdjust(imgW: number, imgH: number, cellW: number, cellH: number, focus?: { x: number; y: number }, anchor?: { x: number; y: number }): CellAdjust {
+  const c = coverCrop(imgW, imgH, cellW, cellH, focus, anchor)
   return { cx: (c.sx + c.sw / 2) / imgW, cy: (c.sy + c.sh / 2) / imgH, zoom: 1, rotate: 0, flip: false }
 }
 
