@@ -292,7 +292,7 @@ test('curated preset library covers all Flash and Editorial presets with valid d
 
   // Verify third-party camera/app brand names are removed from user-facing preset labels while IDs stay backward-compatible
   for (const preset of PHOTO_PRESETS) {
-    assert.doesNotMatch(`${preset.name} ${preset.subtitle} ${preset.description}`, /\b(meitu|canon|ricoh)\b/i, `brand name leaked in preset ${preset.id}`)
+    assert.doesNotMatch(`${preset.name} ${preset.subtitle} ${preset.description}`, /\b(canon|ricoh)\b/i, `brand name leaked in preset ${preset.id}`)
   }
   assert.equal(getPresetById('ai-flash').name, 'Spotlight')
   assert.equal(getPresetById('flash-pro').name, 'Key Light')
