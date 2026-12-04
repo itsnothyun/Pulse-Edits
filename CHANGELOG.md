@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Mai
 
 ### Added
 
+- **Acknowledgements** (Settings → About, or the app menu): the open-source projects Pulse Edit is built with, with their licences.
+- The default Library folder is now `~/Pulse`. An existing `~/BridgeClip` moves there once on first launch, with everything that points into it; files that clash with ones already in `~/Pulse` are never overwritten and stay behind with a note. A Library folder you chose yourself is left where it is.
 - **What to clip** in Create → Clips: describe the moments you want, such as "every time they talk about pricing". Leave it blank to get the strongest moments as before.
 - **Show title at the top** in Create → Captions turns off the title card on Automatic clips.
 - **Review & edit** workflow: look over clip candidates before exporting. Trim, split and extend cuts, change layouts and camera changes, fix and place captions, then bake one clip or every ready clip with **Bake all**. You can also swap in a higher-quality copy of the source video.

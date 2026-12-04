@@ -26,7 +26,7 @@ Copies run from source, local package builds and apps opened straight from the d
 2. Open **Create** and use the file picker for a local video, or paste a public YouTube or completed Twitch VOD link. Dropping a local file opens the picker so you can grant access.
 3. Choose **Automatic** for finished exports, or **Review & edit** to adjust candidates in the [editor](editor.md).
 4. Choose format, framing, clip lengths, models and caption style, then generate.
-5. Follow progress in **Jobs**. Finished clips appear in **Library** and your output folder (by default, `~/BridgeClip`).
+5. Follow progress in **Jobs**. Finished clips appear in **Library** and your output folder (by default, `~/Pulse`).
 
 Keys are encrypted with your operating system's secure storage. If secure storage is unavailable, BridgeClip asks you to configure or unlock it before saving keys.
 

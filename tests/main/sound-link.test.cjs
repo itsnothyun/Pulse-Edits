@@ -148,7 +148,7 @@ test('import writes an m4a with metadata into Soundtracks, reports progress and 
     assert.equal(preview.thumbnail, null, 'thumbnails only come from known CDNs')
     const progress = []
     const track = await api.importSoundLink('https://youtu.be/dQw4w9WgXcQ', 'imp1', (p) => progress.push(p))
-    assert.equal(path.dirname(track.path), path.join(dir, 'home', 'BridgeClip', 'Soundtracks'))
+    assert.equal(path.dirname(track.path), path.join(dir, 'home', 'Pulse', 'Soundtracks'))
     assert.equal(path.basename(track.path), 'Test Song.m4a')
     assert.ok(track.durationSeconds > 2.5 && track.durationSeconds < 3.5)
     const sidecar = JSON.parse(fs.readFileSync(track.path + '.json', 'utf8'))
@@ -200,7 +200,7 @@ test('cancel stops the download and removes its temp folder', { skip: process.pl
     await assert.rejects(api.importSoundLink('https://youtu.be/dQw4w9WgXcQ', 'other', () => {}), (e) => e.code === 'busy')
     await assert.rejects(running, (e) => e.code === 'cancelled')
     assert.deepEqual(tempEntries().filter((n) => !before.includes(n)), [])
-    assert.equal(fs.existsSync(path.join(dir, 'home', 'BridgeClip', 'Soundtracks', 'Test Song.m4a')), false)
+    assert.equal(fs.existsSync(path.join(dir, 'home', 'Pulse', 'Soundtracks', 'Test Song.m4a')), false)
   } finally { cleanup() }
 })
 

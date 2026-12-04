@@ -11,6 +11,7 @@ import { initAutoUpdater } from './auto-updater'
 import { logger, getLogFilePath, errorSummary } from './logger'
 import { authorizeMedia, isTrustedExternalUrl, openAuthorizedMedia } from './security'
 import { loadSettings } from './settings-store'
+import { runLibraryRename } from './library-rename'
 import { cleanStaleWorkspaces, stopAllJobsForQuit } from './pipeline-runner'
 import { cancelQueuedJobsForQuit } from './job-manager'
 import { cancelZernioConnect } from './zernio/service'
@@ -25,6 +26,7 @@ import { registerRecentMediaIpc } from './recent-media'
 import { registerStillsSessionIpc } from './stills-session'
 import { registerSoundLinkIpc } from './sound-link'
 import { registerMontageIpc } from './montage'
+import { registerAcknowledgementsIpc } from './acknowledgements'
 import { registerTrendingIpc } from './trending/service'
 import { registerAiRelightIpc } from './photo-ai-relight'
 import { registerLocalRelightIpc, stopLocalRelightForQuit } from './photo-local-relight'
@@ -234,6 +236,8 @@ function mediaCorsOrigin(origin: string | null): string | null {
 }
 
 app.whenReady().then(() => {
+  // Before anything reads settings: the one-time ~/BridgeClip → ~/Pulse Library move.
+  if (gotTheLock) runLibraryRename()
   registerGlass(() => mainWindow)
   if (!hiddenForTests) initNotifications(() => mainWindow)
   cleanStaleWorkspaces()
@@ -332,6 +336,7 @@ app.whenReady().then(() => {
   registerStillsSessionIpc(() => mainWindow)
   registerSoundLinkIpc(() => mainWindow)
   registerMontageIpc(() => mainWindow)
+  registerAcknowledgementsIpc(() => mainWindow)
   registerTrendingIpc(() => mainWindow)
   assistant = registerAssistant(() => mainWindow)
   registerPhotoAnalysisIpc(() => mainWindow)

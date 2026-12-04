@@ -1,12 +1,13 @@
 import { JevSettings } from '../components/JevSettings'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowUpRight, BookA, Check, ChevronDown, Cpu, FolderOpen, Github, History, Info, KeyRound, Loader2, RefreshCw, ScrollText, SlidersHorizontal, Sparkles } from 'lucide-react'
+import { ArrowUpRight, BookA, Check, ChevronDown, Cpu, FolderOpen, Github, Heart, History, Info, KeyRound, Loader2, RefreshCw, ScrollText, SlidersHorizontal, Sparkles } from 'lucide-react'
 import { useSettingsStore } from '../store/use-settings-store'
 import { useChangelogStore } from '../store/use-changelog-store'
+import { useAcknowledgementsStore } from '../store/use-acknowledgements-store'
 import { useApiKeyDrafts } from '../hooks/use-api-key-drafts'
 import { getApi } from '../lib/ipc'
 import { cn, errorMessage } from '../lib/utils'
-import { APP_NAME, APP_VERSION, BRIDGEMIND_URL, ISSUES_URL, LICENSE_NAME, PROVIDER_LINKS, REPO_URL } from '../config/brand'
+import { APP_NAME, APP_VERSION, ISSUES_URL, PROVIDER_LINKS, REPO_URL } from '../config/brand'
 import type { ClipSettings, ToolStatus } from '../../preload/index'
 import { ApiKeyInput } from '../components/ApiKeyInput'
 import { BridgeClipLogo } from '../components/brand/BridgeClipLogo'
@@ -280,16 +281,7 @@ export function SettingsPage({ showUpdates = 0 }: { showUpdates?: number }): Rea
                   <h2 className="text-base font-semibold tracking-[-0.01em] text-ink">{APP_NAME}</h2>
                   <Badge className="font-mono tabular">v{APP_VERSION}</Badge>
                 </div>
-                <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-                  By Hyun. Based on BridgeClip, released under the {LICENSE_NAME} license by{' '}
-                  <button
-                    onClick={() => getApi().shell.openPath(BRIDGEMIND_URL)}
-                    className="text-ink underline decoration-white/25 underline-offset-2 transition-colors hover:decoration-ink"
-                  >
-                    BridgeMind
-                  </button>
-                  .
-                </p>
+                <p className="mt-1 text-xs leading-relaxed text-ink-muted">By Hyun.</p>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 <Button size="sm" icon={<Github className="h-3.5 w-3.5" />} onClick={() => getApi().shell.openPath(REPO_URL)}>
@@ -302,6 +294,14 @@ export function SettingsPage({ showUpdates = 0 }: { showUpdates?: number }): Rea
                   onClick={() => useChangelogStore.getState().setOpen(true)}
                 >
                   Changelog
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<Heart className="h-3.5 w-3.5" />}
+                  onClick={() => useAcknowledgementsStore.getState().setOpen(true)}
+                >
+                  Acknowledgements
                 </Button>
                 <Button
                   size="sm"

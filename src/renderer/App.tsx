@@ -17,6 +17,8 @@ import { useJobStore } from './store/use-job-store'
 import { useSidebarStore } from './store/use-sidebar-store'
 import { useUpdateStore } from './store/use-update-store'
 import { useChangelogStore } from './store/use-changelog-store'
+import { useAcknowledgementsStore } from './store/use-acknowledgements-store'
+import { AcknowledgementsDialog } from './components/Acknowledgements'
 import { useAssistantStore } from './store/use-assistant-store'
 import { useDataVersionStore } from './store/use-data-version-store'
 import { usePostsStore } from './store/use-posts-store'
@@ -38,7 +40,9 @@ export default function App(): React.JSX.Element {
   const checkTools = useSettingsStore((s) => s.checkTools)
   const settingsLoaded = useSettingsStore((s) => s.loaded)
   const changelogOpen = useChangelogStore((s) => s.open)
+  const acknowledgementsOpen = useAcknowledgementsStore((s) => s.open)
   const closeChangelog = useCallback(() => useChangelogStore.getState().setOpen(false), [])
+  const closeAcknowledgements = useCallback(() => useAcknowledgementsStore.getState().setOpen(false), [])
 
   // Sidebar destinations always open the page root, even when already active.
   // In-page navigation keeps setPage so links to a specific job retain focus.
@@ -127,6 +131,10 @@ export default function App(): React.JSX.Element {
     if (document.querySelector('[aria-modal="true"]')) return
     useChangelogStore.getState().setOpen(true)
   }), [])
+  useEffect(() => getApi().acknowledgements?.onShow(() => {
+    if (document.querySelector('[aria-modal="true"]')) return
+    useAcknowledgementsStore.getState().setOpen(true)
+  }), [])
 
   // ⌘1 Create, ⌘2 Library, ⌘3 Jobs, ⌘4 Accounts, ⌘5 Posts, ⌘6 Automations, ⌘7 Chat, ⌘, Settings,
   // ⌘\ collapse or expand the sidebar (Ctrl on Windows/Linux).
@@ -179,6 +187,7 @@ export default function App(): React.JSX.Element {
         </div>
       )}
       {changelogOpen && <ChangelogDialog onClose={closeChangelog} />}
+      {acknowledgementsOpen && <AcknowledgementsDialog onClose={closeAcknowledgements} />}
     </>
   )
 }

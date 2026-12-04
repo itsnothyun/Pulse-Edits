@@ -3,6 +3,7 @@ import { is } from '@electron-toolkit/utils'
 import { APP_NAME, ISSUES_URL, REPO_URL } from '../shared/brand'
 import { getLogFilePath } from './logger'
 import { checkForUpdatesFromMenu } from './auto-updater'
+import { showAcknowledgements } from './acknowledgements'
 
 export function createMenu(mainWindow: BrowserWindow): void {
   const isMac = process.platform === 'darwin'
@@ -16,6 +17,7 @@ export function createMenu(mainWindow: BrowserWindow): void {
             label: APP_NAME,
             submenu: [
               { role: 'about' as const, label: `About ${APP_NAME}` },
+              { label: 'Acknowledgements', click: (): void => showAcknowledgements(mainWindow) },
               { type: 'separator' as const },
               { role: 'services' as const },
               { type: 'separator' as const },
@@ -80,6 +82,8 @@ export function createMenu(mainWindow: BrowserWindow): void {
             mainWindow.webContents.send('changelog:show')
           }
         },
+        // On macOS it sits in the app menu, under About.
+        ...(!isMac ? [{ label: 'Acknowledgements', click: (): void => showAcknowledgements(mainWindow) }] : []),
         {
           label: `${APP_NAME} on GitHub`,
           click: (): void => {

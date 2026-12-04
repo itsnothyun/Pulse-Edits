@@ -79,4 +79,8 @@ folder access and the signing requirement key on it), and package.json
 and `app.name` names the keychain item that encrypts saved API keys
 (`BridgeClip Safe Storage`) and the logs folder (`~/Library/Logs/BridgeClip`).
 userData is pinned to `~/Library/Application Support/BridgeClip` in
-`src/main/index.ts`, and the default Library folder stays `~/BridgeClip`.
+`src/main/index.ts`. The default Library folder is `~/Pulse`; on first launch
+after that change, `src/main/library-rename.ts` moves an existing `~/BridgeClip`
+there once (rename, or a no-overwrite merge when both exist), rewrites stored
+paths after backing them up under `<userData>/migrations/`, and leaves a custom
+Library folder alone.

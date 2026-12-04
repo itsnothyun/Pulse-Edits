@@ -345,6 +345,14 @@ export interface BridgeClipAPI {
     /** Help → Changelog asks the window to show the changelog. */
     onShow: (cb: () => void) => () => void
   }
+  acknowledgements: {
+    /** App menu → Acknowledgements asks the window to show the credits. */
+    onShow: (cb: () => void) => () => void
+    /** Opens an upstream project's page (only the hosts the credits use). */
+    openLink: (url: string) => Promise<boolean>
+    /** Reveals THIRD_PARTY_NOTICES.md and the licence folders in Finder. */
+    revealNotices: () => Promise<boolean>
+  }
   sound: {
     /** Title, author, duration and thumbnail for a TikTok/YouTube link (no download). */
     preview: (url: string) => Promise<SoundResult<SoundPreview>>
@@ -624,6 +632,11 @@ const api: BridgeClipAPI = {
   },
   changelog: {
     onShow: (callback) => subscribe('changelog:show', () => callback())
+  },
+  acknowledgements: {
+    onShow: (callback) => subscribe('acknowledgements:show', () => callback()),
+    openLink: (url) => ipcRenderer.invoke('acknowledgements:openLink', url),
+    revealNotices: () => ipcRenderer.invoke('acknowledgements:revealNotices')
   },
   photo: {
     selectImage: () => ipcRenderer.invoke('photo:selectImage'),
