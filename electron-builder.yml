@@ -37,6 +37,8 @@ extraResources:
     to: LICENSE
   - from: THIRD_PARTY_NOTICES.md
     to: THIRD_PARTY_NOTICES.md
+  - from: NOTICE
+    to: NOTICE
   - from: src/renderer/assets/fonts/Geist-OFL.txt
     to: Geist-OFL.txt
   - from: src/renderer/assets/fonts/text/licenses

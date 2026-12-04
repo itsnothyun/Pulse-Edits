@@ -30,7 +30,7 @@ export interface TextFont {
    */
   pixelEm?: number
   licence: 'OFL-1.1' | 'Apache-2.0'
-  /** Upstream project, for the credits. */
+  /** Upstream project (licence provenance; not shown in the UI). */
   source: string
 }
 

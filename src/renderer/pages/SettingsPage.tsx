@@ -1,9 +1,8 @@
 import { JevSettings } from '../components/JevSettings'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowUpRight, BookA, Check, ChevronDown, Cpu, FolderOpen, Github, Heart, History, Info, KeyRound, Loader2, RefreshCw, ScrollText, SlidersHorizontal, Sparkles } from 'lucide-react'
+import { ArrowUpRight, BookA, Check, ChevronDown, Cpu, FolderOpen, Github, History, Info, KeyRound, Loader2, RefreshCw, ScrollText, SlidersHorizontal, Sparkles } from 'lucide-react'
 import { useSettingsStore } from '../store/use-settings-store'
 import { useChangelogStore } from '../store/use-changelog-store'
-import { useAcknowledgementsStore } from '../store/use-acknowledgements-store'
 import { useApiKeyDrafts } from '../hooks/use-api-key-drafts'
 import { getApi } from '../lib/ipc'
 import { cn, errorMessage } from '../lib/utils'
@@ -298,14 +297,6 @@ export function SettingsPage({ showUpdates = 0 }: { showUpdates?: number }): Rea
                 <Button
                   size="sm"
                   variant="ghost"
-                  icon={<Heart className="h-3.5 w-3.5" />}
-                  onClick={() => useAcknowledgementsStore.getState().setOpen(true)}
-                >
-                  Acknowledgements
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
                   trailingIcon={<ArrowUpRight className="h-3.5 w-3.5" />}
                   onClick={() => getApi().shell.openPath(ISSUES_URL)}
                 >
@@ -508,7 +499,7 @@ function VocabularyField({ value, onCommit }: { value: string; onCommit: (value:
       <TextArea
         rows={4}
         value={draft}
-        placeholder={'GPT 6 Sol\nOpus 5.5\nBridgeMind'}
+        placeholder={'GPT 6 Sol\nOpus 5.5\nPulse Edit'}
         aria-label="Custom vocabulary"
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => draft !== value && onCommit(draft)}

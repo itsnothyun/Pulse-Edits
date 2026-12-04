@@ -1,0 +1,32 @@
+Pulse Edit
+Copyright (c) 2026 Hyun
+
+This product is a modified version of BridgeClip
+(https://github.com/bridge-mind/bridgeclip), Copyright (c) 2026 BridgeMind LLC,
+used under the MIT License. The full MIT licence text, including that copyright
+notice, is in the LICENSE file shipped next to this file.
+
+Third-party components keep their own licences. Their notices ship as plain
+files with every copy of the app (in the repository root and in the macOS app
+bundle's Contents/Resources):
+
+  LICENSE                              MIT licence (upstream copyright notice)
+  THIRD_PARTY_NOTICES.md               bundled components, terms and notice locations
+  RENDERER-THIRD-PARTY-LICENSES.txt    licences of the JavaScript packages in the UI bundle
+  Geist-OFL.txt, SchibstedGrotesk-OFL.txt
+                                       SIL Open Font License 1.1 (interface fonts)
+  text-fonts-licenses/                 one licence file per Stills text font
+                                       (SIL OFL 1.1 or Apache License 2.0)
+  engine/LICENSE, engine/THIRD_PARTY_NOTICES.md, engine/assets/fonts/*-OFL.txt
+                                       clipping engine, caption fonts and models
+  engine-bin/FFMPEG-LICENSE, engine-bin/FFMPEG-SOURCE.txt,
+  engine-bin/BUNDLED_LIBRARIES.txt, engine-bin/THIRD_PARTY_LICENSES/
+                                       FFmpeg/ffprobe (LGPL) and libass with its
+                                       caption-shaping libraries
+  engine-venv/PYTHON-LICENSE           Python and the bundled Python packages,
+                                       including yt-dlp (Unlicense)
+
+yt-dlp release binaries used for "Soundtrack from a link" are not bundled; they
+are downloaded on first use from the yt-dlp GitHub releases and keep their own
+terms (Unlicense for yt-dlp; PyInstaller builds include Python and other
+components under their own licences).
